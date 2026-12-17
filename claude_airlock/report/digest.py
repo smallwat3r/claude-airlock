@@ -6,12 +6,12 @@ outside the sandbox through Anthropic, the files of secrets Claude Code's
 own tools were on, what it took out of its transcript, and its use of the
 SSH agent and the Docker socket.
 
-Nothing new is recorded for it but one thing: the destinations each
-project is known to reach, to tell a new one by, and those a session
-reached new, with the line of its capture, for its trace to say. All of
-the rest is what --trace shows, which has every line of it. Silent when there is nothing to
-say, and about the first recorded session of a project, whose destinations
-are all new.
+Nothing new is recorded for it but the destinations each project is
+known to reach, to tell a new one by, and those a session reached new,
+with the line of its capture for its trace to say. All of the rest is
+what --trace shows, which has every line of it. Silent when there is
+nothing to say, and about the first recorded session of a project, whose
+destinations are all new.
 
 A destination is known by its name where it has one, addresses change too
 often to go by. The name is what the session looked up or asked for, so a
@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import time
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
@@ -393,13 +393,13 @@ def _last_reached(noted: object) -> float:
     return float(noted) if isinstance(noted, (int, float)) else 0.0
 
 
-def newly_reached(host: Host, found: Mapping[str, str]) -> list[str]:
-    """The destinations no session of the project was noted to reach
-    before, as shown, in the order of found, and note them as reached
-    now: those known, and of the new ones the first MOST_NEW_NOTED. None
-    of them for the first session that is noted. A record that cannot be
-    read is set aside and said, not written over: this session is then
-    the first."""
+def newly_reached(host: Host, found: Collection[str]) -> list[str]:
+    """Of the destinations found, each as destination_key has it, those
+    no session of the project was noted to reach before, in the order of
+    found, and note them as reached now: those known, and of the new ones
+    the first MOST_NEW_NOTED. None of them for the first session that is
+    noted. A record that cannot be read is set aside and said, not
+    written over: this session is then the first."""
     record = host.state.destinations
     with record.locked():
         recorded = _noted(host)
@@ -420,7 +420,7 @@ def newly_reached(host: Host, found: Mapping[str, str]) -> list[str]:
         known.update(dict.fromkeys(noted, round(time.time())))
         latest = sorted(known.items(), key=lambda item: _last_reached(item[1]))
         record.write(dict(latest[-KEPT_DESTINATIONS:]))
-    return [] if first else [found[key] for key in new]
+    return [] if first else new
 
 
 def _headed(heading: str, items: list[str]) -> list[str]:
@@ -548,7 +548,7 @@ def _network_lines(host: Host, recorded: Recorded) -> list[str]:
 def _new_lines(
     host: Host,
     found: dict[str, Reach] | None,
-    captured: Iterable[tuple[TracedSession, list[str]]] = (),
+    captured: Iterable[tuple[TracedSession, list[str]]],
 ) -> list[str]:
     """Where a session went that no session of the project had gone
     before (see newly_reached), of what its captures found, none without
@@ -558,7 +558,7 @@ def _new_lines(
     with what each reached, see _noted_new."""
     if found is None:
         return []
-    keys = newly_reached(host, {key: key for key in found})
+    keys = newly_reached(host, found)
     _noted_new(host, captured, keys[:MOST_NEW_NOTED])
     reaches = [found[key] for key in keys]
     crowd = Counter(reach.under for reach in reaches)

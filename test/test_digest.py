@@ -124,7 +124,7 @@ class DigestTest(LauncherTest):
         assert record.parent.name == paths.project_slug(str(self.project))
         # Another project's is a record of its own
         other = dataclasses.replace(self.host, project_dir=str(self.home / "other"))
-        assert digest.newly_reached(other, {"tcp other.test 443": "other"}) == []
+        assert digest.newly_reached(other, ["tcp other.test 443"]) == []
         assert list(json.loads(record.read_text())) == ["tcp known.test 443"]
         assert digest.known_destinations(other) == {"tcp other.test 443"}
 
@@ -136,10 +136,10 @@ class DigestTest(LauncherTest):
         noted = {"tcp known.test 443": 1, "tcp old.test 443": 2}
         earlier.write_text(json.dumps({str(self.project): noted, "/other": {}}))
         assert digest.known_destinations(self.host) == set(noted)
-        assert digest.newly_reached(self.host, {"tcp known.test 443": "known"}) == []
-        new = digest.newly_reached(self.host, {"tcp new.test 443": "new"})
-        assert new == ["new"]
-        assert digest.known_destinations(self.host) == {*noted, "tcp new.test 443"}
+        assert digest.newly_reached(self.host, ["tcp known.test 443"]) == []
+        new = digest.newly_reached(self.host, ["tcp new.test 443"])
+        assert new == ["tcp new.test 443"]
+        assert digest.known_destinations(self.host) == {*noted, *new}
         # Never written
         assert json.loads(earlier.read_text())["/other"] == {}
 
@@ -149,7 +149,7 @@ class DigestTest(LauncherTest):
         record.write_text('{"tcp known.test 443": 1, "cut off')
         assert digest.known_destinations(self.host) is None
         with mock.patch.object(digest, "warn") as warned:
-            assert digest.newly_reached(self.host, {"tcp new.test 443": "new"}) == []
+            assert digest.newly_reached(self.host, ["tcp new.test 443"]) == []
         (said,) = warned.call_args_list
         assert "it holds no JSON object" in said.args[0]
         (aside,) = record.parent.glob("destinations.json.unreadable-*")
@@ -159,15 +159,15 @@ class DigestTest(LauncherTest):
 
     def test_what_is_known_is_written_whole_or_not_at_all(self):
         record = Path(self.host.state.destinations.path)
-        digest.newly_reached(self.host, {"tcp known.test 443": "known"})
+        digest.newly_reached(self.host, ["tcp known.test 443"])
         known = json.loads(record.read_text())
         # Under another name first: whoever has the record open, as one
         # would find it after a launcher that was killed half way, has
         # all of what was known
         with open(record) as before:
-            new = digest.newly_reached(self.host, {"tcp new.test 443": "new"})
+            new = digest.newly_reached(self.host, ["tcp new.test 443"])
             assert json.loads(before.read()) == known
-        assert new == ["new"]
+        assert new == ["tcp new.test 443"]
         assert list(json.loads(record.read_text())) == [
             "tcp known.test 443",
             "tcp new.test 443",
@@ -178,7 +178,7 @@ class DigestTest(LauncherTest):
             mock.patch.object(files.os, "replace", side_effect=full),
             pytest.raises(OSError, match="No space left"),
         ):
-            digest.newly_reached(self.host, {"tcp more.test 443": "more"})
+            digest.newly_reached(self.host, ["tcp more.test 443"])
         assert len(json.loads(record.read_text())) == 2
         assert record.stat().st_mode & 511 == 384
 
@@ -319,21 +319,21 @@ class DigestTest(LauncherTest):
         assert said[heading + 9] == "    and 4 more"
 
     def test_a_session_that_reaches_thousands_does_not_push_out_the_known(self):
-        usual = {f"tcp usual{n}.test 443": f"usual{n}" for n in range(3)}
+        usual = [f"tcp usual{n}.test 443" for n in range(3)]
         digest.newly_reached(self.host, usual)
-        flood = {f"tcp h{n}.flood.test 443": f"h{n}" for n in range(2000)}
-        assert len(digest.newly_reached(self.host, {**usual, **flood})) == 2000
+        flood = [f"tcp h{n}.flood.test 443" for n in range(2000)]
+        assert len(digest.newly_reached(self.host, [*usual, *flood])) == 2000
         assert digest.newly_reached(self.host, usual) == []
         known = digest.known_destinations(self.host)
         assert known is not None
         assert len(known) == 3 + digest.MOST_NEW_NOTED
         # What was not noted is said again
-        assert digest.newly_reached(self.host, {"tcp h1999.flood.test 443": "h"}) == [
-            "h"
-        ]
+        again = ["tcp h1999.flood.test 443"]
+        assert digest.newly_reached(self.host, again) == again
         lines = digest._new_lines(
             self.host,
             {f"tcp n{n}.test 443": digest.Reach(f"n{n}") for n in range(600)},
+            [],
         )
         assert lines[-1] == (
             f"  {600 - digest.MOST_NEW_NOTED} of them are not noted to be known,"
