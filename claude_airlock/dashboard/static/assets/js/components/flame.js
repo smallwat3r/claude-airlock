@@ -434,16 +434,17 @@ export function treeCutSaid(answer, left) {
 /**
  * The tag of a program of another session of the project than the
  * conversation's own, as the lines of a trace tag them: the container it
- * ran in, empty for one of its own
+ * ran in and a space before what follows, empty for one of its own
  * @param {{ container: string }} one
  */
-export const containerTag = (one) => (one.container ? `[${one.container}]` : "");
+export const containerTag = (one) => (one.container ? `[${one.container}] ` : "");
 
 /**
- * A program's name, after its tag where it has one (see containerTag)
+ * A program's name, after its tag where it has one (see containerTag), a
+ * question mark for one of no name
  * @param {TreeProgram} one
  */
-const taggedName = (one) => (one.container ? `${containerTag(one)} ${one.name || "?"}` : one.name);
+const taggedName = (one) => `${containerTag(one)}${one.name || "?"}`;
 
 /**
  * How long a program ran, as its tooltip says it
@@ -501,7 +502,7 @@ export function pointedSaid(one, answer, first, last, live) {
       "opened",
       `${fmt.plural(program.opens, "connection")}${refused ? `, ${fmt.count(refused)} went wrong` : ""}`,
     ]);
-  return { title: taggedName(program) || "?", wrong: program.failed, rows };
+  return { title: taggedName(program), wrong: program.failed, rows };
 }
 
 /**
@@ -583,7 +584,6 @@ function shapeOf(one, answer, x, under) {
   }
   const program = /** @type {TreeProgram} */ (answer.programs[one.p]);
   const width = one.x1 - one.x0;
-  // Of another session, its name with its container or none
   const name = taggedName(program);
   const named = name.length * SIZE.letter + SIZE.nameRoom <= width;
   const foot = top + SIZE.box;

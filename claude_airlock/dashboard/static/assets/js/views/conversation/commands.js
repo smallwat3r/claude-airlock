@@ -467,8 +467,8 @@ const COMMAND_COLUMNS = [
       const title = one.exe && one.exe !== one.argv[0] ? `${one.exe}\n${line}` : line;
       return h(
         "span",
-        { class: "cell-name", title: tag ? `${tag} ${title}` : title },
-        tag ? h("span", { class: "text-quiet" }, `${tag} `) : null,
+        { class: "cell-name", title: `${tag}${title}` },
+        tag ? h("span", { class: "text-quiet" }, tag) : null,
         line,
       );
     },

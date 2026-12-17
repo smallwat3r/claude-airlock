@@ -389,14 +389,17 @@ test("what a program's tooltip says: its line, how long it ran, how it ended and
 
 test("a program of another session is named with its container, one of the conversation's own is not", () => {
   const programs = [
-    program(0, null, 0, null, { name: "make", container: "" }),
+    program(0, null, 0, null, { name: "make" }),
     program(1, null, 10, 5, { name: "make", container: "claude-proj-2" }),
+    // Of no name, of either
+    program(2, null, 20, 5, { name: "" }),
+    program(3, null, 30, 5, { name: "", container: "claude-proj-2" }),
   ];
   const answer = answerOf(programs);
   const drawn = drawnOf(treeLayout(programs, 100).placed, programs, axisFrom(0, 100));
   const titles = drawn.map((one) => pointedSaid(one, answer, 0, 100, false).title);
-  assert.deepEqual(titles, ["make", "[claude-proj-2] make"]);
-  assert.equal(containerTag(programs[1]), "[claude-proj-2]");
+  assert.deepEqual(titles, ["make", "[claude-proj-2] make", "?", "[claude-proj-2] ?"]);
+  assert.equal(containerTag(programs[1]), "[claude-proj-2] ");
   assert.equal(containerTag(programs[0]), "");
 });
 
