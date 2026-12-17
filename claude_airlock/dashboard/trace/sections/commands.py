@@ -105,9 +105,8 @@ class Command:
     place among the commands kept of the one that started it, none for
     one started by none of them, and when it opened each connection of
     its own, the first ones, and whether that went wrong, with how many
-    it opened in all. With the container it ran in, as the record names
-    it, and that name where it is said with it (see the module), empty
-    where it is not."""
+    it opened in all. And the container it ran in where it is said with
+    it (see the module), empty where it is not."""
 
     place: int
     when: float
@@ -130,7 +129,6 @@ class Command:
     opened: tuple[tuple[float, bool], ...] = ()
     opens: int = 0
     container: str = ""
-    told: str = ""
 
     @property
     def ran(self) -> float | None:
@@ -203,7 +201,7 @@ class Command:
             "ran": self.ran,
             "code": self.code,
             "exit": exit_said(self.code, self.signal),
-            "container": flat(self.told),
+            "container": flat(self.container),
         }
 
 
@@ -227,7 +225,6 @@ def _started(place: int, event: Event) -> Command:
         ended=_time(values.get("ended")),
         code=_known(values.get("code")),
         signal=_known(values.get("signal")),
-        container=container_of(event),
     )
 
 
@@ -307,7 +304,7 @@ class Commands:
                     "call": follow,
                     "opened": [[when, bad] for when, bad in command.opened],
                     "opens": command.opens,
-                    "container": flat(command.told),
+                    "container": flat(command.container),
                 }
             )
         return {
@@ -395,12 +392,14 @@ class CommandQuery:
 class _Made:
     """A command as it is being made, see _Making: the command of the
     process that started it, by its place among those made, none where it
-    is not known, where it connected so far, and when its own process
-    opened a connection and whether that went wrong, the first
-    TREE.opened, with how many it opened in all."""
+    is not known, the container it ran in, as the record names it, where
+    it connected so far, and when its own process opened a connection and
+    whether that went wrong, the first TREE.opened, with how many it
+    opened in all."""
 
     command: Command
     parent: int | None
+    container: str
     reached: dict[Place, Destination] = field(default_factory=dict)
     opened: list[tuple[float, bool]] = field(default_factory=list)
     opens: int = 0
@@ -422,8 +421,9 @@ class _Making:
 
     def started(self, place: int, event: Event) -> None:
         command = _started(place, event)
-        process = (command.container, command.pid)
-        parent = self.of_process.get((command.container, command.ppid))
+        container = container_of(event)
+        process = (container, command.pid)
+        parent = self.of_process.get((container, command.ppid))
         if parent is not None:
             was = self.made[parent].command
             if (was.program, was.argv) == (command.program, command.argv):
@@ -431,12 +431,12 @@ class _Making:
                 self.of_process[process] = parent
                 return
         self.total += 1
-        self.containers.add(command.container)
+        self.containers.add(container)
         if len(self.made) >= MOST_COMMANDS:
             self.of_process.pop(process, None)
             return
         self.of_process[process] = len(self.made)
-        self.made.append(_Made(command, parent))
+        self.made.append(_Made(command, parent, container))
 
     def connected(self, event: Event) -> None:
         """Put a connection with the command of the process that held it,
@@ -479,13 +479,13 @@ class _Making:
             return None
         return {**self.tied.calls[under[0]].said(), "programs": programs[under[0]]}
 
-    def _told(self, command: Command) -> str:
+    def _told(self, made: _Made) -> str:
         """The container a command is said with, see the module: empty
         for one of the conversation's own, and for every one where the
         trace holds one container alone."""
         if self.tied.own is not None:
-            return "" if command.container in self.tied.own else command.container
-        return command.container if len(self.containers) > 1 else ""
+            return "" if made.container in self.tied.own else made.container
+        return made.container if len(self.containers) > 1 else ""
 
     def commands(self) -> Commands:
         programs = Counter(
@@ -504,7 +504,7 @@ class _Making:
                 up=made.parent,
                 opened=tuple(made.opened),
                 opens=made.opens,
-                told=self._told(made.command),
+                container=self._told(made),
             )
             for made in self.made
         )
