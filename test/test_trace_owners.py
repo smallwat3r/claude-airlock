@@ -2,7 +2,7 @@
 own (see report/records/owners.py): by what their launchers noted as each
 was over, the first transcript each saw written that a session begun
 before it did not write first, and none while one of them is not noted
-over."""
+over. A plain --trace picks the latest session's by the same rule."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from claude_airlock import state
 from claude_airlock.dashboard.trace import views
 from claude_airlock.projects import transcript_dir_name
 from claude_airlock.recording import started
+from claude_airlock.report import trace
 from claude_airlock.report.records.owners import own_containers
 
 # All the time there is, for the sessions that ran in it
@@ -90,6 +91,22 @@ class OwnersTest(LauncherTest):
         noted_start(self, FIRST)
         started.note_end(self.host, FIRST, [other], 1)
         assert own_containers(self.host, path, ALL_ALONG) is None
+
+    def test_a_session_whose_own_is_gone_is_passed_over_by_trace_and_view(self):
+        noted_start(self, FIRST)
+        first, first_named = self.transcript("aaaa")
+        started.note_end(self.host, FIRST, [first_named], 1)
+        noted_start(self, SECOND)
+        gone, gone_named = self.transcript("bbbb")
+        later, later_named = self.transcript("cccc")
+        started.note_end(self.host, SECOND, [gone_named, later_named], 2)
+        # Its own neither here nor copied: what it wrote after is not
+        # taken for it
+        gone.unlink()
+        picked, _ = trace._latest(self.host, trace._traced_files(self.host))
+        assert picked == first
+        assert own_containers(self.host, first, ALL_ALONG) == {FIRST}
+        assert own_containers(self.host, later, ALL_ALONG) is None
 
     def test_the_view_of_a_conversation_ties_by_its_own_sessions(self):
         began = time.time()

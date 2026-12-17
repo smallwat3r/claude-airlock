@@ -8,9 +8,10 @@ dashboard).
 As the launchers noted when each session was over (see note_end of
 started.py): of the transcripts a session's launcher saw written, the
 first that no session begun before it and running then saw written first
-is its own, as a plain --trace picks it. Not known while a session that
-ran then is not noted over, or was noted without them: it runs still, its
-launcher was killed, or it ran before a launcher noted them."""
+is its own (see own_copy), which a plain --trace picks too. Not known
+while a session that ran then is not noted over, or was noted without
+them: it runs still, its launcher was killed, or it ran before a launcher
+noted them."""
 
 from __future__ import annotations
 
@@ -41,24 +42,24 @@ def own_containers(
             continue
         if stay.over is None or stay.written is None:
             return None
-        if _own_copy(host, stays[:at], stay) == copy:
+        if own_copy(host, stays[:at], stay) == copy:
             found.add(stay.container)
     return frozenset(found) or None
 
 
-def _own_copy(host: Host, earlier: Sequence[NotedStay], stay: NotedStay) -> Path | None:
+def own_copy(host: Host, earlier: Sequence[NotedStay], stay: NotedStay) -> Path | None:
     """The copy of the transcript a session noted over is the own of: the
-    first its launcher saw written that no session begun before it and
-    running then saw written first, which its launcher saw written too.
-    None where each of them is."""
+    first its launcher saw written that is not the first the launcher of
+    a session begun before it and running then saw written, that one's
+    own, which the later launcher sees written too. One over in the
+    moment the other began ran with it, as far as the record tells, its
+    times are of a thousandth of a second. None where each of them is
+    another's."""
     top = projects_dir(host)
     theirs = {
         copy_path(host, top / other.written[0])
         for other in earlier
         if other.written and (other.over is None or other.over >= stay.start)
     }
-    for named in stay.written or ():
-        copy = copy_path(host, top / named)
-        if copy not in theirs:
-            return copy
-    return None
+    copies = (copy_path(host, top / named) for named in stay.written or ())
+    return next((copy for copy in copies if copy not in theirs), None)

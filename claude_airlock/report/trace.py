@@ -52,6 +52,7 @@ from ..recording.transcripts.copies import (
 )
 from ..settings import Host
 from .layout import Layout, event_json
+from .records.owners import own_copy
 from .session_list import session_rows
 from .session_trace import session_events, trace_budget, traced_session
 from .stats import session_stats
@@ -275,8 +276,9 @@ def _latest(host: Host, files: list[Path]) -> tuple[Path, list[str]]:
     choose, and the header says so. The same without a note, of a
     project whose sessions ran before the launcher noted them, or
     without it. The sessions noted over that kept none of their own are
-    passed over, and said, see _none_kept."""
-    top = projects_dir(host)
+    passed over, and said, see _none_kept, and so is one whose own is
+    neither here nor copied: which transcript is the latest is not left
+    to what a session writes after its own (see own_copy)."""
     # The latest of the same copy, a transcript in two of the project's
     # directories at once
     copied = {copy_path(host, path): path for path in reversed(files)}
@@ -288,16 +290,14 @@ def _latest(host: Host, files: list[Path]) -> tuple[Path, list[str]]:
         if stay.over is None or stay.written is None:
             picked = labelled("picked", _copied_last(stay))
             return files[0], [*_none_kept(none_kept), picked]
-        theirs = _first_of_others(host, stays[:at], stay)
-        for named in stay.written:
-            copy = copy_path(host, top / named)
-            if copy in copied and copy not in theirs:
-                return copied[copy], [
-                    *_none_kept(none_kept),
-                    *_picked_lines(host, stay, copy),
-                ]
-        if all(copy_path(host, top / named) in theirs for named in stay.written):
+        own = own_copy(host, stays[:at], stay)
+        if own is None:
             none_kept.append(stay)
+        elif own in copied:
+            return copied[own], [
+                *_none_kept(none_kept),
+                *_picked_lines(host, stay, own),
+            ]
     if not copy_rank(host, files[0])[0]:
         # Of sessions run without the launcher, which copied none
         return files[0], _none_kept(none_kept)
@@ -349,22 +349,6 @@ def _copied_last(stay: NotedStay) -> str:
         f"the transcript the launcher copied last: {why}, and a command it"
         " runs can choose which that is, see --trace list"
     )
-
-
-def _first_of_others(
-    host: Host, earlier: list[NotedStay], stay: NotedStay
-) -> set[Path]:
-    """The copies of the transcripts the sessions that began before one
-    and ran while it did saw written first: their own, which the
-    launcher of the later one saw written too. One over in the moment
-    the other began ran with it, as far as the record tells, its times
-    are of a thousandth of a second."""
-    top = projects_dir(host)
-    return {
-        copy_path(host, top / other.written[0])
-        for other in earlier
-        if other.written and (other.over is None or other.over >= stay.start)
-    }
 
 
 def _picked_lines(host: Host, stay: NotedStay, picked: Path) -> list[str]:
