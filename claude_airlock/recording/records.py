@@ -228,11 +228,9 @@ def read_traced_sessions(host: Host) -> list[TracedSession]:
     latest = {_captured(session): session for session in sessions if session.capture}
     found = []
     for session in sessions:
-        if session.capture:
-            if _captured(session) not in latest:
-                continue
-            session = latest.pop(_captured(session))
-        found.append(session)
+        told = latest.pop(_captured(session), None) if session.capture else session
+        if told is not None:
+            found.append(told)
     return found
 
 
