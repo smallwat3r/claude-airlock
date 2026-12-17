@@ -96,7 +96,10 @@ their shell, or in ~/.config/claude-airlock/config for every session).
   sessions, jobs and logs of the host's Claude Code are not here, not a
   bug. From the host come settings.json, CLAUDE.md, loop.md, daemon.json,
   hooks, commands, skills, agents, rules, output-styles, workflows,
-  routines, dev-mods, plugins, projects and the login.
+  routines, dev-mods, plugins, projects and the login. With them the
+  Markdown files right in ~/.claude that its CLAUDE.md imports, always
+  read-only. One of those that is empty is missing or kept back on the
+  host, the launch said which was kept back.
 - CLAUDE_AIRLOCK_RW_CONFIG (off unless 1). Off, settings.json, CLAUDE.md,
   loop.md, daemon.json, hooks, commands, skills, agents, rules,
   output-styles, workflows, routines and dev-mods of ~/.claude are

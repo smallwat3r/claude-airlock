@@ -1080,6 +1080,18 @@ class TamperingTest(LauncherTest):
         with unittest.mock.patch.object(watched, "MOST_IMPORTED", 2):
             assert len(watched.imported_files(str(first), a_look())) == 2
 
+    def test_what_instructions_name_is_told_there_or_not(self):
+        first, second = self.project / "CLAUDE.md", self.project / "second.md"
+        first.write_text("@second.md and @gone.md, and @second.md again\n")
+        second.write_text("@~/deep.md\n")
+        home = str(self.home)
+        named = dict(watched.named_imports(str(first), home, a_look()))
+        deep = str(self.home / "deep.md")
+        # With what ends the sentence as a part of the name too
+        gone = str(self.project / "gone.md")
+        assert named == {str(second): True, f"{gone},": False, gone: False, deep: False}
+        assert watched.imported_files(str(first), a_look()) == [str(second)]
+
     MEMORY = "changed what Claude remembers of this project"
 
     def test_what_the_agents_of_a_project_remember_is_said_with_it(self):

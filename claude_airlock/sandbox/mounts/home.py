@@ -15,6 +15,8 @@ what is named here:
   projects                            read-write, the transcripts, with
                                       those of other projects covered, see
                                       history.py
+  what CLAUDE.md imports              read-only, see mount_imports of
+                                      session.py
 
 Each the user's, links too, as long as what it leads to is no session's
 doing, see HostMounts.claude_part.
@@ -190,10 +192,10 @@ def _make_missing(
         write_whole(path, "{}\n" if name.endswith(".json") else "", replace=False)
 
 
-def _put_right(base: str) -> None:
+def _put_right(base: str, trees: tuple[str, ...], files: tuple[str, ...]) -> None:
     """Remove what is in the base where a mount goes and is not what it
-    goes over, a directory or a plain file (see MOUNTED_TREES and
-    MOUNTED_FILES), for _make_missing to make it anew. The base is every
+    goes over, a directory (trees) or a plain file (files), see
+    MOUNTED_TREES and MOUNTED_FILES, for _make_missing to make it anew. The base is every
     sandboxed session's to write. A link there would have the mount land
     where it leads, settings.json as a link into plugins for one: the
     host's, read-only, would go under the plugins mounted after it, and
@@ -201,7 +203,7 @@ def _put_right(base: str) -> None:
     in its place. Anything else would leave docker nothing to mount over.
     Said when it is done, by the launcher that does it: what another one
     removed first is left to it."""
-    for names, kind in ((MOUNTED_TREES, stat.S_ISDIR), (MOUNTED_FILES, stat.S_ISREG)):
+    for names, kind in ((trees, stat.S_ISDIR), (files, stat.S_ISREG)):
         for name in names:
             path = os.path.join(base, name)
             try:
@@ -252,7 +254,7 @@ def prepare_home(host: Host) -> None:
         private_dir(base)
         if not os.access(base, os.R_OK | os.W_OK | os.X_OK):
             raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), base)
-        _put_right(base)
+        _put_right(base, MOUNTED_TREES, MOUNTED_FILES)
         _make_missing(base, MOUNTED_TREES, MOUNTED_FILES)
         _seed_config(host)
     except OSError as problem:
@@ -308,6 +310,23 @@ def place_in_base(host: Host, inner: str) -> bool:
         return stat.S_ISREG(os.lstat(place).st_mode)
     except OSError:
         return False
+
+
+def place_anew_in_base(host: Host, inner: str) -> None:
+    """Make the place in the base for one file that has to be mounted
+    over it, named from ~/.claude, whatever a session put there: what is
+    in its way is made anew and said, see _put_right. place_in_base
+    leaves such a place alone, and the file unmounted, where sessions
+    would go on reading what is there. Not for a name in MANAGED. Fatal
+    when it cannot be done, see _unprepared."""
+    base = host.state.sandbox_claude_dir
+    # The directories it is in, the outermost first
+    above = tuple(str(each) for each in reversed(Path(inner).parents[:-1]))
+    try:
+        _put_right(base, above, (inner,))
+        _make_missing(base, above, (inner,))
+    except OSError as problem:
+        raise _unprepared(problem, base, "a session may have made it so: ") from None
 
 
 def home_args(host: Host, from_host: HostMounts) -> list[RunArg]:

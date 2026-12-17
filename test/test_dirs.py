@@ -1298,9 +1298,9 @@ class MovedMeanwhileTest(LauncherTest):
 
     def test_every_path_of_the_home_mounted_is_looked_at_again(self):
         # Whatever mounts it: each part of ~/.claude, the shared history,
-        # the git config and the statusline, all kept in a repository of
-        # dotfiles a session writes. One that went round HostMounts would
-        # not be looked at again before docker run.
+        # what CLAUDE.md imports, the git config and the statusline, all
+        # kept in a repository of dotfiles a session writes. One that went
+        # round HostMounts would not be looked at again before docker run.
         dotfiles = self.project / "dotfiles"
         dotfiles.mkdir()
         claude = self.home / ".claude"
@@ -1319,6 +1319,9 @@ class MovedMeanwhileTest(LauncherTest):
             shutil.rmtree(claude / name, ignore_errors=True)
             (claude / name).unlink(missing_ok=True)
             (claude / name).symlink_to(kept)
+        (dotfiles / "CLAUDE.md").write_text("@~/.claude/private.md\n")
+        (dotfiles / "private.md").write_text("Tabs.\n")
+        (claude / "private.md").symlink_to(dotfiles / "private.md")
         (dotfiles / "gitconfig").write_text("[user]\n\tname = me\n")
         (self.home / ".gitconfig").symlink_to(dotfiles / "gitconfig")
         (dotfiles / "line.sh").write_text("#!/bin/sh\n")
@@ -1338,7 +1341,7 @@ class MovedMeanwhileTest(LauncherTest):
             if arg.startswith(f"--volume={self.home}/")
         }
         from_home = {source for source in sources if not source.startswith(own)}
-        assert len(from_home) == len(trees) + len(settings.CONFIG_FILES) + 4
+        assert len(from_home) == len(trees) + len(settings.CONFIG_FILES) + 5
         held = {seen.path for seen in planned.placed.seen if seen.below is not None}
         # Each that leads into the repository, all but the settings
         assert from_home - {str(claude / "settings.json")} == held

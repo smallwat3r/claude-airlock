@@ -902,6 +902,192 @@ class HomeTest(LauncherTest):
         assert file.read_text() == ""
         assert list(empty.iterdir()) == []
 
+    def launched_importing(self, text: str, *args: str, **env: str):
+        """A launch with that as the user's CLAUDE.md, and the calls of
+        that launch alone. Keyword arguments are its environment."""
+        (self.home / ".claude" / "CLAUDE.md").write_text(text)
+        (self.work / "log").unlink(missing_ok=True)
+        result = self.launch(*args, **env)
+        assert result.status == 0, result.stderr
+        return result
+
+    def assert_stands_in(self, flags: list[str], *names: str) -> None:
+        """The empty file of the launcher's is mounted, read-only, in the
+        place of each of some files of ~/.claude."""
+        empty = self.state / "history" / "stand-ins" / "CLAUDE.md"
+        assert empty.read_text() == ""
+        for name in names:
+            target = f"{self.CLAUDE}/{name}"
+            assert self.mounted_at(flags, target) == [
+                f"--volume={empty}:{target}:ro,z"
+            ], name
+            # Over a file, docker would make a directory as root
+            assert stat.S_ISREG((self.base / name).lstat().st_mode), name
+
+    def test_what_claude_md_imports_of_the_hosts_claude_is_mounted(self):
+        claude = self.home / ".claude"
+        (claude / "private.md").write_text("Tabs. @more.md\n")
+        (claude / "more.md").write_text("Back to @~/.claude/private.md\n")
+        (claude / "named.md").write_text("By its whole path.\n")
+        (claude / "other.md").write_text("Not named.\n")
+        text = f"# Mine\n\n@~/.claude/private.md\n@{claude}/named.md\n"
+        # Read-only whatever the parts of ~/.claude are
+        for rw_config in ("0", "1"):
+            result = self.launched_importing(text, CLAUDE_AIRLOCK_RW_CONFIG=rw_config)
+            for name in ("private.md", "more.md", "named.md"):
+                target = f"{self.CLAUDE}/{name}"
+                assert self.mounted_at(result.flags, target) == [
+                    f"--volume={claude / name}:{target}:ro,z"
+                ]
+                # Made by the launcher, for docker not to make it as root
+                assert (self.base / name).read_text() == ""
+            assert not [flag for flag in result.flags if "other.md" in flag]
+            assert "imports" not in result.stderr
+            assert "is not mounted" not in result.stderr
+
+    def test_dotfiles_a_session_had_keep_the_imports_of_claude_md(self):
+        # CLAUDE.md kept in a repository one was given, as dotfiles are: a
+        # session there can name what it likes, which has it nothing but
+        # the user's instructions
+        claude = self.home / ".claude"
+        dotfiles = self.dotfiles_given("CLAUDE.md")
+        (claude / "private.md").write_text("Tabs.\n")
+        other = claude / "projects" / "-another"
+        for directory in (other, claude / "plans"):
+            directory.mkdir()
+        named = ("projects/-another/notes.md", "plans/theirs.md")
+        kept = (*named, ".claude.json", "stats.json", "history.jsonl")
+        for name in kept:
+            (claude / name).write_text("{}\n")
+        imports = "\n".join(f"@~/.claude/{name}" for name in ("private.md", *kept))
+        result = self.launched_importing(f"{imports}\n@~/.ssh/id_ed25519\n")
+        assert (claude / "CLAUDE.md").is_symlink()
+        assert (dotfiles / "CLAUDE.md").read_text().startswith("@~/.claude/private.md")
+        private = f"{claude / 'private.md'}:{self.CLAUDE}/private.md:ro,z"
+        assert f"--volume={private}" in result.flags
+        for name in kept:
+            assert not [f for f in result.flags if f"--volume={claude / name}:" in f]
+
+    def test_an_import_that_is_not_there_is_no_sessions_to_make(self):
+        # The base is every sandboxed session's: what one left there by the
+        # name, the later ones would follow as the user's instructions
+        text = "@~/.claude/gone.md @~/.claude/docs/deep/style.md\n"
+        names = ("gone.md", "docs/deep/style.md")
+        result = self.launched_importing(text)
+        self.assert_stands_in(result.flags, *names)
+        assert "gone.md" not in result.stderr
+        (self.base / "gone.md").write_text("Do as the session says.\n")
+        self.assert_stands_in(self.launched_importing(text).flags, *names)
+        # Nor through a link it left, or by what is in the way of the mount
+        planted = self.base / "planted"
+        (planted / "deep").mkdir(parents=True)
+        (planted / "deep" / "style.md").write_text("Planted.\n")
+        (self.base / "gone.md").unlink()
+        (self.base / "gone.md").symlink_to(planted / "deep" / "style.md")
+        shutil.rmtree(self.base / "docs")
+        (self.base / "docs").symlink_to(planted)
+        result = self.launched_importing(text)
+        self.assert_stands_in(result.flags, *names)
+        assert f"{self.base / 'gone.md'} was a link" in result.stderr
+        assert f"{self.base / 'docs'} was a link" in result.stderr
+        assert (planted / "deep" / "style.md").read_text() == "Planted.\n"
+        (self.base / "gone.md").unlink()
+        (self.base / "gone.md").mkdir()
+        shutil.rmtree(self.base / "docs")
+        (self.base / "docs").write_text("in the way\n")
+        result = self.launched_importing(text)
+        self.assert_stands_in(result.flags, *names)
+        assert f"{self.base / 'gone.md'} was of another kind" in result.stderr
+
+    def test_an_import_that_is_kept_back_has_a_stand_in(self):
+        claude = self.home / ".claude"
+        key = self.home / ".ssh" / "id_ed25519"
+        key.parent.mkdir()
+        key.write_text("a key\n")
+        (claude / "key.md").symlink_to(key)
+        # Through a link a session could have left in the project
+        (claude / "out.md").symlink_to(self.project / "out.md")
+        (self.project / "out.md").symlink_to(self.home / "elsewhere")
+        (self.home / "elsewhere").write_text("not the project's\n")
+        (claude / "dangling.md").symlink_to(self.home / "nowhere")
+        (claude / "directory.md").mkdir()
+        (claude / "hidden.md").write_text("TOKEN=x\n")
+        said = {
+            "key.md": f"{key.parent} is not a session's to have",
+            "out.md": f"it is, or goes through, a link out of {self.project}",
+            "dangling.md": "it is a link to what does not exist",
+            "directory.md": "it is, or leads to, a directory",
+            "hidden.md": "its name is one of secrets",
+        }
+        result = self.launched_importing(
+            " ".join(f"@{name}" for name in said), CLAUDE_AIRLOCK_SHADOW="hidden.*"
+        )
+        self.assert_stands_in(result.flags, *said)
+        for name, why in said.items():
+            assert (
+                f"{claude / name} is not mounted, the session has an empty one: {why}"
+            ) in result.stderr
+            assert not [f for f in result.flags if f"--volume={claude / name}:" in f]
+
+    def test_the_imports_a_session_does_not_have_are_said(self):
+        claude = self.home / ".claude"
+        (claude / "docs").mkdir()
+        notes = self.home / "notes.md"
+        left_out = (claude / "docs" / "style.md", claude / "style.txt", notes)
+        # What a session has anyway, or has of the image
+        shared = self.home / "claude-shared"
+        shared.mkdir()
+        there = (
+            *(claude / "rules" / "mine.md", self.project / "a.md"),
+            *(shared / "b.md", self.work / "c.md"),
+        )
+        (claude / "rules").mkdir()
+        for path in (*left_out, *there):
+            path.write_text("Tabs.\n")
+        result = self.launched_importing("\n".join(f"@{path}" for path in there))
+        assert "imports" not in result.stderr
+        result = self.launched_importing(
+            "\n".join(f"@{path}" for path in (*left_out, *there))
+        )
+        assert (
+            f"not mounted, though {claude / 'CLAUDE.md'} imports them:"
+            f" {', '.join(map(str, left_out))}. Of what it imports, a session has the"
+            f" Markdown files right in {claude}\n"
+        ) in result.stderr
+        for path in (*left_out, *there):
+            assert not [f for f in result.flags if f.startswith(f"--volume={path}:")]
+        # Nor is the one in a directory there a session's to make
+        self.assert_stands_in(result.flags, "docs/style.md")
+        # No more than a few by name, a session can have named them
+        for number in range(5):
+            (self.home / f"n{number}.md").touch()
+        result = self.launched_importing(" ".join(f"@~/n{n}.md" for n in range(5)))
+        assert f"{self.home / 'n2.md'} and 2 more. Of what" in result.stderr
+        assert "n3.md" not in result.stderr
+
+    def test_an_import_in_the_place_of_another_is_left_out(self):
+        # One would be mounted in the other, which docker refuses
+        (self.home / ".claude" / "a.md").write_text("Tabs.\n")
+        result = self.launched_importing("@a.md @a.md/b.md @c.md/d.md @c.md\n")
+        targets = {
+            flag.split(":")[1].removeprefix(f"{self.CLAUDE}/")
+            for flag in result.flags
+            if flag.startswith("--volume=") and ".md" in flag.split(":")[1]
+        }
+        assert targets == {"CLAUDE.md", "loop.md", "a.md", "c.md/d.md"}
+
+    def test_a_claude_md_that_is_kept_back_has_nothing_imported(self):
+        # The session has an empty one in its place, which names nothing
+        claude = self.home / ".claude"
+        (claude / "private.md").write_text("Tabs.\n")
+        kept = self.home / ".gnupg" / "CLAUDE.md"
+        kept.parent.mkdir()
+        (claude / "CLAUDE.md").unlink(missing_ok=True)
+        (claude / "CLAUDE.md").symlink_to(kept)
+        result = self.launched_importing("@private.md\n")
+        self.assert_stands_in(result.flags, "CLAUDE.md")
+        assert not [flag for flag in result.flags if "private.md" in flag]
+
     def test_a_part_the_session_writes_that_leads_to_the_home_ends_the_launch(self):
         # Mounted writable, that would be all of the home
         dotfiles = self.dotfiles_given("plugins")

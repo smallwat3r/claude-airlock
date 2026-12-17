@@ -729,34 +729,48 @@ def _import_text(file: str, look: Look) -> str:
     return content.decode("utf-8", "replace")
 
 
-def imported_files(instructions: str, look: Look) -> list[str]:
-    """The files a file of instructions has Claude read with it, theirs
-    too: each @path in it that is a file, a relative one from where the
-    file that names it is. Changing one of those changes what Claude is
-    told, with the CLAUDE.md as it was. As far from it as IMPORT_DEPTH
-    and no more than MOST_IMPORTED: taken by the word, which also takes
+def named_imports(
+    instructions: str, home: str, look: Look
+) -> Iterator[tuple[str, bool]]:
+    """The paths a file of instructions names to be read with it, and
+    those the files it names do: each @path in it once, a relative one
+    from where the file that names it is and ~ as home, with whether it
+    is a file. As far from it as IMPORT_DEPTH, and no further file read
+    once MOST_IMPORTED were found: taken by the word, which also takes
     what only looks like one and misses nothing Claude Code would read.
     Each file read is that many bytes to parse of the work of the look,
     and each path tried a step of it (see Look): no more once that is
     spent, which the look says."""
-    home = os.path.expanduser("~")
-    found: dict[str, None] = {}
+    named = {instructions}
+    files = 0
     pending = [(instructions, 0)]
-    while pending and len(found) < MOST_IMPORTED:
+    while pending and files < MOST_IMPORTED:
         file, depth = pending.pop()
         for match in _IMPORT.finditer(_import_text(file, look)):
             word = match[1]
-            for named in dict.fromkeys((word, word.rstrip(_AFTER_IMPORT))):
+            for each in dict.fromkeys((word, word.rstrip(_AFTER_IMPORT))):
                 if not look.step():
-                    return list(found)[:MOST_IMPORTED]
-                path = expand_home(named, home)
+                    return
+                path = expand_home(each, home)
                 path = os.path.normpath(os.path.join(os.path.dirname(file), path))
-                if path in found or path == instructions or not os.path.isfile(path):
+                if path in named:
                     continue
-                found[path] = None
+                named.add(path)
+                is_file = os.path.isfile(path)
+                yield path, is_file
+                if not is_file:
+                    continue
+                files += 1
                 if depth + 1 < IMPORT_DEPTH:
                     pending.append((path, depth + 1))
-    return list(found)[:MOST_IMPORTED]
+
+
+def imported_files(instructions: str, look: Look) -> list[str]:
+    """The files a file of instructions has Claude read with it, theirs
+    too, no more than MOST_IMPORTED, see named_imports. Changing one of
+    those changes what Claude is told, with the CLAUDE.md as it was."""
+    named = named_imports(instructions, os.path.expanduser("~"), look)
+    return list(islice((path for path, is_file in named if is_file), MOST_IMPORTED))
 
 
 def _noted_in(tree: str) -> str:

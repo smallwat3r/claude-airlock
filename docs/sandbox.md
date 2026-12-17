@@ -37,6 +37,8 @@ A session is given:
   plain text. The launch names any included file it leaves out, such as
   one a session could have written. The image has no gpg, so sign your
   commits on the host.
+- **What your `~/.claude/CLAUDE.md` imports**, read-only, see
+  [Imported instructions](#imported-instructions).
 - **Your statusline script**, read-only, see [Statusline](#statusline).
 - **With `CLAUDE_AIRLOCK_API_LOG=1`**, a directory of its own at
   `~/.local/state/api-log`, where Claude Code writes what it sends to
@@ -78,8 +80,9 @@ in one. Keep these outside every directory you give a session:
 
 It never mounts a path through a link in such a directory when that
 link points outside it. That covers the project and extra
-directories, the parts of your `~/.claude` that are mounted, your git
-config and its includes, and the statusline. A launch started from
+directories, the parts of your `~/.claude` that are mounted, what your
+`CLAUDE.md` imports, your git config and its includes, and the
+statusline. A launch started from
 inside such a link is refused: start from the directory it leads to. A
 part of `~/.claude` that fails the check is replaced by an empty,
 read-only stand-in, and the launch says why. Where a session needs to
@@ -260,6 +263,26 @@ Docker's default runtime:
   model and each answer to a directory the launcher empties as it goes,
   see [The requests to the model](trace.md#the-requests-to-the-model).
   Nothing of it is sent anywhere.
+
+## Imported instructions
+
+Your `~/.claude/CLAUDE.md` can pull in other files, for instance to keep
+private instructions out of a dotfiles repository
+(`@~/.claude/CLAUDE.private.md`). A session has them too, read-only even
+with `CLAUDE_AIRLOCK_RW_CONFIG=1`, along with what they import.
+
+- Only Markdown files directly in `~/.claude` are mounted. A session may
+  have been able to write your `CLAUDE.md`, and could otherwise have it
+  name another project's transcripts. The launch names any other file it
+  leaves out. Move it there, or into `~/.claude/rules`, which is mounted
+  whole.
+- A Markdown file in `~/.claude` that is missing, or that breaks
+  [the rules on links](#links-a-session-could-have-left), reads as empty.
+  Otherwise one session could leave a file by that name for later ones to
+  follow.
+- Only the imports of `~/.claude/CLAUDE.md` count. A project's
+  `CLAUDE.md` that imports a file of your `~/.claude` finds nothing,
+  unless yours imports it too.
 
 ## Statusline
 

@@ -27,6 +27,7 @@ from ..docker import (
     docker_ok,
     env_arg,
 )
+from ..events import flat
 from ..files import (
     expand_home,
     private_dir,
@@ -36,7 +37,7 @@ from ..files import (
 )
 from ..launcher import Launcher
 from ..notice import warn
-from ..paths import docker_safe_name, is_strictly_under
+from ..paths import docker_safe_name, is_strictly_under, is_within, overlap
 from ..recording.net.model_api import user_base_hosts
 from ..settings import (
     CONTAINER_CLAUDE,
@@ -49,13 +50,23 @@ from ..settings import (
     variable,
 )
 from ..words import shell_words
+from .check.bounded import Look, check_budget
+from .check.fingerprint import MOST_IMPORTED, named_imports
 from .check.git_config import home_git_configs, included_configs
 from .claude_args import is_a_command, is_driven, says_option, says_permissions
 from .ending import Ending
 from .image import Image
-from .mounts.home import home_args, place_in_base, session_state, statusline_of
+from .mounts.home import (
+    MANAGED,
+    home_args,
+    place_anew_in_base,
+    place_in_base,
+    session_state,
+    stand_in,
+    statusline_of,
+)
 from .mounts.remembered import remember
-from .mounts.withheld import HostMounts, more_names
+from .mounts.withheld import HostMounts, Kind, more_names
 from .net.networks import RESERVED_NAMES
 from .runtime import DOCKERS_OWN, Runtime
 
@@ -492,6 +503,101 @@ def mount_own_statusline(
         if refused:
             warn(f"the statusline {path} is not mounted: {refused.said}")
         return
+
+
+# The user's instructions in ~/.claude, whose imports are mounted, and how
+# the name of a file it can have mounted ends, see mount_imports
+INSTRUCTIONS = "CLAUDE.md"
+IMPORTED_ENDING = ".md"
+# Of the files it imports that are not mounted, as many as a launch names
+NAMED_NOT_IMPORTED = 3
+
+
+def _say_not_imported(host: Host, files: Sequence[str]) -> None:
+    """Say which files the user's CLAUDE.md imports that a session does
+    not have, for what they are or where, see mount_imports: on one line,
+    the first few (NAMED_NOT_IMPORTED), as a session can have written
+    what names them. Nothing when there is none."""
+    if not files:
+        return
+    named = ", ".join(flat(path) for path in files[:NAMED_NOT_IMPORTED])
+    more = len(files) - NAMED_NOT_IMPORTED
+    listed = f"{named} and {more} more" if more > 0 else named
+    warn(
+        f"not mounted, though {os.path.join(host.claude_dir, INSTRUCTIONS)} imports"
+        f" {'it' if len(files) == 1 else 'them'}: {listed}. Of what it imports, a"
+        f" session has the Markdown files right in {host.claude_dir}"
+    )
+
+
+def mount_imports(
+    host: Host, mounted: Sequence[str], from_host: HostMounts
+) -> list[RunArg]:
+    """What the user's ~/.claude/CLAUDE.md imports of ~/.claude, by a line
+    such as @~/.claude/private.md, and what those files import: each
+    mounted alone, read-only, through from_host. With
+    CLAUDE_AIRLOCK_RW_CONFIG too, that is about the parts of ~/.claude
+    Claude Code has a name for.
+
+    Only Markdown files right in ~/.claude, whoever wrote what names them.
+    A session can have: CLAUDE.md is kept as a link into a repository of
+    dotfiles as often as not, which one was given. Refused for that, as a
+    statusline is (see _settings_kept), the user would be without their
+    instructions for good once a session had their dotfiles. What Claude
+    Code keeps for itself is no such file, the transcripts, the prompts
+    and the plans of every project, and its config with the tokens of its
+    servers: all a session gains by naming one is another file of the
+    user's instructions. The others it imports are said, see
+    _say_not_imported, but for those in the project or a directory mounted
+    next to it (mounted), which are there already, and those out of the
+    home directory, where a session has the image's.
+
+    One that is not there, or is not mounted, has an empty stand-in in its
+    place, as a part of ~/.claude has, see protect_config_args: the base
+    is every sandboxed session's to write, and what one left there by that
+    name the later ones would follow as the user's word. So has any other
+    Markdown file it names in ~/.claude, in a directory there too. What is
+    returned is the stand-ins. None of it where CLAUDE.md itself is kept
+    back: the session has an empty one, which names nothing."""
+    instructions = os.path.join(host.claude_dir, INSTRUCTIONS)
+    if from_host.refused(instructions, (host.claude_dir,)) is not None:
+        return []
+    args: list[RunArg] = []
+    placed: list[str] = []
+    not_imported: list[str] = []
+    look = Look(check_budget())
+    for path, is_file in named_imports(instructions, host.home, look):
+        if len(placed) == MOST_IMPORTED:
+            break
+        if any(is_within(path, root) for root in mounted):
+            continue
+        inner = os.path.relpath(path, host.claude_dir)
+        in_claude = is_strictly_under(path, host.claude_dir)
+        if in_claude and inner.split(os.sep)[0] in MANAGED:
+            # The launcher has its own way with it
+            continue
+        markdown = in_claude and inner.endswith(IMPORTED_ENDING)
+        wanted = markdown and os.sep not in inner
+        if is_file and not wanted and is_strictly_under(path, host.home):
+            not_imported.append(path)
+        if not markdown or any(overlap(path, each) for each in placed):
+            # Nor one in another, a file can be mounted over one of them
+            continue
+        placed.append(path)
+        place_anew_in_base(host, inner)
+        if wanted and os.path.lexists(path):
+            refused = from_host.claude_part(inner, "ro,z", takes=Kind.FILE)
+            if refused is None:
+                continue
+            warn(
+                f"{flat(path)} is not mounted, the session has an empty one:"
+                f" {refused.said}"
+            )
+        empty = stand_in(host, INSTRUCTIONS)
+        target = f"{CONTAINER_CLAUDE}/{inner}"
+        args.append(bind(empty, target, Origin.LAUNCHER, "ro,z"))
+    _say_not_imported(host, not_imported)
+    return args
 
 
 # What a session can write to outside its mounts. /tmp is where builds and
