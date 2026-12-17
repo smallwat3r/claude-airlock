@@ -53,8 +53,8 @@ from ..data.stored import (
     MOST_STORED,
     MadeOf,
     RecordsHeld,
-    Room,
     Stamps,
+    StoreRoom,
     digestible,
     failed_before,
     figures_kept_as_made,
@@ -100,8 +100,9 @@ class Kept(NamedTuple):
     """What a pass of the maker kept: how many views, and of how many
     conversations the figures. And what it did not: of how many
     conversations nothing, as other names of the files of a later one
-    (see _Listing), and as past the room of the project's store, and how
-    many files of other projects' stores it let go of, see Pruned."""
+    (see _Listing), and as past the room of the project's store, and of
+    how many other projects it let go of all their stores kept, see
+    Pruned."""
 
     views: int
     figures: int
@@ -160,7 +161,7 @@ def make_views(host: Host, stop: threading.Event | None = None) -> Kept:
     store_figures), then the view of each that is long to make, and keep
     those that are to be kept (see store_view), once what was kept of
     the others is let go of (see pruned_views), within the room of the
-    project's store (see Room of stored.py): the next is not made once
+    project's store (see StoreRoom): the next is not made once
     it is full, and what the pass kept past it is let go of as it ends.
     The figures first: a dashboard that starts lists every conversation,
     and opens few. Stopped between two once stop is set. One that cannot
@@ -183,10 +184,10 @@ def _kept(
 ) -> int:
     """Make what made makes of each conversation listed that is chosen, in
     turn, until stop is set or the room of the project's store is full
-    (see Room), see make_views: given the stamps of its files as they are
+    (see StoreRoom), see make_views: given the stamps of its files as they are
     then, see view_stamps. How many it kept."""
     kept = 0
-    room = Room(host, listing.viewed)
+    room = StoreRoom(host, listing.viewed)
     for path, made_of in listing.figured.items():
         if (stop is not None and stop.is_set()) or not room.left:
             break
@@ -337,9 +338,10 @@ def _not_kept(kept: Kept) -> list[str]:
         )
     if kept.elsewhere:
         said.append(
-            f"{kept.elsewhere} files of other projects' views and figures let"
-            f" go of, the longest written first, all of them took more than"
-            f" the {size(MOST_STORED.every)} they may"
+            f"what {kept.elsewhere} other projects kept of their views and"
+            " figures let go of, those no session ran in for the longest"
+            f" first, all of them took more than the {size(MOST_STORED.every)}"
+            " they may"
         )
     return said
 

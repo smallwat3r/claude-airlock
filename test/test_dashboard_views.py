@@ -1719,42 +1719,50 @@ class MakerTest(LauncherTest):
         assert "1 views and the figures of 1 conversations kept" in said
         assert "nothing kept of 3 conversations past the latest" in said
 
-    def test_other_projects_stores_give_room_the_longest_written_first(
+    def test_other_projects_stores_give_room_the_least_lately_run_first(
         self, sandbox: None, monkeypatch: pytest.MonkeyPatch
     ):
         # As many projects as the user has: past the room of all, what a
-        # project no session ran in lately keeps goes first, the one whose
-        # session runs has the room of one
+        # project no session ran in lately keeps goes first, whole, the one
+        # whose session runs has the room of one
         path = long_session(self, "claude-proj")
-        elsewhere = Path(self.host.state.views_dir, "-elsewhere")
-        elsewhere.mkdir(parents=True)
-        files = [
-            elsewhere / f"{uuid.UUID(int=number)}{suffix}"
-            for number, suffix in enumerate(stored.STORED_SUFFIXES, 40)
-        ]
-        # Nor what is not kept of a conversation, or a saving underway
-        others = [elsewhere / "notes.txt", elsewhere / f".x{views.SAVING_SUFFIX}"]
         began = time.time() - 3600
-        for at, file in enumerate((*others, *files)):
+        stores = {}
+        for name, passed in (("-lately", 300), ("-idle", 0), ("-between", 200)):
+            place = Path(self.host.state.views_dir, name)
+            place.mkdir(parents=True)
+            stores[name] = [
+                place / f"{uuid.UUID(int=40)}{suffix}"
+                for suffix in (stored.VIEW_SUFFIX, stored.FAILED_SUFFIX)
+            ]
+            # Its files written after the others', which is not what goes
+            for file in stores[name]:
+                file.write_bytes(b"x" * 1000)
+                os.utime(file, (began + 1000 - passed, began + 1000 - passed))
+        # Nor what is not kept of a conversation, or a saving underway
+        idle = Path(self.host.state.views_dir, "-idle")
+        others = [idle / "notes.txt", idle / f".x{views.SAVING_SUFFIX}"]
+        for file in others:
             file.write_bytes(b"x" * 1000)
-            os.utime(file, (began + at, began + at))
+        # When the maker of each last passed there
+        for name, passed in (("-lately", 300), ("-idle", 0), ("-between", 200)):
+            place = Path(self.host.state.views_dir, name)
+            os.utime(place, (began + passed, began + passed))
         most = 1 << 30
-        room = stored.StoreBound(most, most + 2500)
-        monkeypatch.setattr(stored, "MOST_STORED", room)
+        monkeypatch.setattr(stored, "MOST_STORED", stored.StoreBound(most, most + 4500))
         kept = maker.make_views(self.host)
-        assert kept == maker.Kept(views=1, figures=1, elsewhere=2)
-        assert [file.exists() for file in (*others, *files)] == [
-            True,
-            True,
-            False,
-            False,
-            True,
-            True,
-        ]
+        assert kept == maker.Kept(views=1, figures=1, elsewhere=1)
+        assert [file.exists() for file in stores["-idle"]] == [False, False]
+        for name in ("-lately", "-between"):
+            assert all(file.exists() for file in stores[name])
+        assert all(file.exists() for file in others)
         assert stored.stored_view(self.host, path) is not None
+        # Its own store passed now, which goes last
+        own = stored.view_file(self.host, path).parent
+        assert own.stat().st_mtime > began + 3000
         said = maker._not_kept(kept)
         assert len(said) == 1
-        assert said[0].startswith("2 files of other projects' views and figures")
+        assert said[0].startswith("what 1 other projects kept of their views")
 
     def test_one_a_session_of_its_time_still_runs_is_made_once_while_it_does(
         self, sandbox: None, monkeypatch: pytest.MonkeyPatch

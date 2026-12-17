@@ -195,15 +195,14 @@ class Why(enum.StrEnum):
     )
     NOT_MADE = (
         "not kept: the next session of the project that starts the"
-        " dashboard makes it, unless later conversations fill the room kept"
-        " for the project or its file is kept under a later name, and it is"
-        " read as it is opened"
+        " dashboard makes it, the latest conversations first within the room"
+        " kept for the project. Until then it is read as it is opened"
     )
     FIGURES_NOT_MADE = (
         "not kept: the next session of the project that starts the"
-        " dashboard makes them, unless later conversations fill the room kept"
-        " for the project or their file is kept under a later name, and they"
-        " are read as they are listed"
+        " dashboard makes them, the latest conversations first within the"
+        " room kept for the project. Until then they are read as they are"
+        " listed"
     )
     FAILED = (
         "not made: its making failed, the log of the views says why, it is"
