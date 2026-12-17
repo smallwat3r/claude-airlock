@@ -351,7 +351,7 @@ class RecorderTest(LauncherTest):
 
         first = files.held_size(lines[0]) + 1000
         budget = Budget(300, most_bytes=first)
-        room = compared_module.Room(budget, cost)
+        room = compared_module.HeldRoom(budget, cost)
         compared = compared_module.compare(self.host, self.transcript, room)
         assert compared.gone == self.entries[:1]
         assert compared.more_gone == len(self.entries) - 1

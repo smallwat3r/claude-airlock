@@ -2863,9 +2863,7 @@ class BudgetTest(LauncherTest):
         lines = [own.read_bytes(), made[0].read_bytes()]
         events = session_trace.EVENTS_MADE
         room = sum(
-            files.held_size(line)
-            + events.held * entries_module.events_of(json.loads(line), events.kinds)
-            for line in lines
+            files.held_size(line) + events.taken(json.loads(line)) for line in lines
         )
         # And the captures' share, which the transcripts stop short of
         kept = room // (session_trace.CAPTURES_SHARE - 1)
@@ -2957,12 +2955,15 @@ class BudgetTest(LauncherTest):
         budget = Budget(300, most_bytes=room + kept)
         traced, held = self.held_by_trace(own, budget)
         removed = sum(event.fields.get("removed") is True for event in traced.events)
-        # The first is shown, and what is past it said not to be
-        assert removed == 2000
+        # Of what is left as each is compared, half is for what it held:
+        # the first line of the first is shown, and what is past it said
+        # not to be
+        assert removed == 1000
         part = session_trace.transcripts_budget(Budget(300, most_bytes=room + kept))
         said = (
-            f"NOT ALL READ, past its limit of {part.bytes_said()}: 1 in part,"
-            " 1 not at all, what is past that is not told"
+            "NOT ALL READ, past what lines changed since they were copied may"
+            f" take of its limit of {part.bytes_said()}: 3 in part, what is past"
+            " that is not told"
         )
         assert labelled("transcripts", said) in traced.header
         # Each event made of them taken from the budget, and what they
@@ -2971,6 +2972,37 @@ class BudgetTest(LauncherTest):
         assert held - held_alone <= budget._bytes - alone._bytes
         # The rest is the captures'
         assert budget.spent is None
+
+    def test_lines_removed_late_leave_room_for_those_kept_from_before(self):
+        # A session runs a command, writes lines of a thousand one-letter
+        # blocks after it, has the launcher copy them and removes them:
+        # what they would take once held is past the budget, and the
+        # command it kept is read all the same
+        junk = [
+            {
+                "type": "assistant",
+                "timestamp": "2026-01-02T10:00:01Z",
+                "message": {"id": f"j{n}", "content": [{"type": "text"}] * 1000},
+            }
+            for n in range(3)
+        ]
+        own = self.write_transcript(self.SESSION, [self.ran("t1", "make"), *junk])
+        catch_up(own, copy_path(self.host, own))
+        own.write_text(json.dumps(self.ran("t1", "make")) + "\n")
+        copies = len(copy_path(self.host, own).read_bytes())
+        room = copies + len(own.read_bytes()) + (1 << 20)
+        kept = room // (session_trace.CAPTURES_SHARE - 1)
+        budget = Budget(300, most_bytes=room + kept)
+        traced = session_trace.traced_session(own, self.host, False, budget)
+        assert self.commands(traced) == ["$ make"]
+        assert (
+            labelled(
+                "transcript",
+                "CHANGED: 3 lines the launcher copied are gone or altered, they are"
+                " shown as REMOVED",
+            )
+            in traced.header
+        )
 
     def test_what_no_event_is_made_of_takes_what_it_holds_alone(self):
         # A session fills its transcript with what a walk makes no event

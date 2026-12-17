@@ -37,7 +37,7 @@ from ...files import (
 from ...projects import listed_transcripts, projects_dir_of, transcript_dirs
 from ...recording.transcripts.compared import (
     Compared,
-    Room,
+    HeldRoom,
     compare,
     left_uncompared,
 )
@@ -504,6 +504,17 @@ class Reading:
         lines, or of what their copies hold that they no longer do."""
         return len(self._cut)
 
+    def said(self) -> str:
+        """Why it read some in part, see Budget.said: its budget was spent,
+        or, with some left, what lines changed since they were copied may
+        take of it, see _compare. Empty while it read all."""
+        if self._cut and self.budget.spent is None:
+            return (
+                "past what lines changed since they were copied may take of"
+                f" its limit of {self.budget.bytes_said()}"
+            )
+        return self.budget.said()
+
     def compared(self, host: Host, path: Path) -> Compared | None:
         """A transcript next to the launcher's copies of it, see compare,
         once what that reads is taken from the budget: the copies, and
@@ -541,12 +552,17 @@ class Reading:
         transcript, a few megabytes of copies can be made into gigabytes
         of events, and a session has up to a thousand subagents. Those
         past the budget are counted, and the transcript is one read in
-        part. Of a reading that makes none, as what is said as a session
+        part. They take no more than half of what is left of it: the
+        transcript's own lines are read after them, and lines a session
+        wrote late and removed are not to crowd out those it kept from
+        before. Of a reading that makes none, as what is said as a session
         ends reads one transcript at a time and lets go of each, they are
-        held within a room of the comparing's own, see Room.alone."""
+        held within a room of the comparing's own, see HeldRoom.alone."""
         if self._made is None:
             return compare(host, path)
-        found = compare(host, path, Room(self.budget, self._made.taken))
+        left = self.budget.bytes_left()
+        share = self.budget if left is None else self.budget.short_of(left // 2)
+        found = compare(host, path, HeldRoom(share, self._made.taken))
         if found.more_gone or found.more_put_in:
             self._cut.add(path)
         return found

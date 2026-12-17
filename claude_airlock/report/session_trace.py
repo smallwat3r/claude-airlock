@@ -133,7 +133,7 @@ CAPTURES_SHARE = 4
 # are long, counts 5% more. --trace, which makes no view, reads one
 # within 0.77 times its count, 3.1 GB at TRACE_BYTES. The entries of the
 # launcher's copies that a transcript no longer has, and of what was put
-# in it, take from the budget the same way as they are held (see Room of
+# in it, take from the budget the same way as they are held (see HeldRoom of
 # compared.py): of the copies of removed subagents, a thousand results
 # to a line, a view is made within 0.83 times its count, and --trace
 # reads them within 0.57
@@ -366,7 +366,7 @@ def _budget_header(reading: Reading, walked: bool) -> list[str]:
         parts = [f"{reading.cut} in part"] if reading.cut else []
         parts += [f"{reading.left} not at all"] if reading.left else []
         said = (
-            f"NOT ALL READ, {budget.said()}: {', '.join(parts)}, what is past"
+            f"NOT ALL READ, {reading.said()}: {', '.join(parts)}, what is past"
             " that is not told"
         )
         lines.append(labelled("transcripts", said))
