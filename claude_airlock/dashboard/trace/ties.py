@@ -304,10 +304,14 @@ class _Tying:
     def _connected(self, event: Event) -> tuple[str, ...]:
         """A connection, as all that is told of it is tied, and the calls
         it was opened during, as the trace says (see Timeline of
-        stream.py), the one started last first."""
+        stream.py), the one started last first: none of them for one made
+        in a container that is not the conversation's own (see
+        Tied.owns)."""
         number = connection_number(event.link.partition(".")[0])
         own = () if number is None else (event.link.partition(".")[0],)
-        said = event.fields.get("during")
+        said = (
+            event.fields.get("during") if self.tied.owns(container_of(event)) else None
+        )
         during = tuple(
             self.values.get(one) or call_value(one)
             for one in (said if isinstance(said, list) else ())
@@ -321,8 +325,6 @@ class _Tying:
                 reverse=True,
             )
         )
-        if not self.tied.owns(container_of(event)):
-            during = ()
         if own and during:
             self.of_connection[own[0]] = during
         elif own:
