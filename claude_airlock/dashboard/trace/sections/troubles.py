@@ -38,8 +38,9 @@ LOOKED_AT = 200
 # not from each dot in it: a line of a session's output can be a name of
 # any length, and a look from each dot would take as long as its square
 _CAUSE = re.compile(
-    r"(?:(?<![A-Za-z_.])[A-Za-z_.]*(?:Error|Exception)|\b(?:error|ERROR|fatal"
-    r"|FAIL(?:ED)?|failed|denied|refused|not found|No such file))\b"
+    r"(?<![A-Za-z_.])[A-Za-z_.]*(?:Error|Exception)\b"
+    r"|\b(?:error|ERROR|fatal|FAIL(?:ED)?|failed|denied|refused"
+    r"|not found|No such file)\b"
 )
 # The lines that say a command failed and no more: Claude Code's exit
 # code, make's own line after the command it ran, and a count of what
