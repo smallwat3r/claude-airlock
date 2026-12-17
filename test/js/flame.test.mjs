@@ -157,22 +157,23 @@ const took = (programs) => {
 };
 
 /**
- * Whether laying out some programs takes less than twice what laying out
- * others takes, in one of three tries of the others then them: what else
- * the machine runs slows both of a try alike as it comes and goes, and
- * can still slow one of them
+ * Whether laying out some programs takes less than so many times what
+ * laying out others takes, in one of three tries of the others then
+ * them: what else the machine runs slows both of a try alike as it comes
+ * and goes, and can still slow one of them
  * @param {object[]} programs
  * @param {object[]} others
+ * @param {number} times
  */
-const quick = (programs, others) => {
+const quick = (programs, others, times) => {
   for (let tries = 0; tries < 3; tries += 1) {
-    const bound = 2 * took(others);
+    const bound = times * took(others);
     if (took(programs) < bound) return true;
   }
   return false;
 };
 
-test("a line of programs each starting the next is laid out as a short one, no slower than as many side by side", () => {
+test("a line of programs each starting the next is laid out as a short one, in about the time as many one after another take", () => {
   // As many as the server lets through: a script that starts a copy of
   // itself and ends, again and again
   const many = 4000;
@@ -184,12 +185,16 @@ test("a line of programs each starting the next is laid out as a short one, no s
   assert.deepEqual(layout.placed, short.placed);
   assert.equal(layout.rows, MOST_ROWS);
   assert.equal(layout.left, many - 1 - MOST_ROWS);
-  // One program that started all the others, each running beside the
-  // others: every one of them packed past all those before it
-  const side = Array.from({ length: many }, (_, place) =>
-    program(place, place ? 0 : null, place * 0.01, place ? 100 : null),
+  // One program that started all the others, one after another: each
+  // takes the row the one before it let go of, as many programs laid out
+  // in a time that grows as their number does. Ten times that leaves
+  // room for what else the machine runs, where a layout that copies what
+  // a block holds into each block over it takes a hundred times as long
+  // or more.
+  const after = Array.from({ length: many }, (_, place) =>
+    program(place, place ? 0 : null, place * 0.01, place ? 0.005 : null),
   );
-  assert.ok(quick(line, side));
+  assert.ok(quick(line, after, 10));
 });
 
 test("the one program that started the one that started all others is left out, once", () => {
