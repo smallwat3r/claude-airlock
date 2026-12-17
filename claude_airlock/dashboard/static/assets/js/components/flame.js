@@ -136,8 +136,8 @@ export function treeLayout(programs, end, most = MOST_ROWS) {
   const { children, roots } = childrenOf(programs);
   // Each program's block: how many rows it takes, when the latest program
   // in it ends, and the row it starts on within the block it is packed
-  // in. The row of each program is worked out once, in a walk from the
-  // top, and the rows taken in a block are kept as one run for each block
+  // in. The row of each program is worked out once, in one pass down the
+  // list, and the rows taken in a block are kept as one run for each block
   // packed in it, not row by row: a line of programs each starting the
   // next costs no more than its length.
   /** @type {number[]} */
@@ -179,19 +179,18 @@ export function treeLayout(programs, end, most = MOST_ROWS) {
   /** @type {Placed[]} */
   const placed = [];
   let left = 0;
-  // Each program with its row, before those it started in their order:
-  // the last pushed is the next taken
-  /** @type {[number, number][]} */
-  const next = [];
-  for (let k = heads.length - 1; k >= 0; k -= 1) next.push([heads[k], offset[heads[k]]]);
-  while (next.length) {
-    const [p, row] = /** @type {[number, number]} */ (next.pop());
-    const one = /** @type {TreeProgram} */ (programs[p]);
+  // Each program's row by that of the one that started it, which comes
+  // before it: those over the top have none and are left out
+  /** @type {(number | undefined)[]} */
+  const rowOf = [];
+  for (const p of heads) rowOf[p] = offset[p];
+  programs.forEach((one, p) => {
+    const row = rowOf[p];
+    if (row === undefined) return;
+    for (const under of children[p] ?? []) rowOf[under] = row + offset[under];
     if (row >= most) left += 1;
     else placed.push({ p, row, from: one.t, to: drawnTo(one, end) });
-    const under = children[p] ?? [];
-    for (let k = under.length - 1; k >= 0; k -= 1) next.push([under[k], row + offset[under[k]]]);
-  }
+  });
   placed.sort((a, b) => a.from - b.from || a.row - b.row);
   return { placed, rows: Math.min(most, all.height), left };
 }
