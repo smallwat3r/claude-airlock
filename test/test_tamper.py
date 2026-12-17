@@ -3162,16 +3162,13 @@ class CtrlCAtTheEndTest:
         given: list[Budget] = []
         checked: list[str] = []
 
-        def recorded(*given: object) -> int:
+        @contextlib.contextmanager
+        def recorded(*_: object) -> Iterator[cli.Ran]:
             ending.started()
             ending.session_over()
             if not during_the_digest:
                 signal.raise_signal(signal.SIGINT)
-            # The digest, run by the session once its recorders are done
-            digest = given[-1]
-            assert callable(digest)
-            digest([], {})
-            return 0
+            yield cli.Ran(0, [], {})
 
         def digest(*_: object, budget: Budget) -> None:
             given.append(budget)

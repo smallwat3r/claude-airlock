@@ -1360,16 +1360,11 @@ class MovedMeanwhileTest(LauncherTest):
         with (
             unittest.mock.patch.object(cli, "session_run_args", then_moved),
             pytest.raises(Fatal, match="it goes through"),
-        ):
             cli.recorded_session(
-                plan,
-                "claude-proj",
-                Ending("claude-proj"),
-                DOCKERS_OWN,
-                "",
-                Reach.OPEN,
-                digest=unittest.mock.Mock(),
-            )
+                plan, "claude-proj", Ending("claude-proj"), DOCKERS_OWN, "", Reach.OPEN
+            ),
+        ):
+            pytest.fail("the session was run")
         assert [call for call in self.calls() if call[0] == "run"] == []
         # Nor a container of its name removed, which would be another's
         assert ["rm", "--force", "claude-proj"] not in self.calls()
@@ -1579,16 +1574,11 @@ class CheckedMountsTest(LauncherTest):
         with (
             unittest.mock.patch.object(cli, "session_run_args", past_withheld),
             pytest.raises(Fatal, match="HostMounts did not mount it there"),
-        ):
             cli.recorded_session(
-                plan,
-                "claude-proj",
-                Ending("claude-proj"),
-                DOCKERS_OWN,
-                "",
-                Reach.OPEN,
-                digest=unittest.mock.Mock(),
-            )
+                plan, "claude-proj", Ending("claude-proj"), DOCKERS_OWN, "", Reach.OPEN
+            ),
+        ):
+            pytest.fail("the session was run")
         assert [call for call in self.calls() if call[0] == "run"] == []
 
 

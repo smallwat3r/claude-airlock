@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import errno
 import json
 import os
 import re
@@ -18,11 +19,13 @@ import tempfile
 import threading
 import time
 import unittest.mock
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
-from harness import LauncherTest, Result, prompts_at
+from harness import FOLDS_CASE, LauncherTest, Result, prompts_at
 from packets import (
     UNNAMED,
     answer,
@@ -48,6 +51,8 @@ from packets import (
 )
 
 from claude_airlock import cli, errors, launcher, settings, state
+from claude_airlock.action import Action
+from claude_airlock.dashboard.host.maker_start import Maker
 from claude_airlock.recording import records, sidecar, started
 from claude_airlock.recording.net import address, egress_log, payloads, pcap
 from claude_airlock.recording.net import capture as capture_module
@@ -65,7 +70,11 @@ from claude_airlock.report import layout
 from claude_airlock.report.records import net_events
 from claude_airlock.report.records.predicates import part_of
 from claude_airlock.report.records.recorded import Recorded
+from claude_airlock.sandbox.ending import Ending
+from claude_airlock.sandbox.mounts import home
 from claude_airlock.sandbox.net import egress_proxy
+from claude_airlock.sandbox.net.networks import Reach
+from claude_airlock.sandbox.runtime import DOCKERS_OWN
 
 
 def within(source: str, sent: tuple[int, int, int, bytes, int]) -> bytes:
@@ -3390,26 +3399,90 @@ class CaptureSessionTest(LauncherTest):
         self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
         assert "NEW" not in self.launch("--trace").stdout
 
-    def test_what_a_session_reached_new_is_noted_before_its_end(self):
+
+class SessionEndTest(LauncherTest):
+    """What is done once a session is over, the session run through
+    named_session in this process with each step noted as it is taken:
+    what is said of it (its digest), its end noted, the maker of the views
+    told it is over."""
+
+    @pytest.fixture(autouse=True)
+    def steps_noted(self, sandbox: None, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.steps: list[str] = []
+        # Whether the record had what the session reached new as its end
+        # was noted
+        self.new_by_its_end = False
+        digest, note_end, over = cli.report_session, cli.note_end, Maker.over
+
+        def digested(*args: Any, **kwargs: Any) -> None:
+            self.steps.append("digest")
+            digest(*args, **kwargs)
+
+        def ended(*args: Any) -> None:
+            self.steps.append("end")
+            traced = records.read_traced_sessions(self.host)
+            self.new_by_its_end = any(session.new for session in traced)
+            note_end(*args)
+
+        def told(maker: Maker) -> None:
+            self.steps.append("maker")
+            over(maker)
+
+        monkeypatch.setattr(cli, "report_session", digested)
+        monkeypatch.setattr(cli, "note_end", ended)
+        monkeypatch.setattr(Maker, "over", told)
+
+    def ended(self, **env: str) -> int:
+        """Run a session of the project, with the settings of a launch of
+        the harness (see LauncherTest.launch) and those of env. Its exit
+        status."""
+        environ = {
+            **FOLDS_CASE,
+            "CLAUDE_AIRLOCK_DASHBOARD": "0",
+            "CLAUDE_AIRLOCK_NET_LOG": "0",
+            "CLAUDE_AIRLOCK_PROC_LOG": "0",
+            "CLAUDE_AIRLOCK_LINE_MODE": "0",
+            **env,
+        }
+        launch = settings.load_settings(environ, os.devnull)
+        image = unittest.mock.Mock(tag="img", language_servers=())
+        plan = cli.Plan(launch, self.host, image, Action.RUN, [], [], [])
+        home.prepare_home(self.host)
+        ending = Ending("claude-proj")
+        return cli.named_session(plan, "claude-proj", ending, DOCKERS_OWN, Reach.OPEN)
+
+    def test_a_session_is_said_of_before_its_end_is_noted_and_the_maker_told(self):
+        assert self.ended() == 0
+        assert self.steps == ["digest", "end", "maker"]
+
+    def test_a_session_whose_recorder_failed_is_not_said_of_and_still_ends(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # One that fails on its way out, a full disk: what the session's
+        # records hold is not whole
+        @contextlib.contextmanager
+        def failing(*_: object) -> Iterator[None]:
+            yield
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        monkeypatch.setattr(cli, "login_shared", failing)
+        with pytest.raises(OSError, match="No space left on device"):
+            self.ended()
+        assert self.steps == ["end", "maker"]
+
+    def test_what_a_session_reached_new_is_noted_before_its_end(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
         # The views of a session's conversation are made once its end is
         # noted: what was new to the project is in the record by then
+        capture = self.work / "capture.pcap"
+        capture.write_bytes(sample_capture(time.time()))
+        monkeypatch.setenv("FAKE_CAPTURE", str(capture))
         known = Path(self.host.state.destinations.path)
         known.parent.mkdir(parents=True)
         known.write_text(json.dumps({"tcp good.test 443": 1}))
-        assert self.captured().status == 0
-        traced = Path(self.host.state.traced_sessions.path).read_text()
-        (new,) = (
-            line[state.T]
-            for line in map(json.loads, traced.splitlines())
-            if line.get("new")
-        )
-        starts = Path(self.host.state.starts.path).read_text()
-        (ended,) = (
-            line[state.T]
-            for line in map(json.loads, starts.splitlines())
-            if line["did"] == started.ENDED
-        )
-        assert new <= ended
+        assert self.ended(CLAUDE_AIRLOCK_NET_LOG="1") == 0
+        assert self.new_by_its_end
 
 
 class EgressLogTest(LauncherTest):

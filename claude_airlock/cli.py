@@ -9,7 +9,7 @@ import io
 import os
 import sys
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
@@ -569,12 +569,17 @@ def collect_all_left_behind(host: Host, days: int) -> None:
         let_go_of_old_records(host, days)
 
 
-# What is said of a session once it is over, the digest, given what is to
-# be said of the limits it ran into and how long each of the project's
-# transcripts was when it started, see recorded_session
-type Digest = Callable[[list[str], dict[Path, int]], None]
+class Ran(NamedTuple):
+    """How a session went, for what is said of it once it is over: its
+    exit status, what is to be said of the limits it ran into, and how
+    long each of the project's transcripts was when it started."""
+
+    status: int
+    limits: list[str]
+    lengths: dict[Path, int]
 
 
+@contextmanager
 def recorded_session(
     plan: Plan,
     name: str,
@@ -582,124 +587,117 @@ def recorded_session(
     runtime: Runtime,
     capture: str,
     reach: Reach,
-    digest: Digest,
-) -> int:
+) -> Iterator[Ran]:
     """Run the session of a plan with its recorders around it, and its
-    doors open, and say what it did once they are done (digest), before
-    its end is noted. capture names the sidecar whose network namespace
-    the session is in, if any, reach what its network reaches. Returns
-    its exit status."""
+    doors open. capture names the sidecar whose network namespace the
+    session is in, if any, reach what its network reaches. Gives how it
+    went (see Ran) once its recorders are done, none when its run or a
+    recorder failed, and notes its end and tells the maker of the views
+    once the block is left: what is noted meanwhile is in the record the
+    views made once the session is over are made of."""
     settings, host, image = plan.settings, plan.host, plan.image
     # The container whose network namespace the session is in
     owner = capture or name
-    with contextlib.ExitStack() as running:
+    with contextlib.ExitStack() as noted:
         # The maker of the views of the project's conversations for the
         # dashboard, started before the session can change what it runs,
         # and told the session is over last: once its records are copied
         # out and its end is noted, what a view of it is made of
-        maker = running.enter_context(views_made(settings, host))
-        # What is done once the recorders are, see where the start is
-        # noted
-        at_last = running.enter_context(contextlib.ExitStack())
-        # The capture first, a filtered session's address is its
-        # sidecar's
-        for recording in (
-            session_captured(settings, host, name, image.tag),
-            session_address_recorded(settings, host, name, owner),
-            socket_proxy_watched(settings, host, name, owner),
-        ):
-            running.enter_context(recording)
-        told = running.enter_context(_session_watched(plan, name, owner, runtime))
-        copier = running.enter_context(transcripts_copied(host, settings.keep_days))
-        running.enter_context(login_shared(host))
-        hit = running.enter_context(limits_watched(settings, name))
-        hosts = running.enter_context(
-            hosts_asked(settings, host, name, owner, plan.is_chat)
-        )
-        agent = ssh_agent_door(settings, host, name, os.environ)
-        agent_args = running.enter_context(agent)
-        # Where Claude Code writes what it sends to the model, when that
-        # is kept
-        api_args = running.enter_context(api_logged(settings, host, name))
-        # The mounts, as late as they can be planned: what they go from
-        # and to is in directories a session that runs meanwhile can
-        # write, and the longer it is to docker run, the longer it has to
-        # move it. Checked again right before, see Placed.refuse_moved.
-        planned = session_run_args(plan, name, runtime, capture)
-        # How the sandbox is started, noted for a trace and what
-        # follows the sessions, and for a chat to say first
-        start = Start.of(
-            settings,
-            runtime,
-            image.tag,
-            plan.dirs,
-            # The agent's door is open when the host has an agent
-            ssh_agent=bool(agent_args),
-            net_ask=hosts is not None,
-            told=told,
-            plugins=enabled_plugins(host.claude_dir, host.project_dir),
-            # A --shell session runs bash, which is given no plugin
-            servers=image.language_servers if plan.runs_claude else (),
-        ).with_case_folding(planned.folding)
-        start = start.with_host_reached(reach is Reach.INTERNAL)
-        start = start.with_secrets_passed(passed_secrets(settings, os.environ))
-        start = start.with_model_hosts(planned.model_hosts)
-        said = note_start(host, name, start)
-        # Noted to be over once the recorders are done: what they note
-        # of the session as they end, its last requests to the model and
-        # the uses of a door that were only counted, is within its stay.
-        # Each notes nothing once it is closed, what it is in the middle
-        # of then is noted as it closes or not at all (see in_background,
-        # the close of each door and Monitor.finish of gvisor.py). Its
-        # name is not another session's to take before that. With
-        # the transcripts the copier saw written, which it is done with
-        # by then: a plain --trace picks the session's own by them.
-        at_last.callback(lambda: note_end(host, name, *copier.first_written()))
-        through: Through | None = None
-        if plan.is_chat:
-            # With the session of a tmux of the launcher's it runs in,
-            # which --attach reaches from elsewhere
-            tmux = held_name(host, os.environ)
-            sandbox = Sandbox.started(name, start, host.home, tmux)
-            through = partial(
-                chat,
-                host,
-                sandbox,
-                handover=plan.handover,
-                start=said,
-                guarded=settings.injection_stop,
-                hosts=hosts,
-                thinking=settings.thinking,
+        maker = noted.enter_context(views_made(settings, host))
+        # Its recorders, all done before how it went is given: its end is
+        # noted after them on every way out (see where the start is noted)
+        with contextlib.ExitStack() as running:
+            # The capture first, a filtered session's address is its
+            # sidecar's
+            for recording in (
+                session_captured(settings, host, name, image.tag),
+                session_address_recorded(settings, host, name, owner),
+                socket_proxy_watched(settings, host, name, owner),
+            ):
+                running.enter_context(recording)
+            told = running.enter_context(_session_watched(plan, name, owner, runtime))
+            copier = running.enter_context(transcripts_copied(host, settings.keep_days))
+            running.enter_context(login_shared(host))
+            hit = running.enter_context(limits_watched(settings, name))
+            hosts = running.enter_context(
+                hosts_asked(settings, host, name, owner, plan.is_chat)
             )
-        # Each mount of the session checked as one, those of its doors
-        # with the rest
-        run_args = planned.placed.checked_args([*planned.args, *agent_args, *api_args])
-        # Once the maker of the views has read all it runs, which the
-        # session could change (see dashboard/host/maker.py)
-        maker.ready()
-        try:
-            planned.placed.refuse_moved()
-            status = run_session(run_args, image, _command_args(plan), ending, through)
-        finally:
-            # Gone before its recorders are, and before what it left
-            # behind is checked: docker run can return and leave its
-            # container running (a client that was killed, a daemon that
-            # was restarted under it, a terminal that was detached), which
-            # would go on writing with nothing looking any more
-            remove_session_container(name)
-
-        # Once the recorders are done, which is when what they say is
-        # whole, and before the end is noted and the maker told: what the
-        # digest notes with the session's capture, the destinations it
-        # reached new, is then in the record the views made once the
-        # session is over are made of. Not once its run or a recorder
-        # raised.
-        def digested(failed: type[BaseException] | None, *_: object) -> None:
-            if failed is None:
-                digest(hit.lines(), copier.lengths)
-
-        at_last.push(digested)
-    return status
+            agent = ssh_agent_door(settings, host, name, os.environ)
+            agent_args = running.enter_context(agent)
+            # Where Claude Code writes what it sends to the model, when that
+            # is kept
+            api_args = running.enter_context(api_logged(settings, host, name))
+            # The mounts, as late as they can be planned: what they go from
+            # and to is in directories a session that runs meanwhile can
+            # write, and the longer it is to docker run, the longer it has to
+            # move it. Checked again right before, see Placed.refuse_moved.
+            planned = session_run_args(plan, name, runtime, capture)
+            # How the sandbox is started, noted for a trace and what
+            # follows the sessions, and for a chat to say first
+            start = Start.of(
+                settings,
+                runtime,
+                image.tag,
+                plan.dirs,
+                # The agent's door is open when the host has an agent
+                ssh_agent=bool(agent_args),
+                net_ask=hosts is not None,
+                told=told,
+                plugins=enabled_plugins(host.claude_dir, host.project_dir),
+                # A --shell session runs bash, which is given no plugin
+                servers=image.language_servers if plan.runs_claude else (),
+            ).with_case_folding(planned.folding)
+            start = start.with_host_reached(reach is Reach.INTERNAL)
+            start = start.with_secrets_passed(passed_secrets(settings, os.environ))
+            start = start.with_model_hosts(planned.model_hosts)
+            said = note_start(host, name, start)
+            # Noted to be over once the recorders are done: what they note
+            # of the session as they end, its last requests to the model and
+            # the uses of a door that were only counted, is within its stay.
+            # Each notes nothing once it is closed, what it is in the middle
+            # of then is noted as it closes or not at all (see in_background,
+            # the close of each door and Monitor.finish of gvisor.py). Its
+            # name is not another session's to take before that. With
+            # the transcripts the copier saw written, which it is done with
+            # by then: a plain --trace picks the session's own by them.
+            noted.callback(lambda: note_end(host, name, *copier.first_written()))
+            through: Through | None = None
+            if plan.is_chat:
+                # With the session of a tmux of the launcher's it runs in,
+                # which --attach reaches from elsewhere
+                tmux = held_name(host, os.environ)
+                sandbox = Sandbox.started(name, start, host.home, tmux)
+                through = partial(
+                    chat,
+                    host,
+                    sandbox,
+                    handover=plan.handover,
+                    start=said,
+                    guarded=settings.injection_stop,
+                    hosts=hosts,
+                    thinking=settings.thinking,
+                )
+            # Each mount of the session checked as one, those of its doors
+            # with the rest
+            run_args = planned.placed.checked_args(
+                [*planned.args, *agent_args, *api_args]
+            )
+            # Once the maker of the views has read all it runs, which the
+            # session could change (see dashboard/host/maker.py)
+            maker.ready()
+            try:
+                planned.placed.refuse_moved()
+                status = run_session(
+                    run_args, image, _command_args(plan), ending, through
+                )
+            finally:
+                # Gone before its recorders are, and before what it left
+                # behind is checked: docker run can return and leave its
+                # container running (a client that was killed, a daemon that
+                # was restarted under it, a terminal that was detached), which
+                # would go on writing with nothing looking any more
+                remove_session_container(name)
+        yield Ran(status, hit.lines(), copier.lengths)
 
 
 def named_session(
@@ -727,22 +725,30 @@ def named_session(
     # would be reported as one that ended without it
     check = PendingCheck.begin(host, name, watched)
     started = time.time()
-
-    def digest(limits: list[str], lengths: dict[Path, int]) -> None:
-        # Of the session's own files of secrets, as the recorder has
-        # them, see session_secrets
-        secrets = session_secrets(settings, host, watched)
-        # Its deadline counts from here, see Ending.skippable for Ctrl-C
-        budget = ending.skippable(digest_budget())
-        report_session(host, name, started, secrets, limits, lengths, budget=budget)
-
     # From here to the end of the checks, see interrupts_held: once the
     # session is over, Ctrl-C skips the digest, never the check
     with interrupts_held(ending):
         try:
-            status = recorded_session(
-                plan, name, ending, runtime, capture, reach, digest
-            )
+            # Said before its end is noted: what the digest notes with the
+            # session's capture, the destinations it reached new, is then
+            # in the views made once it is over. Not of one whose run or
+            # recorders failed, see recorded_session.
+            with recorded_session(plan, name, ending, runtime, capture, reach) as ran:
+                # Of the session's own files of secrets, as the recorder
+                # has them, see session_secrets
+                secrets = session_secrets(settings, host, watched)
+                # Its deadline counts from here, see Ending.skippable for
+                # Ctrl-C
+                budget = ending.skippable(digest_budget())
+                report_session(
+                    host,
+                    name,
+                    started,
+                    secrets,
+                    ran.limits,
+                    ran.lengths,
+                    budget=budget,
+                )
         finally:
             # Whatever became of the recorders on their way out and of the
             # digest, of a session that was run: this check matters more.
@@ -754,7 +760,7 @@ def named_session(
                     _hold_resumed(plan.handover, checked)
             else:
                 check.drop()
-    return status
+    return ran.status
 
 
 def _checked(check: PendingCheck, name: str, ending: Ending) -> Checked:
