@@ -219,8 +219,8 @@ class HostCheck:
         no check otherwise. Session A plants a git hook, B starts with it
         there, A takes it out and ends, B puts it back and ends: as each
         found it as it started, neither changed it. The earlier ones are
-        those of sessions still going, and those kept that could not be
-        run, see report_unchecked_sessions. Taken earlier, what they say
+        those of sessions still going, and those kept that were not run
+        now, see report_unchecked_sessions. Taken earlier, what they say
         was there when that session started: what that session or the
         user changed since is said by this check too, and that it may be
         their doing, see Whose."""
@@ -331,8 +331,8 @@ def _carried(
 
 class Earlier(NamedTuple):
     """A check still pending as another session starts: of a session that
-    is still going, or one that could not be run, kept for a later launch
-    (see report_unchecked_sessions). The name of its session, when it was
+    is still going, or one not run now, kept for a later launch (see
+    report_unchecked_sessions). The name of its session, when it was
     taken, and whether its session was still going."""
 
     session: str
@@ -471,11 +471,15 @@ def _run_kept(
     return checked
 
 
-def _pending_in(file: Path) -> tuple[Launcher, Earlier, tuple[int, int]] | None:
+def _pending_in(
+    file: Path, heard: bool
+) -> tuple[Launcher, Earlier, tuple[int, int]] | None:
     """The check kept in a file, with its session's launcher and the file
     as it was read (see file_id). None when there is none: said, and the
     file kept when it cannot be read now (a passing error, too many
-    files open, a disk that failed), dropped when it holds no check."""
+    files open, a disk that failed), dropped when it holds no check. Not
+    dropped by a launch whose errors are not heard (see unheard), which
+    would drop it without a word anyone reads."""
     try:
         with open(file, "rb") as opened:
             about = os.fstat(opened.fileno())
@@ -496,6 +500,8 @@ def _pending_in(file: Path) -> tuple[Launcher, Earlier, tuple[int, int]] | None:
             raise TypeError("not a session")
         earlier = Earlier(session, float(taken), check)
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        if not heard:
+            return None
         # Said out loud, a check must not vanish without a word
         warn(
             f"dropping an unreadable pending check: {file}",
@@ -511,9 +517,10 @@ def report_unchecked_sessions(directory: Path, lists: str = "") -> list[Earlier]
     first: of a session still going, left alone, and of one that could
     not be run now or would be said to nobody (see unheard), kept for a
     later launch."""
+    heard = not unheard(sys.stderr)
     pending: list[Earlier] = []
     for file in sorted(directory.glob(f"*{PENDING_CHECK}")):
-        found = _pending_in(file)
+        found = _pending_in(file, heard)
         if found is None:
             continue
         launcher, earlier, read_as = found
@@ -521,7 +528,7 @@ def report_unchecked_sessions(directory: Path, lists: str = "") -> list[Earlier]
         if session_alive(launcher, session):
             pending.append(earlier)
             continue
-        if unheard(sys.stderr):
+        if not heard:
             # Its report would be said to nobody and the check then let go
             # of: kept for a launch whose errors someone reads, as one
             # whose terminal is gone keeps it (see _run_kept)

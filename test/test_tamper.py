@@ -2958,7 +2958,7 @@ class SessionsTogetherTest(LauncherTest):
         self.begin("claude-proj")
         self.alive.clear()
         file = self.state / "pending-checks" / "claude-proj.json"
-        found = tamper._pending_in(file)
+        found = tamper._pending_in(file, heard=True)
         assert found is not None
         _, earlier, read_as = found
         # Another launcher ran it meanwhile, and a new session of the name
@@ -3118,6 +3118,20 @@ class UserLeftTest(LauncherTest):
         ):
             assert tamper.report_unchecked_sessions(pending.parent) == []
         assert f"  {hook}\n" in late.getvalue()
+        assert not pending.exists()
+
+    def test_an_unreadable_check_is_kept_by_a_launch_whose_errors_go_nowhere(self):
+        # Dropped, it would go without a word anyone reads
+        pending = self.state / "pending-checks" / "claude-proj.json"
+        pending.parent.mkdir(parents=True)
+        pending.write_text("{")
+        with open(os.devnull, "w") as nowhere, contextlib.redirect_stderr(nowhere):
+            assert tamper.report_unchecked_sessions(pending.parent) == []
+        assert pending.exists()
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            assert tamper.report_unchecked_sessions(pending.parent) == []
+        assert f"dropping an unreadable pending check: {pending}" in said.getvalue()
         assert not pending.exists()
 
     def test_what_is_said_to_the_null_device_alone_goes_nowhere(self, tmp_path):
