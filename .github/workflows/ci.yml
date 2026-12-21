@@ -11,7 +11,7 @@ permissions:
 env:
   # The uv every job runs, the one of the image (docker/base.Dockerfile),
   # refreshed with it by docker/update-pins.py
-  UV_VERSION: 0.13.12
+  UV_VERSION: 0.14.0
 
 jobs:
   lint:

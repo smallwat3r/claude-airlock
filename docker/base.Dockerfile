@@ -25,11 +25,11 @@
 
 # uv comes from its official image, as a named stage so it can be pinned by
 # digest (COPY --from cannot take a digest held in an ARG on the legacy builder)
-FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
 # The Debian release is part of the tag on purpose, a new Node major must not
 # silently move the image to another release
-FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214
 
 # The key the GitHub CLI repository is signed with
 ARG GH_KEYRING_SHA256=6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b
@@ -71,9 +71,9 @@ RUN apt-get update \
 # release is pinned and checksum-verified. The base has no unzip, Python's
 # zipfile extracts it instead. Only ast-grep is taken out of the zip: its
 # short alias sg would shadow the sg of Debian's login package.
-ARG AST_GREP_VERSION=0.51.3
-ARG AST_GREP_SHA256_AMD64=22803eb0c5bf83164fb7fd76d4721d355ecf0c8466ef47342c1ec7d80897ca47
-ARG AST_GREP_SHA256_ARM64=5b44fd68e78744934b359b07badce347d4197ed50b341d50f1f99d056ecedb08
+ARG AST_GREP_VERSION=0.51.4
+ARG AST_GREP_SHA256_AMD64=d45e3e09868fe7feda84a8d3ea507529c651b5a251e4a39b628a4030180b02e1
+ARG AST_GREP_SHA256_ARM64=f69f77886e2facaf1ef953566f2dc50cbdc8a6ee0f491d77bbb213443fc7113b
 RUN ARCH="$(dpkg --print-architecture)" \
     && case "${ARCH}" in \
     amd64) AST_GREP_ARCH=x86_64; AST_GREP_SHA256="${AST_GREP_SHA256_AMD64}" ;; \

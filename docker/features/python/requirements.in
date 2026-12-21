@@ -1,8 +1,8 @@
 # The Python packages of the python feature, locked with what they need into
 # requirements.txt by docker/update-pins.py
-mypy==2.4.1
-ruff==0.17.6
-black==26.10.1
+mypy==2.5.0
+ruff==0.17.8
+black==26.12.0
 pytest==9.2.0
 ipython==9.19.1
 pre-commit==4.7.0

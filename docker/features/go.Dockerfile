@@ -5,9 +5,9 @@
 # Official tarball (apt's is outdated), pinned and checksum-verified. The shas
 # are recorded on purpose: fetching them from the same server as the artifact
 # would verify nothing. Update version and shas from https://go.dev/dl
-ARG GO_VERSION=go1.27.4
-ARG GO_SHA256_AMD64=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
-ARG GO_SHA256_ARM64=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92
+ARG GO_VERSION=go1.27.5
+ARG GO_SHA256_AMD64=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+ARG GO_SHA256_ARM64=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
 RUN ARCH="$(dpkg --print-architecture)" \
     && case "${ARCH}" in \
     amd64) GO_SHA256="${GO_SHA256_AMD64}" ;; \
@@ -31,7 +31,7 @@ ENV PATH="/usr/local/go/bin:${PATH}:/home/sandbox/.cache/go/bin"
 # to /usr/local/bin because GOPATH is mounted over at runtime, with a
 # throwaway GOPATH and build cache so neither stays in the image. go install
 # verifies the module against the Go checksum database.
-ARG GOPLS_VERSION=v0.24.0
+ARG GOPLS_VERSION=v0.25.0
 RUN GOBIN=/usr/local/bin GOPATH=/tmp/gopath GOCACHE=/tmp/gocache \
     go install "golang.org/x/tools/gopls@${GOPLS_VERSION}" \
     && rm -rf /tmp/gopath /tmp/gocache
