@@ -322,9 +322,10 @@ it is whole: until then `/copy` takes the one before it, and says so.
 pick, it shows which files would be put back and how many lines would
 come back or go, then asks before doing it. Like Claude Code's own
 `/rewind`, it restores what claude changed with its own file tools since
-that prompt, not what commands changed. The conversation stays as it
-is, and claude is not told, so tell it when that matters. It cannot run
-while a turn does.
+that prompt, not what commands changed. Claude leaves a file as it is
+when it is a link or has no good backup, and `/rewind` then says how
+many were left. The conversation stays as it is, and claude is not told,
+so tell it when that matters. It cannot run while a turn does.
 
 ### Permission questions
 

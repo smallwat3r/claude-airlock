@@ -9,6 +9,10 @@ and how much, and puts them back once the user said yes. The
 conversation goes on as it is: claude is not told, and what it said of
 those files is still what it remembers.
 
+Claude Code can leave some files as they are: it does not write through
+a link, nor to a file it could not back up. It says how many and not
+which, and so does the chat, before and after.
+
 Claude answers at once, and the chat waits for each answer no longer
 than ANSWER_WAIT. Asked to put the files back and given no answer in
 that time, it does not know whether they were: the request was sent,
@@ -45,6 +49,11 @@ ANSWER_WAIT = ANSWER_DUE
 # What is said once the files were put back, and what of a request to put
 # them back that claude has not answered: it was sent, so they may be
 PUT_BACK = "files put back, the conversation goes on as it is"
+# And when claude left some of them, so many, as they are
+NOT_ALL_PUT_BACK = (
+    "NOT ALL files put back, {:,} left as is (a link, or no good backup),"
+    " the conversation goes on as it is"
+)
 NOT_KNOWN = (
     "claude did not answer: it is NOT KNOWN whether the files were put back,"
     " what it answers is said if it does"
@@ -115,6 +124,22 @@ class Waited:
             return self._answers.get_nowait() if self._waiting else None
 
 
+def _no_backup_said(dry: dict) -> str:
+    """How many files claude has no good backup of, and leaves as they
+    are, as it says when it is asked what would be put back: empty for
+    none."""
+    left = counted(dry.get("skippedForFailedBackup"))
+    return f"{left:,} left as is (no good backup)" if left else ""
+
+
+def _put_back_said(result: dict) -> str:
+    """What is said of the files claude put back, by what it gave: with
+    how many it left as they are, those it had no good backup of counted
+    among them (skippedLinks)."""
+    left = counted(result.get("skippedLinks"))
+    return NOT_ALL_PUT_BACK.format(left) if left else PUT_BACK
+
+
 def _unsaid(_answer: Answer) -> None:
     """What claude answered late to what putting the files back would
     do: nothing was put back, and nothing is said of it."""
@@ -177,7 +202,9 @@ class Rewind:
         listed = files if isinstance(files, list) else []
         changed = [path for path in listed if isinstance(path, str)]
         if not changed:
-            self._page.note("chat", "no file claude changed since then to put back")
+            left = _no_backup_said(dry)
+            none = "no file claude changed since then to put back"
+            self._page.note("chat", f"nothing to put back, {left}" if left else none)
             return
         self._page.say(self._changed_lines(changed, dry))
         if self._answer(REWIND_SURE).lower() not in ("y", "yes"):
@@ -186,8 +213,9 @@ class Rewind:
         if self._turns.running:
             self._page.note("chat", "nothing put back: a turn runs now")
             return
-        if self._asked(prompt.id) is not None:
-            self._page.note("chat", PUT_BACK)
+        done = self._asked(prompt.id)
+        if done is not None:
+            self._page.note("chat", _put_back_said(done))
 
     def _answer(self, prompt: Prompt) -> str:
         """A line typed for a question of /rewind's, empty for none. A
@@ -203,8 +231,9 @@ class Rewind:
 
     def _changed_lines(self, changed: list[str], dry: dict) -> list[str]:
         """What /rewind says of the files that would be put back: how
-        many, the lines that would come back and go, and the first of
-        them."""
+        many, the lines that would come back and go, the first of them,
+        and how many claude has no good backup of, which it does not
+        name."""
         sizes = [
             f"{sign}{count}"
             for sign, key in (("+", "insertions"), ("-", "deletions"))
@@ -216,10 +245,12 @@ class Rewind:
         )
         shown = changed[:MOST_FILES_SHOWN]
         more = len(changed) - len(shown)
+        left = _no_backup_said(dry)
         return [
             labelled("chat", f"{heading}:"),
             *(f"  {given(path)}" for path in shown),
             *([f"  and {more} more"] if more else []),
+            *([f"  {left}"] if left else []),
         ]
 
     def _asked(self, prompt_id: str, dry_run: bool = False) -> dict | None:
@@ -257,5 +288,7 @@ class Rewind:
         """Say what claude answered to a request to put the files back
         once nobody waited for it any more: whether it did was said not
         to be known."""
-        if self._put_back(answer) is not None:
-            self._page.note("chat", f"claude answered /rewind late: {PUT_BACK}")
+        done = self._put_back(answer)
+        if done is not None:
+            said = _put_back_said(done)
+            self._page.note("chat", f"claude answered /rewind late: {said}")

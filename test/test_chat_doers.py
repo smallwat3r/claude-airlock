@@ -745,6 +745,47 @@ class RewindTest:
             ("rewind_files", {"user_message_id": "p1", "waited": True}),
         ]
 
+    def test_the_files_claude_left_as_they_are_are_not_said_to_be_put_back(self):
+        # What it leaves for want of a backup it says before, and the
+        # links once it came to write them
+        answers = [
+            {
+                "canRewind": True,
+                "filesChanged": ["/p/a.txt", "/p/link"],
+                "skippedForFailedBackup": 1,
+            },
+            {"canRewind": True, "skippedLinks": 2, "skippedForFailedBackup": 1},
+        ]
+
+        def request(_subtype: str, on_answer: pipe.OnAnswer, **_more: object) -> str:
+            response = {"subtype": "success", "response": answers.pop(0)}
+            on_answer(pipe.Answer.read(response, time.monotonic()))
+            return "chat-9"
+
+        prompts = rewind.Prompts()
+        prompts.sent("p1", "fix the build")
+        undo = rewind.Rewind(
+            page(), prompts, turn.Turns(), request, answering("1", "y")
+        )
+        with written() as lines:
+            undo.rewind([])
+        assert lines[-5:-1] == [
+            "# chat        2 files would be put back:",
+            "#   /p/a.txt",
+            "#   /p/link",
+            "#   1 left as is (no good backup)",
+        ]
+        assert lines[-1] == f"# chat        {rewind.NOT_ALL_PUT_BACK.format(2)}"
+        assert "NOT ALL files put back, 2 left as is" in lines[-1]
+        # None of them has a backup: files changed all the same
+        kept = {"canRewind": True, "filesChanged": [], "skippedForFailedBackup": 3}
+        claude = Claude(rewind_files={"subtype": "success", "response": kept})
+        _, lines = self.rewind(claude, "1")
+        assert lines[-1] == (
+            "# chat        nothing to put back, 3 left as is (no good backup)"
+        )
+        assert len(claude.asked) == 1
+
     def test_nothing_is_put_back_unless_the_user_says_so_and_claude_can(self):
         claude = Claude(
             rewind_files={
@@ -811,6 +852,13 @@ class RewindTest:
             f"# chat        claude answered /rewind late: {rewind.PUT_BACK}",
         ]
         assert "NOT KNOWN whether the files were put back" in rewind.NOT_KNOWN
+        answers = [
+            read(subtype="success", response={"canRewind": True, "skippedLinks": 1})
+        ]
+        assert rewound("1", "y")[-1] == (
+            "# chat        claude answered /rewind late: "
+            + rewind.NOT_ALL_PUT_BACK.format(1)
+        )
         answers = [read(subtype="error", error="no checkpoint\x1b[2J")]
         assert rewound("1", "y")[-2:] == [
             f"# chat        {rewind.NOT_KNOWN}",
