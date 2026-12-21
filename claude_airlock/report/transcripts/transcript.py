@@ -51,6 +51,7 @@ from .entries import (
     message_content,
     model_of,
     origin_of,
+    said_by_command,
     step_of,
     step_tokens,
     step_usage,
@@ -338,10 +339,9 @@ def command_said(content: str) -> list[str]:
     return parts
 
 
-def _command_event(when: float, entry: dict, verbose: bool) -> Event | None:
+def _command_event(when: float, content: object, verbose: bool) -> Event | None:
     """What a command of Claude Code's said (/model, /context), which the
-    model had no part in. None for an entry that holds nothing said."""
-    content = entry.get("content")
+    model had no part in. None for a content that holds nothing said."""
     said = command_said(content) if isinstance(content, str) else []
     text = "\n".join(said).strip()
     lines = [line for line in clean(text).splitlines() if verbose or line.strip()]
@@ -888,7 +888,7 @@ class Walk:
         stamp = local_time(entry)
         self._when = stamp.timestamp() if stamp else self._when
         if kind == Entry.SYSTEM and entry.get("subtype") == "local_command":
-            return self._command(entry)
+            return self._command(entry.get("content"))
         if kind not in (Entry.USER, Entry.ASSISTANT):
             return self._aside(entry)
         claude = claude_of(entry)
@@ -907,14 +907,17 @@ class Walk:
     def _prompted(self, who: Who, entry: dict) -> list[Event]:
         """What an entry of the user's side says besides its blocks: the
         permission mode it was given in, a prompt the user did not give,
-        the summary of a compaction among them, and what a call gave the
-        model in their name, the content of a skill. Nothing for an entry
-        of the model's."""
+        the summary of a compaction among them, what a command they gave
+        said, and what a call gave the model in their name, the content
+        of a skill. Nothing for an entry of the model's."""
         if entry.get("type") != Entry.USER:
             return []
         events = self._beside(self._asides.prompted(entry, self._when))
         if is_compact_summary(entry) and not origin_of(entry).outside:
             return events + self._summed(who, entry)
+        said = said_by_command(entry)
+        if said is not None:
+            return events + self._command(said)
         if given_by_call(entry) is not None:
             return events + self._beside(
                 self._asides.skill_given(entry, self._when, who)
@@ -1100,9 +1103,9 @@ class Walk:
     def _talk(self, who: Who, block: dict) -> list[Event]:
         return self._said(_talk_event(self._when, who, block, self._whole))
 
-    def _command(self, entry: dict) -> list[Event]:
+    def _command(self, content: object) -> list[Event]:
         """What a command of Claude Code's said, as of anything said."""
-        return self._said(_command_event(self._when, entry, self._whole))
+        return self._said(_command_event(self._when, content, self._whole))
 
     @property
     def _whole(self) -> bool:

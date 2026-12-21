@@ -121,6 +121,14 @@ TITLE_WIDTH = 70
 # where it then ends, see between
 _COMMAND_NAME = ("<command-name>", "</command-name>")
 _COMMAND_ARGS = ("<command-args>", "</command-args>")
+# What such a command said, when that is all a text holds: what it wrote
+# to its output and to its errors, each in tags of its own, and nothing
+# between them. Possessive, a text the session made long is gone over once
+_COMMAND_OUTPUT = re.compile(
+    r"\s*+(?:<local-command-(stdout|stderr)>"
+    r"(?:(?!</local-command-\1>).)*+</local-command-\1>\s*+)++",
+    re.DOTALL,
+)
 # A session id as Claude Code makes them, which names its session alone
 _WHOLE_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 # Of the directories of transcripts that could not be listed, as many as
@@ -867,13 +875,11 @@ def is_compact_summary(entry: dict) -> bool:
     return entry.get("type") == Entry.USER and bool(entry.get("isCompactSummary"))
 
 
-def is_prompt(entry: dict) -> bool:
-    """Whether an entry is something the user asked. Not what Claude Code
-    puts in their name or made itself, the summary of a compaction among
-    it, not what came from outside the session (see origin_of), and not
-    what a subagent is asked, which is in the call that started it. Of
-    its text blocks, not one that says a turn was stopped, see
-    interrupt_of."""
+def _is_as_the_users(entry: dict) -> bool:
+    """Whether an entry is written as what the user asked is: not what
+    Claude Code marks as its own, the summary of a compaction among it,
+    not what came from outside the session (see origin_of), and not what
+    a subagent is asked, which is in the call that started it."""
     return (
         entry.get("type") == Entry.USER
         and not entry.get("isMeta")
@@ -881,6 +887,25 @@ def is_prompt(entry: dict) -> bool:
         and not is_compact_summary(entry)
         and origin_of(entry).users
     )
+
+
+def said_by_command(entry: dict) -> str | None:
+    """What a command of Claude Code's said (/compact), in its tags, when
+    an entry is written as the user's and is that alone: Claude Code
+    records some commands so, and others in an entry of the system. None
+    for any other entry, a prompt that holds more than the tags too."""
+    content = message_content(entry)
+    if not isinstance(content, str) or not _is_as_the_users(entry):
+        return None
+    return content if _COMMAND_OUTPUT.fullmatch(content) else None
+
+
+def is_prompt(entry: dict) -> bool:
+    """Whether an entry is something the user asked, see
+    _is_as_the_users, and not what a command they gave said, see
+    said_by_command. Of its text blocks, not one that says a turn was
+    stopped, see interrupt_of."""
+    return _is_as_the_users(entry) and said_by_command(entry) is None
 
 
 def interrupt_of(block: dict) -> str | None:

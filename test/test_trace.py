@@ -2476,6 +2476,47 @@ class CommandTest:
         assert said.details == ["Set model to Sonnet[2J"]
         assert "for this session" in said.fields["text"]
 
+    def test_what_a_command_said_in_the_user_s_name_is_no_prompt(self):
+        # As Claude Code records /compact
+        said = "<local-command-stdout>Compacted </local-command-stdout>"
+        asked = [self.ENTRIES[0], prompt(said)]
+        shown = [(e.who, e.what, e.details) for e in events(asked)]
+        assert shown == [
+            (Who.USER, "prompt", ["/model sonnet"]),
+            (Who.CLAUDE, "command", ["Compacted"]),
+        ]
+        assert len(entries_module.prompts(asked)) == 1
+        errors = "<local-command-stderr>no\nsuch</local-command-stderr>"
+        (both,) = events([prompt(f"{said}\n{errors}\n")])
+        assert (both.what, both.details) == ("command", ["Compacted ", "no", "such"])
+        assert events([prompt("<local-command-stdout></local-command-stdout>")]) == []
+
+    def test_a_prompt_that_holds_more_than_what_a_command_said_is_one(self):
+        said = "<local-command-stdout>a</local-command-stdout>"
+        for text in (
+            f"{said} fix it",
+            f"why {said}",
+            f"{said} fix it {said}",
+            "<local-command-stdout>a</local-command-stderr>",
+            "<local-command-stdout>a",
+        ):
+            (shown,) = events([prompt(text)])
+            assert (shown.who, shown.what) == (Who.USER, "prompt")
+            assert shown.fields["text"] == text
+        # Nor is what came from outside the session taken for it
+        sent = {**prompt(said), "origin": {"kind": "peer", "from": "x"}}
+        assert entries_module.said_by_command(sent) is None
+        assert all(event.what != "command" for event in events([sent]))
+
+    def test_a_long_run_of_the_tags_is_gone_over_once(self):
+        for text in (
+            "<local-command-stdout>" * 100_000,
+            "<local-command-stdout>a</local-command-stdout> " * 50_000 + "x",
+        ):
+            start = time.monotonic()
+            entries_module.said_by_command(prompt(text))
+            assert time.monotonic() - start < 5
+
     def test_a_prompt_that_only_mentions_the_tags_is_left_as_it_is(self):
         text = "what does <command-name>/x</command-name> mean"
         assert entries_module.as_typed(text) == text
