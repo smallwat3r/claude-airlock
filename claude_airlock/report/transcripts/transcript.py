@@ -171,6 +171,8 @@ SILENT_ENTRIES = frozenset(
         "derived-from",
         "api-request-shape",
         "api-request-blob",
+        "api-request-route",
+        "call-started",
         "fork-context-ref",
         "frame-link",
         "summary",
