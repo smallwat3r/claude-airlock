@@ -31,6 +31,12 @@ PROXY_RULES = {
 }
 # Where the host has its Docker socket
 DOCKER_SOCK = "/var/run/docker.sock"
+# Where HAProxy takes connections, as the image's entrypoint binds it
+PROXY_PORT = 2375
+# What succeeds in it once HAProxy takes connections: busybox's nc of the
+# image, which opens one and closes it at once, a connection the rules do
+# not log (dontlognull) and so no call of a session
+PROXY_PROBE = ("nc", "-z", "127.0.0.1", str(PROXY_PORT))
 # Where the image reads the rules of the mode from
 RULES_TEMPLATE = "/usr/local/etc/haproxy/haproxy.cfg.template"
 # Where its entrypoint writes the config it renders from them, the one
@@ -130,6 +136,7 @@ def _socket_proxy(settings: Settings, network: str) -> SharedProxy:
         PROXY_IMAGE,
         {RULES_TEMPLATE: rules.read_bytes()},
         PROXY_MEMORY,
+        PROXY_PROBE,
         options=socket_proxy_options(),
     )
 
@@ -175,7 +182,9 @@ def socket_proxy_options() -> tuple[str, ...]:
 
 def start_socket_proxy(settings: Settings, host: Host, network: str) -> None:
     """Start the Docker socket proxy of the session's mode as needed, and
-    put it on the session's network. Opt-in, nothing without it. One
+    put it on the session's network. Opt-in, nothing without it. One just
+    started is waited for until it takes connections, a session started
+    sooner has its first docker calls refused. One
     started from other rules or another image is replaced, which ends the
     calls other sessions have open, and joins the networks of the
     sessions of its mode, which keep their way to it."""
@@ -196,7 +205,7 @@ def socket_proxy_args(settings: Settings) -> list[str]:
     if not has_socket_proxy(settings):
         return []
     return [
-        env_arg("DOCKER_HOST", f"tcp://{socket_proxy_name(settings)}:2375"),
+        env_arg("DOCKER_HOST", f"tcp://{socket_proxy_name(settings)}:{PROXY_PORT}"),
         # Said in docker/CLAUDE-airlock.md
         env_arg(variable("docker_socket"), settings.docker_socket.value),
     ]

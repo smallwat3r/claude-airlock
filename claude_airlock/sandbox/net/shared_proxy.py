@@ -7,6 +7,7 @@ import hashlib
 import os
 import shutil
 import tempfile
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -17,9 +18,11 @@ from ...docker import (
     container_running,
     docker_must,
     docker_ok,
+    docker_refused,
     mount_arg,
 )
 from ...files import private_dir
+from ...notice import warn
 from ...settings import Host
 
 # A hash of what a proxy sidecar was started from, so one started from
@@ -38,6 +41,10 @@ PROXY_LOG = (
     "--log-opt=max-size=10m",
     "--log-opt=max-file=3",
 )
+# How long a shared proxy just started is given to take connections, and
+# how often it is probed for them meanwhile, in seconds
+LISTEN_TIMEOUT = 15.0
+LISTEN_EVERY = 0.2
 
 
 @dataclass(frozen=True)
@@ -45,13 +52,16 @@ class SharedProxy:
     """A proxy that sessions share, as it is to be started: its name, the
     network it starts on, its image, what it reads of the launcher's
     checkout (by where it reads each file), the megabytes of memory it may
-    use, the capabilities it is given back and its other options."""
+    use, what run in it succeeds once it takes connections (by what its
+    image has to try one with), the capabilities it is given back and its
+    other options."""
 
     name: str
     network: str
     image: str
     files: Mapping[str, bytes]
     memory: int
+    probe: tuple[str, ...]
     capabilities: tuple[str, ...] = ()
     options: tuple[str, ...] = ()
 
@@ -98,8 +108,9 @@ class SharedProxy:
         return container_label(self.name, SIDECAR_CONFIG_LABEL) == self.config
 
     def start(self, host: Host) -> None:
-        """(Re)create it, labelled with its config. It reads copies of its
-        files as they are here, see ProxyFiles."""
+        """(Re)create it, labelled with its config, and wait until it takes
+        connections. It reads copies of its files as they are here, see
+        ProxyFiles."""
         docker_ok("rm", "--force", self.name)
         copies = ProxyFiles(host, self.name)
         kept = copies.keep(self.files)
@@ -119,6 +130,24 @@ class SharedProxy:
             self.image,
         )
         copies.drop_all_but(kept)
+        self._wait_listening()
+
+    def _wait_listening(self) -> None:
+        """Wait until it takes connections, LISTEN_TIMEOUT at the most. It
+        takes a moment to listen once its container runs, and a session
+        started sooner has its first requests refused."""
+        deadline = time.monotonic() + LISTEN_TIMEOUT
+        while True:
+            why = docker_refused("exec", self.name, *self.probe)
+            if why is None:
+                return
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(LISTEN_EVERY)
+        warn(
+            f"{self.name} is slow to start, the first requests through it"
+            f" may fail: {why}"
+        )
 
 
 @dataclass(frozen=True)

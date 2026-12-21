@@ -114,6 +114,8 @@ from ...sandbox.net.socket_proxy import (
     DOCKER_SOCK,
     PROXY_BASE_MEGABYTES,
     PROXY_IMAGE,
+    PROXY_PORT,
+    PROXY_PROBE,
     RULES_TEMPLATE,
     is_socket,
     socket_proxy_options,
@@ -413,7 +415,7 @@ def _options(
         env_arg("XDG_CONFIG_HOME", host.config_home),
         env_arg("DOCKER_CONFIG", f"{SCRATCH.target}/docker"),
         *(
-            [env_arg("DOCKER_HOST", f"tcp://{DASHBOARD_DOCKER}:2375")]
+            [env_arg("DOCKER_HOST", f"tcp://{DASHBOARD_DOCKER}:{PROXY_PORT}")]
             if proxied
             else []
         ),
@@ -449,6 +451,7 @@ def _docker_proxy() -> SharedProxy:
         PROXY_IMAGE,
         {RULES_TEMPLATE: rules},
         DOCKER_PROXY_MEMORY,
+        PROXY_PROBE,
         options=socket_proxy_options(),
     )
 

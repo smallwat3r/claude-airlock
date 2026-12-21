@@ -308,9 +308,19 @@ capture_and_processes() {
     bash -c "[ \"\$(ls '${captured}'*.pcap | wc -l)\" -eq 2 ]"
 }
 
+# The launcher starts the socket proxy of the session's mode anew, as
+# replace_sidecars removed it, and waits until it takes connections, by
+# what its image has to try one with, before the session starts: or says
+# that it did not within its time
+check_proxy_waited_for() {
+  check "the proxy took connections before the session started" \
+    bash -c "! grep -q 'is slow to start' '${SESSION_ERR}'"
+}
+
 socket_proxy() {
   section "Session with the socket proxy"
   session socket-proxy CLAUDE_AIRLOCK_DOCKER_SOCKET=1
+  check_proxy_waited_for
   # The session leaves this file when the docker feature is in the image
   if [ -f "${PROJECT}/.smoke-docker-used" ]; then
     check "the calls through the socket proxy were noted, the denied one too" \
@@ -318,6 +328,7 @@ socket_proxy() {
   fi
   section "Session with the socket proxy in full"
   session socket-proxy-full CLAUDE_AIRLOCK_DOCKER_SOCKET=full
+  check_proxy_waited_for
   if [ -f "${PROJECT}/.smoke-docker-full-used" ]; then
     check "the calls through the full socket proxy were noted" \
       python_check door_uses "${PROJECT}" docker

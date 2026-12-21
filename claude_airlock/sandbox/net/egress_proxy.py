@@ -14,9 +14,8 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from ...background import in_background
-from ...docker import Tmpfs, docker_must, docker_ok, docker_refused, mount_arg
+from ...docker import Tmpfs, docker_must, docker_ok, mount_arg
 from ...files import write_whole
-from ...notice import warn
 from ...settings import DOCKERFILE_DIR, EGRESS_PORT, Host
 from ...state import Lock
 from .asked_hosts import asked_hosts_root
@@ -35,6 +34,9 @@ SQUID_IMAGE = "ubuntu/squid:latest@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38c
 # as from then on. That user owns the logs, which no other can read (the
 # umask of squid is 027), so what reads them runs as that user too.
 SQUID_USER = "proxy"
+# What succeeds in it once squid takes connections: the image has bash,
+# which opens one by a redirection
+SQUID_PROBE = ("bash", "-c", f"exec 3<>/dev/tcp/127.0.0.1/{EGRESS_PORT}")
 # The group of that user in the image, 13 as Ubuntu's base-passwd has it,
 # which the logs are of and readable to: the dashboard, which reads the
 # log where its volume is mounted, is given it (see dashboard/host/sidecar.py)
@@ -123,6 +125,7 @@ def _egress_proxy(host: Host) -> SharedProxy:
         SQUID_IMAGE,
         files,
         SQUID_MEMORY,
+        SQUID_PROBE,
         SQUID_CAPABILITIES,
         options,
     )
@@ -141,26 +144,6 @@ def start_egress_proxy(host: Host) -> None:
     _egress_proxy(host).start(host)
     docker_must("network", "connect", "bridge", EGRESS_PROXY)
     join_served(EGRESS_PROXY)
-    _wait_for_egress_proxy()
-
-
-def _wait_for_egress_proxy(timeout: float = 15.0) -> None:
-    """Wait until squid accepts connections. It takes a moment to listen
-    after its container starts, and a session started sooner has its first
-    requests refused."""
-    probe = f"exec 3<>/dev/tcp/127.0.0.1/{EGRESS_PORT}"
-    deadline = time.monotonic() + timeout
-    while True:
-        why = docker_refused("exec", EGRESS_PROXY, "bash", "-c", probe)
-        if why is None:
-            return
-        if time.monotonic() >= deadline:
-            break
-        time.sleep(0.2)
-    warn(
-        "the egress proxy is slow to start, the session's first requests may"
-        f" fail: {why}"
-    )
 
 
 def egress_proxy_current(host: Host) -> bool:

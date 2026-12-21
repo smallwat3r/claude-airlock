@@ -1533,7 +1533,9 @@ class SharedProxyTest(LauncherTest):
     NAME = "claude-airlock-test-proxy"
 
     def proxy(self, files: dict[str, bytes]) -> shared_proxy.SharedProxy:
-        return shared_proxy.SharedProxy(self.NAME, "a-net", "an-image", files, 64)
+        return shared_proxy.SharedProxy(
+            self.NAME, "a-net", "an-image", files, 64, ("true",)
+        )
 
     def start(self, files: dict[str, bytes]) -> list[str]:
         proxy = self.proxy(files)
@@ -1583,6 +1585,33 @@ class SharedProxyTest(LauncherTest):
         ):
             assert sidecar.index(option) < image, option
         assert sidecar.index("--cap-drop=ALL") < sidecar.index("--cap-add=SETUID")
+
+    def test_a_proxy_started_is_waited_for_until_it_takes_connections(self):
+        # Its container runs a moment before what it runs listens: a
+        # session started sooner would have its first requests refused
+        answers = iter(["connection refused", "connection refused", None])
+        with (
+            mock.patch.object(shared_proxy, "LISTEN_EVERY", 0),
+            mock.patch.object(
+                shared_proxy, "docker_refused", side_effect=lambda *_: next(answers)
+            ) as probed,
+        ):
+            self.proxy({}).start(self.host)
+        assert probed.call_args_list == 3 * [mock.call("exec", self.NAME, "true")]
+
+    def test_a_proxy_that_does_not_take_connections_is_said_and_not_waited_on(
+        self, capsys
+    ):
+        with (
+            mock.patch.object(shared_proxy, "LISTEN_TIMEOUT", 0),
+            mock.patch.object(
+                shared_proxy, "docker_refused", return_value="connection refused"
+            ),
+        ):
+            self.proxy({}).start(self.host)
+        said = capsys.readouterr().err
+        assert f"{self.NAME} is slow to start" in said
+        assert "connection refused" in said
 
     def test_a_proxy_reads_copies_of_its_files_as_they_were_when_it_started(self):
         sidecar = self.start({"/etc/one.conf": b"one\n", "/etc/two": b"two\n"})
@@ -1675,6 +1704,16 @@ class SocketProxyTest(LauncherTest):
         self.assert_rules(sidecar, "docker-socket-proxy-full.cfg")
         self.assert_no_allow_switch(sidecar)
         assert "--env=DOCKER_HOST=tcp://claude-airlock-proxy:2375" in args
+
+    def test_a_proxy_just_started_is_waited_for_until_it_takes_connections(self):
+        # By what its image has, before the session makes its first call
+        for mode in (settings.SocketAccess.LIMITED, settings.SocketAccess.FULL):
+            (self.work / "log").unlink(missing_ok=True)
+            self.sidecar_for(mode)
+            calls = self.calls()
+            name = socket_proxy.SOCKET_PROXIES[mode].name
+            started = next(i for i, call in enumerate(calls) if call[0] == "run")
+            assert calls.index(["exec", name, *socket_proxy.PROXY_PROBE]) > started
 
     def test_the_socket_is_mounted_read_only(self):
         _, sidecar = self.sidecar_for(settings.SocketAccess.LIMITED)
