@@ -141,9 +141,9 @@ class Following:
         try:
             return self.process.wait(timeout=PATIENCE)
         finally:
-            for stream in (self.process.stdout, self.process.stderr):
-                if stream:
-                    stream.close()
+            for pipe in (self.process.stdout, self.process.stderr):
+                if pipe:
+                    pipe.close()
 
 
 class FollowTest(LauncherTest):
