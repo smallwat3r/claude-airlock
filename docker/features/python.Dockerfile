@@ -1,11 +1,17 @@
 # claude-feat: python
-# claude-feat-md: Python dev tooling: mypy, ruff, black, pytest, ipython, pyright
+# claude-feat-md: Python dev tooling: mypy, ruff, black, pytest, ipython, pyright, pre-commit
 # claude-feat-lsp: {"pyright": {"command": "pyright-langserver", "args": ["--stdio"], "extensionToLanguage": {".py": "python", ".pyi": "python"}}}
 
 # Python 3 and uv are already in the base image, other features rely on them,
 # so nothing is installed for the interpreter here, only the dev tooling,
 # named in python/requirements.in and locked by hash in
-# python/requirements.txt
+# python/requirements.txt.
+#
+# pre-commit is there for the git hook a project's `pre-commit install`
+# wrote on the host or in another environment: the hook runs the Python it
+# was installed with when that path is there, and the pre-commit on PATH
+# otherwise, without which every commit fails. The hooks it runs are set
+# up in ~/.cache/pre-commit, which is the project's own
 COPY python/requirements.txt /tmp/python-requirements.txt
 RUN uv pip install --system --break-system-packages --no-cache \
     --require-hashes -r /tmp/python-requirements.txt \

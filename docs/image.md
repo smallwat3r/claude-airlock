@@ -25,7 +25,7 @@ a directory of the same name, holding files the fragment copies in.
 | `loadtest` | wrk, hey, for HTTP load testing |
 | `media` | ffmpeg, ImageMagick, webp |
 | `playwright` | Playwright (Python) with headless Chromium |
-| `python` | mypy, ruff, black, pytest, ipython, pyright (Python 3 and uv are in the base) |
+| `python` | mypy, ruff, black, pytest, ipython, pyright, pre-commit (Python 3 and uv are in the base) |
 | `reverse` | gdb-multiarch, binutils-multiarch, strace, ltrace (not on arm64), binwalk, squashfs-tools, xxd, and Python's capstone, lief and pyelftools |
 | `rosbag` | mcap CLI, sqlite3 CLI and the Python rosbag libraries |
 | `shell` | shellcheck, shfmt |
