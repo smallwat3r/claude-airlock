@@ -453,9 +453,9 @@ class TerminalTest(LineModeTest):
         assert "effort:high> " not in plain
         # The line typed is under it, as it was by then: claude said
         # what it goes by a moment after the chat started, or before
-        assert re.search(r"net:open(  effort:high)?\s+> hello", plain)
+        assert re.search(r"net:open(  effort:high)?\s+> hello", plain), plain
         # And so is the prompt once the turn is over
-        assert re.search(r"net:open  effort:high\s+> ", plain)
+        assert re.search(r"net:open  effort:high\s+> ", plain), plain
 
     def test_at_a_terminal_a_line_entered_leaves_the_status_behind(self):
         said = self.at_a_terminal(
@@ -819,6 +819,40 @@ with resizing.kept_from_threads():
         with resizing.taken_while_reading(library):
             input(f"{number}> ")
 """
+# Reads a line at a terminal as a chat reads it, by a thread held up right
+# before readline has the line, and has what the chat says and shows
+# around the line come in that moment
+HELD_UP = r"""
+import builtins, sys, threading, time
+from claude_airlock.chat.terminal import console, screen
+from claude_airlock.report.layout import Shown
+
+chat = console.Console(".", columns=lambda: 100)
+came = threading.Event()
+read = builtins.input
+
+def held_up(prompt):
+    came.set()
+    time.sleep(0.3)
+    return read(prompt)
+
+def comes():
+    came.wait()
+    if "head" in sys.argv:
+        chat.set_head(["status after"])
+    if "working" in sys.argv:
+        chat.set_working(["turn runs"])
+    if "line" in sys.argv:
+        chat.write([Shown("said meanwhile")])
+    if "question" in sys.argv:
+        chat.ask(screen.as_prompt("allow? "), ["what about"])
+    print("\x1b]0;came\x07", end="", flush=True)
+
+builtins.input = held_up
+chat.set_head(["status before"])
+threading.Thread(target=comes, daemon=True).start()
+chat.read(screen.as_prompt("> "), headed=True)
+"""
 # How many lines are entered while the window is dragged, each wider than
 # the narrowest of its sizes
 DRAGGED_LINES = 80
@@ -864,6 +898,28 @@ class ReadlineTest:
             for number in range(1, DRAGGED_LINES + 1):
                 window.type(WIDE + "\r")
                 place = window.dragged_until(f"{number}> ", place)
+
+    @pytest.mark.parametrize(
+        ("comes", "shown"),
+        [
+            ("head", ["status after", "> typed"]),
+            ("working", ["turn runs", "status before", "> typed"]),
+            ("line", ["said meanwhile", "status before", "> typed"]),
+            ("question", ["what about", "allow? typed"]),
+        ],
+    )
+    def test_what_comes_before_readline_wrote_the_prompt_leaves_one(self, comes, shown):
+        # Written before it, the prompt was put under it and readline
+        # wrote its own after that one: "> > typed"
+        environment = {**os.environ, "TERM": "xterm", "PYTHONPATH": str(ROOT)}
+        command = [sys.executable, "-c", HELD_UP, comes]
+        with contextlib.closing(Terminal(command, environment, PATIENCE)) as reader:
+            reader.read_until("\x1b]0;came\x07")
+            # The prompt is there by then, or a moment after
+            reader.read_for(0.5)
+            reader.type("typed")
+            reader.read_until("typed")
+            assert _screen(reader.text) == shown
 
 
 def _screen(written: str) -> list[str]:

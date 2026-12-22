@@ -115,6 +115,9 @@ WRITTEN_CHARS = 1 << 16
 # that reads waits for the GIL in between. Past it, it is written where
 # the prompt may already be, as it would be without the wait
 PROMPT_WAIT = 1.0
+# How often the terminal is looked at meanwhile, in seconds, for a library
+# that does not say so, see Console._await_prompt
+PROMPT_POLL = 0.002
 
 
 def _read_whatever_comes(stream: TextIO) -> None:
@@ -316,6 +319,9 @@ class Console:
         # Whether readline says when it has written the prompt of a line
         # it is about to read
         self._hooked = False
+        # Whether the prompt of the line being read may not be on the
+        # screen yet, of a library that does not say, see _await_prompt
+        self._unconfirmed = False
         # What the next line read starts with, the start of a paste
         self._filled = ""
         # What the line being read starts with that readline does not
@@ -625,6 +631,7 @@ class Console:
             else:
                 self._reading = shown
                 if self._redrawn:
+                    self._unconfirmed = True
                     self._shown = above + shown
                     # The start of the line, a paste or the lines
                     # before a key of a new line, which readline cannot
@@ -830,6 +837,36 @@ class Console:
             if self._above() + prompt != self._shown:
                 self._put("", prompt)
 
+    def _await_prompt(self) -> None:
+        """Wait until the prompt of the line being read is on the screen,
+        where the library does not say when it is (editline, which calls
+        no hook): what is written before it has the prompt under it, and
+        the library would then write its own after that one. The library
+        has the terminal give each key as it comes right before it writes
+        the prompt, which is what is looked for, once for each line. Not
+        past PROMPT_WAIT, nor once the line has ended. Called with the
+        lock held, which is let go of meanwhile: before anything that goes
+        by the line being read is looked at."""
+        until = time.monotonic() + PROMPT_WAIT
+        while (
+            self._unconfirmed
+            and self._reading is not None
+            and not self._gives_each_key()
+            and time.monotonic() < until
+        ):
+            self._prompt_written.wait(PROMPT_POLL)
+        self._unconfirmed = False
+
+    @staticmethod
+    def _gives_each_key() -> bool:
+        """Whether the terminal gives each key as it comes, as a library
+        that reads a line has it, not a line once it is entered. So too
+        where it cannot be asked: there is nothing to wait for then."""
+        try:
+            return not termios.tcgetattr(sys.stdin.fileno())[3] & termios.ICANON
+        except (termios.error, OSError, ValueError):
+            return True
+
     @property
     def redrawn(self) -> bool:
         """Whether what is above the line being typed is written again in
@@ -851,6 +888,7 @@ class Console:
         head, the one being read too."""
         with self._lock:
             if lines != self._head:
+                self._await_prompt()
                 self._head = list(lines)
                 self._head_changed()
 
@@ -862,6 +900,7 @@ class Console:
         _entered."""
         with self._lock:
             if lines != self._working:
+                self._await_prompt()
                 self._working = list(lines)
                 self._head_changed()
 
@@ -889,6 +928,7 @@ class Console:
         with it each time it is, whatever is written meanwhile. They stay
         above the line that answers it unless told, see Question."""
         with self._lock:
+            self._await_prompt()
             asked = None if prompt is None else Question(prompt, tuple(about), stays)
             if asked == self._question:
                 return
@@ -918,6 +958,7 @@ class Console:
         at the width it has now (see erased). Anywhere else with the
         prompt, the next time it is."""
         with self._lock:
+            self._await_prompt()
             question = self._question
             if question is None:
                 return
@@ -1015,13 +1056,15 @@ class Console:
         console would take the screen to have none, and what is written
         would follow the prompt on its row, to be erased with it by what
         is written next, the head above left behind. So it waits until
-        readline says so, or the line ended without it, see PROMPT_WAIT."""
+        readline says so, or the line ended without it, see PROMPT_WAIT,
+        and for a library that does not say, see _await_prompt."""
         pieces = _pieces(lines)
         for at, piece in enumerate(pieces, 1):
             with self._lock:
                 self._prompt_written.wait_for(
                     lambda: self._entering is None, PROMPT_WAIT
                 )
+                self._await_prompt()
                 self._put(piece, self._reading, prompted=at == len(pieces))
             if at < len(pieces):
                 # Whoever waits for the console is woken as it is let go
