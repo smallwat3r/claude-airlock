@@ -147,7 +147,8 @@ class ReadHealth(CgroupHealth):
     """The health of a session as its cgroup says, with the processes
     that used the most CPU as the reader inside the session says, see
     cpu_inside.py: between the reading of the line before and the latest,
-    each named as the monitor names it. That the reader ended is said
+    each named as the monitor names it. And whether claude is at work, as
+    the latest reading says. That the reader ended is said
     once, on a line of a cgroup that is still there well after it did:
     the reader ends with the session, a moment before its cgroup goes."""
 
@@ -163,6 +164,11 @@ class ReadHealth(CgroupHealth):
         self._name_of = name_of
         self._before: Reading | None = None
         self._said_ended = False
+
+    def _at_work(self) -> bool:
+        latest = self._reader.latest
+        # What a reader that ended said last tells of then, not of now
+        return latest is not None and latest.at_work and self._reader.ended is None
 
     def _started_counting(self, now: float) -> None:
         self._before = self._reader.latest

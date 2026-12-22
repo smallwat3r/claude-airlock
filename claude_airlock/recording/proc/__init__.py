@@ -5,4 +5,4 @@ its files are taken to hold secrets (secrets.py). Under a runtime where
 no sidecar sees into a session, gVisor: what gVisor itself tells of what
 runs (gvisor.py), the memory and CPU use read from outside
 (host_health.py), and the CPU of each process read inside (cpu_inside.py,
-cpu_reader.py)."""
+and cpu_reader.py of procwatch)."""

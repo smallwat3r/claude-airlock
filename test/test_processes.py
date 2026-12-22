@@ -2194,7 +2194,7 @@ class HealthWatchTest:
     ) -> None:
         """Look every so often from start until a time, the session using
         a tenth of a second of CPU in each HEALTH_EVERY from 100 on: a
-        sixth of what counts as busy, see QUIET_CPU."""
+        fifteenth of what counts as busy, see QUIET_CPU."""
         at = start
         while at <= until:
             self.session.use(cpu_seconds=0.1 * (at - 100.0) / procwatch.HEALTH_EVERY)
@@ -2216,7 +2216,7 @@ class HealthWatchTest:
         lines = [line["health"] for line in self.said()]
         assert stopped == 1 + procwatch.QUIET_FOR / procwatch.HEALTH_EVERY
         assert all(line["cpu"] < procwatch.QUIET_CPU for line in lines)
-        assert [line.get("quiet") for line in lines][-2:] == [None, 901]
+        assert [line.get("quiet") for line in lines][-2:] == [None, True]
         self.quiet(1001.0, 2800.0, every=1.0)
         assert len(self.said()) == stopped
         # Busy again, said at once, of all the quiet time since the last
@@ -2252,15 +2252,99 @@ class HealthWatchTest:
         self.health.look(self.pids, at + 2)
         assert len(self.said()) == stopped + 1
 
+    def idle_with_bursts(self, cpu_seconds: float, until: int) -> list[dict]:
+        """The lines of a session looked at every five seconds from 100 on,
+        that uses 1.2% of one CPU, about what an idle one under gVisor
+        does, and so many seconds of it more at once every five minutes."""
+        for at in range(100, until, 5):
+            bursts = (at - 100) // 300
+            self.session.use(cpu_seconds=0.012 * (at - 100) + cpu_seconds * bursts)
+            self.health.look(self.pids, float(at))
+        return [line["health"] for line in self.said()]
+
+    def test_a_short_burst_of_an_idle_session_does_not_keep_the_lines_coming(self):
+        lines = self.idle_with_bursts(1.0, 100 + 3600)
+        assert len(lines) == 1 + procwatch.QUIET_FOR / procwatch.HEALTH_EVERY
+        assert [line.get("quiet") for line in lines][-2:] == [None, True]
+
+    def test_a_longer_burst_is_said_and_the_lines_stop_again_with_the_next(self):
+        hour = 3600
+        lines = self.idle_with_bursts(2.0, 100 + hour)
+        quiet = [line.get("quiet") for line in lines]
+        # The first stop, then a line of each burst, and one after it with
+        # which they stop again
+        first = quiet.index(True)
+        bursts = hour // 300 - 1 - first * procwatch.HEALTH_EVERY // 300
+        assert quiet[first + 1 :] == [None, True] * int(bursts)
+
+    def test_the_lines_come_for_a_while_once_the_session_worked(self):
+        stopped = self.stop()
+        # A minute of two CPUs, then nothing: as many lines as it takes for
+        # that minute to be further back than what the average is of
+        for second in range(5, 1201, 5):
+            self.session.use(cpu_seconds=3.0 + 2.0 * min(second, 60))
+            self.health.look(self.pids, 1000.0 + second)
+        lines = [line["health"] for line in self.said()][stopped:]
+        assert [line.get("quiet") for line in lines][-2:] == [None, True]
+        covered = sum(line["seconds"] for line in lines)
+        assert procwatch.QUIET_FOR <= covered <= procwatch.QUIET_FOR + 90
+
+    def works(self, working: bool) -> None:
+        """What claude, the session's process 1, says of itself from now
+        on, see at_work of cpu_reader.py."""
+        sessions = Path(f"{self.session.first}/root{procwatch.cpu_reader.SESSIONS}")
+        sessions.mkdir(parents=True, exist_ok=True)
+        self.session.spend(1, 1.0, started=100)
+        said = {"pid": 1, "procStart": "100", "status": "busy" if working else "idle"}
+        (sessions / "1.json").write_text(json.dumps(said))
+
+    def test_the_lines_do_not_stop_while_claude_is_at_work(self):
+        # A turn of an hour that thinks, or waits for a command, uses no
+        # more CPU than an idle session
+        self.works(True)
+        self.health.look(self.pids, 99.0)
+        self.quiet(100.0, 3700.0)
+        lines = [line["health"] for line in self.said()]
+        assert len(lines) == 1 + 3600 / procwatch.HEALTH_EVERY
+        assert not any("quiet" in line for line in lines)
+        # Once it is over, as long as they go on after any other work
+        self.works(False)
+        self.quiet(3705.0, 3700.0 + 2 * procwatch.QUIET_FOR, every=5.0)
+        after = [line["health"] for line in self.said()][len(lines) :]
+        assert sum(line["seconds"] for line in after) == procwatch.QUIET_FOR
+        assert [line.get("quiet") for line in after][-2:] == [None, True]
+
+    def test_a_turn_between_two_lines_has_the_quiet_time_begin_again(self):
+        self.works(False)
+        self.health.look(self.pids, 99.0)
+        self.quiet(100.0, 700.0, every=5.0)
+        self.works(True)
+        self.quiet(705.0, 710.0, every=5.0)
+        self.works(False)
+        self.quiet(715.0, 1600.0, every=5.0)
+        assert not any("quiet" in line["health"] for line in self.said())
+        self.quiet(1605.0, 1660.0, every=5.0)
+        assert self.said()[-1]["health"]["quiet"] is True
+
+    def test_the_lines_come_again_with_the_next_prompt(self):
+        stopped = self.stop()
+        self.quiet(1001.0, 1100.0, every=5.0)
+        assert len(self.said()) == stopped
+        # However little it uses, at the next look
+        self.works(True)
+        self.quiet(1101.0, 1101.0)
+        assert len(self.said()) == stopped + 1
+        assert "quiet" not in self.said()[-1]["health"]
+
     def test_what_is_wrong_is_said_while_the_lines_are_stopped(self):
-        self.stop()
-        # Near a limit, out of turn, after which the lines come again until
-        # the session has been quiet for as long again
+        stopped = self.stop()
+        # Near a limit, out of turn, and the lines stay stopped after it
         self.session.use(memory=12.0, cpu_seconds=3.0)
         self.health.look(self.pids, 1100.0)
-        assert self.said()[-1]["health"]["rose"] == ["memory"]
+        near = self.said()[-1]["health"]
+        assert (near["rose"], near["quiet"]) == (["memory"], True)
         self.quiet(1101.0, 2031.0)
-        assert self.said()[-1]["health"]["quiet"] == 901
+        assert len(self.said()) == stopped + 1
         # A process ended for want of memory, as it is found
         stopped = len(self.said())
         self.session.set("memory.events", "oom 1\noom_kill 1")
@@ -2287,11 +2371,9 @@ class HealthShownTest:
         return found
 
     def test_the_last_line_before_a_quiet_time_says_so(self):
-        event = self.sample(cpu=0.3, seconds=30.0, quiet=901).event()
-        assert event.details == [
-            "cpu 0%  quiet for 15 minutes, next line when busy again"
-        ]
-        assert event.fields["quiet"] == 901
+        event = self.sample(cpu=0.3, seconds=30.0, quiet=True).event()
+        assert event.details == ["cpu 0%  quiet, next line when busy again"]
+        assert event.fields["quiet"] is True
         assert "quiet" not in self.sample(cpu=0.3).event().fields
 
     def test_a_sample_is_one_line_with_what_matters(self):

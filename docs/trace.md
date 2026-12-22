@@ -770,11 +770,11 @@ sandbox  health  OUT OF MEMORY, a process was ended for it  gone since: [812] no
 - A line comes early when the session first uses 70% of its memory,
   processes or a tmpfs (`running low on`), and at 90%
   (`ALMOST OUT OF`), which `--failed` keeps.
-- After 15 minutes of quiet, with next to no CPU used, the lines stop
-  and the last says `quiet for 15 minutes, next line when busy again`.
-  The next comes as soon as something runs again, the next prompt
-  among them, and covers the quiet time, so the header's averages
-  still count it.
+- The lines stop once claude has been done with its turn for 15 minutes
+  and the session has used less than 5% of one CPU on average since. The
+  last says `quiet, next line when busy again`. The next comes with your
+  next prompt, or as soon as something runs again, and covers the quiet
+  time, so the header's averages still count it.
 - `short of it` is the share of the time something in the session was
   ready to run but waited, for a CPU or for memory. `waiting on the
   disk` is the same for reads and writes. A CPU stall of a few percent
@@ -799,10 +799,11 @@ sandbox  health  OUT OF MEMORY, a process was ended for it  gone since: [812] no
 
 Under [gVisor](sandbox.md#gvisor) there is no process sidecar. The launcher
 reads memory and CPU from the cgroup itself, and notes `OUT OF MEMORY`
-as soon as the kernel reports it. The busiest processes come from a
-small reader the launcher runs inside the session, which the session
-could stop or sway: once it stops, the next line says
-`busiest NO LONGER READ`.
+as soon as the kernel reports it. The busiest processes, and whether
+claude is in a turn, come from a small reader the launcher runs inside
+the session, which the session could stop or sway: once it stops, the
+next line says `busiest NO LONGER READ`, and a session is taken to be
+quiet by its CPU alone.
 
 With the runtime registered with `--pod-init-config`, gVisor tells the
 launcher what runs, and the lines above are there much as with Docker's

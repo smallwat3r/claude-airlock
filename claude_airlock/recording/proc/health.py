@@ -132,10 +132,9 @@ class Sample:
     # What it came nearer a limit of, which is why it was noted out of
     # turn: memory, pids or the place of a tmpfs
     rose: tuple[str, ...] = ()
-    # The seconds it had been quiet for, of the last line before the
-    # watcher stopped writing them until it was busy again, see
-    # QUIET_FOR of procwatch
-    quiet: float | None = None
+    # That it had been quiet, of the last line before the watcher stopped
+    # writing them until it was busy again, see QUIET_FOR of procwatch
+    quiet: bool = False
 
     @classmethod
     def read(cls, when: float, said: dict) -> Sample:
@@ -161,7 +160,7 @@ class Sample:
             busiest=tuple(Busy.read(process) for process in said.get("busy", [])),
             busiest_unread=said.get("busy_unread") is True,
             rose=tuple(str(name) for name in said.get("rose", [])),
-            quiet=float(said["quiet"]) if "quiet" in said else None,
+            quiet=bool(said.get("quiet")),
         )
 
     def shares(self) -> dict[str, int]:
@@ -262,9 +261,7 @@ class Sample:
         return [f"top: {self.largest[0].shown}"] if self.largest else []
 
     def _said_of_quiet(self) -> list[str]:
-        if self.quiet is None:
-            return []
-        return [f"quiet for {self.quiet / 60:.0f} minutes, next line when busy again"]
+        return ["quiet, next line when busy again"] if self.quiet else []
 
     def detail(self) -> str:
         """The sample as one line: what is wrong if anything, then each
@@ -311,8 +308,8 @@ class Sample:
             fields["busiest_unread"] = True
         if self.rose:
             fields["rose"] = list(self.rose)
-        if self.quiet is not None:
-            fields["quiet"] = self.quiet
+        if self.quiet:
+            fields["quiet"] = True
         return fields
 
     def event(self) -> Event:

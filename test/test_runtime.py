@@ -29,10 +29,17 @@ from harness import LauncherTest, group_telling, in_a_session_of_its_own, prompt
 from claude_airlock import docker, settings
 from claude_airlock.launcher import Launcher
 from claude_airlock.recording import started
-from claude_airlock.recording.proc import cpu_inside, cpu_reader, host_health, processes
-from claude_airlock.recording.procwatch import HEARTBEAT_EVERY, LineFile, Note, cgroup
+from claude_airlock.recording.proc import cpu_inside, host_health, processes
+from claude_airlock.recording.procwatch import (
+    HEARTBEAT_EVERY,
+    LineFile,
+    Note,
+    cgroup,
+    cpu_reader,
+)
 from claude_airlock.report import shown, tails
 from claude_airlock.sandbox import limits, runtime
+from claude_airlock.sandbox.mounts.home import LIVE_SESSIONS
 
 CONTAINER = "0a1b2c3d4e5f"
 
@@ -363,14 +370,94 @@ def proc_stat(proc: Path, pid: int, name: str, started: int, user: int, kernel: 
     (proc / str(pid) / "stat").write_text(f"{pid} ({name}) {' '.join(figures)}\n")
 
 
-class CpuReaderTest:
-    def test_the_reader_reads_the_figures_procwatch_reads(self):
-        assert (cpu_reader.UTIME, cpu_reader.STIME, cpu_reader.STARTED) == (
-            cgroup.UTIME,
-            cgroup.STIME,
-            cgroup.STARTED,
-        )
+class AtWorkTest:
+    """Whether claude is at work, by the records it keeps of itself."""
 
+    @pytest.fixture(autouse=True)
+    def a_session(self, tmp_path: Path) -> None:
+        self.proc, self.sessions = tmp_path / "proc", tmp_path / "sessions"
+        self.sessions.mkdir()
+        proc_stat(self.proc, 7, "claude", 300, 10, 5)
+
+    def record(self, name: str = "7.json", **said: object) -> Path:
+        path = self.sessions / name
+        about = {"pid": 7, "procStart": "300", "status": "busy"}
+        path.write_text(json.dumps({**about, **said}))
+        return path
+
+    def at_work(self) -> bool:
+        return cpu_reader.at_work(str(self.sessions), str(self.proc))
+
+    def test_claude_is_at_work_while_its_record_says_so(self):
+        assert not self.at_work()
+        self.record()
+        assert self.at_work()
+        for status in ("idle", "waiting", None):
+            self.record(status=status)
+            assert not self.at_work()
+
+    def test_one_of_several_at_work_is_enough(self):
+        proc_stat(self.proc, 8, "claude", 400, 1, 1)
+        self.record(status="idle")
+        self.record("8.json", pid=8, procStart="400")
+        assert self.at_work()
+
+    def test_one_that_was_killed_at_work_is_not_at_work(self):
+        # Gone, its pid another process's, or one it does not tell
+        self.record("9.json", pid=9)
+        self.record("8.json", pid=-7)
+        self.record("large.json", pid=10**4000)
+        self.record(procStart="299")
+        self.record("none.json", pid=None)
+        assert not self.at_work()
+
+    def test_what_is_no_record_is_passed_over(self, tmp_path: Path):
+        elsewhere = self.record().rename(tmp_path / "elsewhere")
+        (self.sessions / "link.json").symlink_to(elsewhere)
+        os.mkfifo(self.sessions / "pipe.json")
+        (self.sessions / "directory.json").mkdir()
+        for name, said in {
+            "list.json": "[]",
+            "deep.json": "[" * cpu_reader.SESSION_BYTES,
+            "bytes.json": "\udcff",
+        }.items():
+            (self.sessions / name).write_bytes(said.encode("utf-8", "surrogateescape"))
+        self.record("long.json", cwd="x" * cpu_reader.SESSION_BYTES)
+        self.record("7.key")
+        assert not self.at_work()
+        assert not cpu_reader.at_work(str(tmp_path / "none"), str(self.proc))
+
+    def test_nothing_is_left_open_whatever_the_session_puts_there(self):
+        def next_descriptor() -> int:
+            opened = os.open(os.devnull, os.O_RDONLY)
+            os.close(opened)
+            return opened
+
+        (self.sessions / "directory.json").mkdir()
+        os.mkfifo(self.sessions / "pipe.json")
+        (self.sessions / "none.json").write_text("no record")
+        self.record("idle.json", status="idle")
+        before = next_descriptor()
+        for _ in range(3):
+            assert not self.at_work()
+        assert next_descriptor() == before
+
+    def test_no_more_names_are_gone_through_than_so_many(self):
+        for count in range(5):
+            self.record(f"{count}.json", status="idle")
+        with (
+            mock.patch.object(cpu_reader, "MOST_SESSIONS", 3),
+            mock.patch.object(cpu_reader, "_record", return_value={}) as read,
+        ):
+            assert not self.at_work()
+        assert read.call_count == 3
+
+    def test_the_records_are_looked_for_where_a_session_has_them(self):
+        assert f"{settings.CONTAINER_CLAUDE}/sessions" == cpu_reader.SESSIONS
+        assert "sessions" in LIVE_SESSIONS
+
+
+class CpuReaderTest:
     def test_each_process_is_read_but_its_own(self, tmp_path: Path):
         proc = tmp_path / "proc"
         # A name is the process's to choose, a parenthesis in it too
@@ -405,6 +492,7 @@ class CpuReaderTest:
         with (
             mock.patch.object(cpu_reader, "time", clock),
             mock.patch.object(cpu_reader, "used", return_value=[]),
+            mock.patch.object(cpu_reader, "at_work", return_value=False),
         ):
             cpu_reader.main()
         return len(capsys.readouterr().out.splitlines())
@@ -443,30 +531,33 @@ class CpuReaderTest:
             assert reader.pid not in reading.used
 
     def test_what_is_no_reading_is_not_taken(self):
-        said = cpu_inside.reading_of(b"[100, [[7, 300, 15]]]\n", 2.0)
-        assert said == cpu_inside.Reading(2.0, 100, {7: (300, 15)})
+        said = cpu_inside.reading_of(b"[100, [[7, 300, 15]], true]\n", 2.0)
+        assert said == cpu_inside.Reading(2.0, 100, {7: (300, 15)}, at_work=True)
         too_many = [[pid, 1, 1] for pid in range(cpu_reader.MOST_READ + 1)]
         for wrong in (
             b"",
             b"x",
             b"{}",
             b"[100]",
-            b"[0, []]",
-            b"[true, []]",
-            b"[100, [[7, 300]]]",
-            b"[100, [[7, -1, 3]]]",
-            b"[100, [[7, 1, 3.5]]]",
-            b"[100, [[7, 1, true]]]",
-            b"[100, [[7, 1, 9223372036854775808]]]",
+            b"[100, []]",
+            b"[100, [], 1]",
+            b"[0, [], false]",
+            b"[true, [], false]",
+            b"[100, [[7, 300]], false]",
+            b"[100, [[7, -1, 3]], false]",
+            b"[100, [[7, 1, 3.5]], false]",
+            b"[100, [[7, 1, true]], false]",
+            b"[100, [[7, 1, 9223372036854775808]], false]",
             b"[" * 100_000,
-            json.dumps([100, too_many]).encode(),
+            json.dumps([100, too_many, False]).encode(),
         ):
             assert cpu_inside.reading_of(wrong, 1.0) is None, wrong[:40]
 
     def test_readings_are_kept_as_they_come_and_an_end_is_noted(self):
         reader = cpu_inside.Reader()
         longest = b"[100, [" + b" " * cpu_inside.LONGEST_LINE + b"]]\n"
-        said = b"[100, [[7, 1, 2]]]\n" + longest + b"x\n" + b"[100, [[7, 1, 5]]]\n"
+        said = b"[100, [[7, 1, 2]], false]\n" + longest + b"x\n"
+        said += b"[100, [[7, 1, 5]], false]\n"
         reader.take(io.BytesIO(said), threading.Event())
         latest = reader.latest
         assert latest is not None
@@ -716,6 +807,31 @@ class HostHealthTest(LauncherTest):
         health.look_at(str(self.cgroup), 250.0)
         assert "busy_unread" not in lines()[-1]
         assert len(lines()) == 5
+
+    def test_the_lines_go_on_under_gvisor_while_the_reader_says_claude_works(self):
+        class Read:
+            latest: cpu_inside.Reading | None = None
+            ended: float | None = None
+
+        noted: list[dict] = []
+        reader = Read()
+        health = host_health.ReadHealth(
+            lambda **said: noted.append(said), reader, lambda _pid: "?"
+        )
+        self.session.use(cpu_seconds=1.0)
+
+        def looked(since: float, seconds: float) -> list[dict]:
+            """The lines of so many seconds of next to no CPU."""
+            before = len(noted)
+            for at in range(int(since), int(since + seconds), 10):
+                health.look_at(str(self.cgroup), float(at))
+            return [said["health"] for said in noted[before:]]
+
+        reader.latest = cpu_inside.Reading(10.0, 100, {}, at_work=True)
+        assert not any("quiet" in line for line in looked(100, 3600))
+        # What a reader that ended said last is not taken for now
+        reader.ended = 3700.0
+        assert [line.get("quiet") for line in looked(3700, 3600)][-1] is True
 
     def test_the_reader_is_started_under_gvisor_where_a_monitor_names(self):
         class Monitor:

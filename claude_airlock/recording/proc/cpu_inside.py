@@ -1,24 +1,28 @@
-"""The CPU each process of a session used, read inside the session, for
-a session under gVisor, whose processes no sidecar sees (see
-host_health.py). The one thing the launcher runs in a session itself, for
-the busiest of a line on how the session is doing.
+"""The CPU each process of a session used, and whether claude is at work,
+read inside the session, for a session under gVisor, whose processes no
+sidecar sees (see host_health.py). The one thing the launcher runs in a
+session itself, for the busiest of a line on how the session is doing,
+and for those lines not to stop in the middle of a turn.
 
 A reader the launcher starts in the session's container with docker exec,
 once the container runs: the image's own Python, on its read-only root,
-isolated (-I) and without site (-S), runs cpu_reader.py, which reads /proc
-as gVisor's kernel keeps it. Its text comes on its standard input, read
-as the launcher starts, before any session runs: its command line is then
-the same short one each time (ARGV), by which the record of what ran
-passes it over (see gvisor.py). The launcher names the busiest by what
-gVisor told it of each process, as the watcher names them (see
-Monitor.name_of of gvisor.py), not by what the reader says.
+isolated (-I) and without site (-S), runs cpu_reader.py of procwatch,
+which reads /proc as gVisor's kernel keeps it, and the records claude
+keeps of itself. Its text comes on its standard input, read as the
+launcher starts, before any session runs: its command line is then the
+same short one each time (ARGV), by which the record of what ran passes
+it over (see gvisor.py). The launcher names the busiest by what gVisor
+told it of each process, as the watcher names them (see Monitor.name_of
+of gvisor.py), not by what the reader says.
 
 It is the session's to sway: it runs as the session's user, who can end
 it, or change what it says through ptrace. Nothing it says is taken
 unchecked, and it tells the busiest of the session alone, which is there
-to inform: what the session used in all is read from its cgroup, outside
-it. A reader that ends before it is told to is said once, on the next
-line on how the session is doing."""
+to inform, and that claude is at work, which can only keep the lines
+coming: what the session used in all is read from its cgroup, outside it,
+and one that uses much is never taken to be quiet (see Quiet of
+procwatch). A reader that ends before it is told to is said once, on the
+next line on how the session is doing."""
 
 from __future__ import annotations
 
@@ -33,8 +37,8 @@ from pathlib import Path
 from typing import IO
 
 from ...docker import docker_popen, end_process
-from . import cpu_reader
-from .cpu_reader import MOST_READ, READ_EVERY
+from ..procwatch import cpu_reader
+from ..procwatch.cpu_reader import MOST_READ, READ_EVERY
 
 # The longest line of the reader that is read: MOST_READ processes, each
 # with three numbers. One longer is passed over whole
@@ -53,12 +57,14 @@ SOURCE = Path(cpu_reader.__file__).read_bytes()
 @dataclass(frozen=True)
 class Reading:
     """What the reader said once: when it came, by the launcher's clock
-    (time.monotonic), the ticks of a second, and what each process had
-    used, as when it started and its ticks, by pid."""
+    (time.monotonic), the ticks of a second, what each process had used,
+    as when it started and its ticks, by pid, and whether claude was at
+    work."""
 
     at: float
     ticks: int
     used: dict[int, tuple[int, int]]
+    at_work: bool = False
 
 
 def _number(said: object) -> bool:
@@ -72,12 +78,14 @@ def reading_of(line: bytes, at: float) -> Reading | None:
         said = json.loads(line)
     except (ValueError, RecursionError):
         return None
-    if not isinstance(said, list) or len(said) != 2:
+    if not isinstance(said, list) or len(said) != 3:
         return None
-    ticks, used = said
+    ticks, used, at_work = said
     if not _number(ticks) or not 0 < ticks <= MOST_TICKS:
         return None
     if not isinstance(used, list) or len(used) > MOST_READ:
+        return None
+    if not isinstance(at_work, bool):
         return None
     found: dict[int, tuple[int, int]] = {}
     for each in used:
@@ -87,7 +95,7 @@ def reading_of(line: bytes, at: float) -> Reading | None:
             return None
         pid, started, ticks_used = each
         found[pid] = (started, ticks_used)
-    return Reading(at, ticks, found)
+    return Reading(at, ticks, found, at_work)
 
 
 class Reader:

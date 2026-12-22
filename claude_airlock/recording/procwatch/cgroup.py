@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import os
 import threading
+from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 
+from .cpu_reader import SESSIONS, STARTED, STIME, UTIME, at_work
 from .proc import read
 
 # Seconds between two looks at what the session's limits say
@@ -20,12 +22,15 @@ LIMITS_EVERY = 1.0
 PIDS_EVENTS = ("sys/fs/cgroup/pids.events", "sys/fs/cgroup/pids/pids.events")
 # Seconds between two lines on how the session is doing
 HEALTH_EVERY = 30.0
-# Below this percent of one CPU a line finds the session quiet. Once it
-# has been for so many seconds the lines stop, until it uses that much
-# over HEALTH_EVERY again: a session left at its prompt for the night
-# would fill its trace with lines that say nothing. An idle claude uses
-# well under it, one waiting on a tool with its spinner turning about 1%
-QUIET_CPU = 2.0
+# A session that used less than this percent of one CPU on average, over
+# the last so many seconds, is quiet, when claude was not at work in them:
+# the lines stop, until it is, or uses that much over HEALTH_EVERY again.
+# One left at its prompt for the night would fill its trace with lines
+# that say nothing. Not by its CPU alone, a claude that thinks or waits
+# for a command uses no more than an idle one: well under 1%, but the
+# cgroup of a session under gVisor counts what gVisor's kernel uses as
+# well, which makes it 1% and more at times
+QUIET_CPU = 5.0
 QUIET_FOR = 15 * 60.0
 # The percent of a limit from which the session is near it, and at it. A
 # line is written out of turn when one is first reached, and again once
@@ -46,10 +51,6 @@ CGROUP = "sys/fs/cgroup"
 # a second, by which stat counts the CPU a process used
 PAGE = os.sysconf("SC_PAGE_SIZE")
 TICKS = os.sysconf("SC_CLK_TCK")
-# Where the CPU a process used is in its stat, after the name of its
-# command, which can hold anything: the ticks in user and kernel mode,
-# and when it started, which tells it from a later one of its pid
-UTIME, STIME, STARTED = 11, 12, 19
 
 
 def limit_hits(pid: int, root: str = "/proc") -> int | None:
@@ -172,59 +173,66 @@ def _quiet(used: int, seconds: float) -> bool:
 
 class Quiet:
     """Whether the lines on how a session is doing have stopped for a
-    quiet time, see QUIET_FOR: told of each line written and, once they
-    have, of the CPU used at each look, until the session is busy again."""
+    quiet time, see QUIET_FOR: told of the CPU it had used at each line
+    and, once they have, at each look, until the session is busy again.
+    A quiet time is one of little CPU on average, not one of no line that
+    is busy: an idle claude has a busy moment now and then, which would
+    keep the lines coming all night. It begins once claude is done with
+    its turn, see worked."""
 
     def __init__(self) -> None:
-        # Since when the lines found the session quiet, none while they
-        # do not
-        self._since: float | None = None
-        # Once they have stopped, the microseconds of CPU it had used as
-        # the stretch of HEALTH_EVERY being looked at began, and when
-        self._stretch: tuple[int, float] | None = None
-
-    @property
-    def stopped(self) -> bool:
-        return self._stretch is not None
+        self.stopped = False
+        # The microseconds of CPU the session had used, and when, at each
+        # line and every HEALTH_EVERY seconds while they are stopped: of
+        # the last QUIET_FOR seconds, with the last one before those
+        self._readings: deque[tuple[int, float]] = deque()
 
     def woken(self, used: int | None, now: float) -> bool:
         """Whether the session is busy again, of lines that stopped: it
         used QUIET_CPU of one CPU over a stretch of HEALTH_EVERY seconds,
         each looked at as it goes, so that what wakes it is said at once.
         Or what it used can no longer be read."""
-        if self._stretch is None or used is None:
+        if used is None or self._busy(used):
             return True
-        before, at = self._stretch
-        if not _quiet(used - before, HEALTH_EVERY):
-            return True
-        if now - at >= HEALTH_EVERY:
-            self._stretch = (used, now)
+        if now - self._readings[-1][1] >= HEALTH_EVERY:
+            self._read(used, now)
         return False
 
-    def written(
-        self, before: int | None, used: int | None, began: float, now: float
-    ) -> int | None:
-        """Of a line written now, of the time since began, over which the
-        CPU the session used went from before to used: the seconds it
-        has been quiet, once that is QUIET_FOR or more, and the lines
-        stop with it. None as a rule, and of the line that comes once
-        they did, whatever it says: the stretch it covers was quiet, it
-        is what came after that is not."""
-        stopped, self._stretch = self.stopped, None
-        if (
-            stopped
-            or before is None
-            or used is None
-            or not _quiet(used - before, now - began)
-        ):
-            self._since = None
-            return None
-        if self._since is None:
-            self._since = began
-        if now - self._since < QUIET_FOR:
-            return None
-        self._stretch = (used, now)
-        return round(now - self._since)
+    def worked(self) -> None:
+        """Claude is at work as this look finds it, see at_work of
+        cpu_reader.py: the lines come, and a quiet time begins with the
+        next line at the earliest."""
+        self.stopped = False
+        self._readings.clear()
+
+    def written(self, used: int | None, now: float) -> bool:
+        """Of a line written now, whether the lines stop with it: the
+        session used little over the last QUIET_FOR seconds, and is not
+        busy now. The first reading, which has no line, is told of too."""
+        self.stopped = False
+        if used is None:
+            self._readings.clear()
+            return False
+        busy = self._busy(used)
+        self._read(used, now)
+        before, at = self._readings[0]
+        seconds = now - at
+        self.stopped = (
+            not busy and seconds >= QUIET_FOR and _quiet(used - before, seconds)
+        )
+        return self.stopped
+
+    def _busy(self, used: int) -> bool:
+        """Whether the session used since the last reading what is busy
+        over a whole stretch of HEALTH_EVERY seconds."""
+        if not self._readings:
+            return False
+        return not _quiet(used - self._readings[-1][0], HEALTH_EVERY)
+
+    def _read(self, used: int, now: float) -> None:
+        self._readings.append((used, now))
+        while len(self._readings) > 1 and now - self._readings[1][1] >= QUIET_FOR:
+            self._readings.popleft()
 
 
 class CgroupHealth:
@@ -263,19 +271,20 @@ class CgroupHealth:
         self._rose += [name for name in self._risen(limited) if name not in self._rose]
         rose = self._rose
         counted = self._count(cgroup)
+        if self._at_work():
+            self._quiet.worked()
         if not self._counted_at:
             # Nothing to compare with yet, the first line comes next time
             self._counted, self._counted_at = counted, now
+            self._quiet.written(counted.get("cpu"), now)
             self._started_counting(now)
             return
         out_of_turn = rose and now - self._out_of_turn_at >= OUT_OF_TURN_EVERY
         if not out_of_turn and not self._due(counted.get("cpu"), now):
             return
         said.update(self._since(counted, now))
-        before, used = self._counted.get("cpu"), counted.get("cpu")
-        quiet = self._quiet.written(before, used, self._counted_at, now)
-        if quiet is not None:
-            said["quiet"] = quiet
+        if self._quiet.written(counted.get("cpu"), now):
+            said["quiet"] = True
         self._counted, self._counted_at, self._said_at = counted, now, now
         if rose:
             said["rose"] = rose
@@ -291,6 +300,11 @@ class CgroupHealth:
         if self._quiet.stopped:
             return self._quiet.woken(used, now)
         return not self._said_at or now - self._said_at >= HEALTH_EVERY
+
+    def _at_work(self) -> bool:
+        """Whether claude is at work on a turn. Not told by the cgroup
+        alone: a session of which only that is read is quiet by its CPU."""
+        return False
 
     def _look_for_the_ended(self, cgroup: str) -> None:
         """Note that a process was ended for want of memory since the
@@ -438,6 +452,9 @@ class Health(CgroupHealth):
             return
         self._pids, self._first = pids, f"{self._proc}/{min(pids)}"
         self.look_at(f"{self._first}/root/{CGROUP}", now)
+
+    def _at_work(self) -> bool:
+        return at_work(f"{self._first}/root{SESSIONS}", self._proc)
 
     def _look_for_the_ended(self, cgroup: str) -> None:
         super()._look_for_the_ended(cgroup)
