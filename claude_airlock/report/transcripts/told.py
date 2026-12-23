@@ -88,6 +88,9 @@ SERVER_INSTRUCTIONS = "mcp_instructions_delta"
 # directory the skill is in
 SKILL_GIVEN = "skill"
 SKILL_HEAD = "Base directory for this skill: "
+# Where a reminder Claude Code gives after a slow command is said to be
+# from, see _reminder
+SLOW_COMMAND = "slow command"
 # Of those, and of the texts of given.py, how many are remembered as they
 # were last told: what one says again is told once
 MOST_REMEMBERED = 1000
@@ -334,6 +337,13 @@ def _style(given: dict) -> list[Text]:
     return [Text(kept(style.get("name")), style.get("prompt"))]
 
 
+def _reminder(given: dict) -> list[Text]:
+    """content: what Claude Code reminds the model of, by what made it do
+    so when it says, which is a command that was slow (slowTurn)"""
+    source = SLOW_COMMAND if given.get("slowTurn") is True else ""
+    return [Text(source, given.get("content"))]
+
+
 def _skills_found(given: dict) -> list[Text]:
     """skillNames.*: the skills found in a directory, by the directory"""
     found = [name for name in every(given.get("skillNames")) if isinstance(name, str)]
@@ -377,9 +387,7 @@ TEXTS_HELD = {
     "output_style_instructions": Attached("output style", _style),
     "dynamic_skill": Attached("skills found", _skills_found),
     "language": Attached("language asked for", _field("language"), sourced=False),
-    "critical_system_reminder": Attached(
-        "critical reminder", _field("content"), sourced=False
-    ),
+    "critical_system_reminder": Attached("critical reminder", _reminder, sourced=False),
     "prefix_delta": Attached("prompt changed", _field("text"), sourced=False),
     "dir_sync_notice": Attached("directory synced", _field("content"), sourced=False),
     "sandbox_instructions": Attached(

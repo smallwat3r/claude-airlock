@@ -1379,6 +1379,23 @@ class HeldTest:
         )
         assert line("directory", "a.md") == ("directory named with @: ? (4 chars)")
 
+    def test_a_reminder_says_it_is_of_a_slow_command(self):
+        kind = "critical_system_reminder"
+        plain = attached(kind, content="Be brief.")
+        slow = attached(
+            kind, content="Be quick.", slowTurn=True, onlyAsSystemMessage=True
+        )
+        # Each is told once, however the two take turns
+        said = events([plain, slow, plain, slow])
+        assert [event.details for event in said] == [
+            ["critical reminder (9 chars)"],
+            ["critical reminder: slow command (9 chars)"],
+        ]
+        assert said[1].fields["texts"] == [{"source": "slow command", "chars": 9}]
+        # A value that is no mark of it is none
+        (odd,) = events([attached(kind, content="Be brief.", slowTurn="no")])
+        assert odd.details == ["critical reminder (9 chars)"]
+
 
 class UntoldTest:
     """The kinds of what a transcript holds that the trace neither reads
