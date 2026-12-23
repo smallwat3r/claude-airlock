@@ -17,7 +17,10 @@ What a page is told:
             conversation and its run where known, and what of it calls
             for a look at once (see alerts.py). One of a transcript no
             later than now, whatever time its line gives, see
-            LiveFeed._dated
+            LiveFeed._dated. With what it is known by (see _known_by)
+            and when the following that tells it began: each begins with
+            the last events from before it, which a page may have from
+            the one before
   note      what the following says of itself (NOT ALL FOLLOWED, LATE),
             and of a conversation whose lines are DATED AHEAD
 
@@ -30,6 +33,7 @@ from __future__ import annotations
 
 import collections
 import contextlib
+import hashlib
 import json
 import math
 import threading
@@ -215,12 +219,30 @@ class RunLive:
 
 @dataclass
 class _Followed:
-    """A project's follower, when it last had a run running, and the
-    conversations of it said to have lines dated ahead."""
+    """A project's follower, when it began to follow, when the project
+    last had a run running, and the conversations of it said to have
+    lines dated ahead."""
 
     follower: Follower
+    since: float
     running_at: float
     ahead: set[Path] = field(default_factory=set)
+
+
+def _known_by(slug: str, path: Path | None, event: Event) -> str:
+    """What an event is known by, the same whichever following of its
+    project tells it: whose it is, when it happened and what it is, and
+    of a transcript's what it says. Not what one of the launcher's
+    records says, which names the processes known by the time it is read.
+    Nor what the following adds: its link, the call it was made during,
+    the time it is told with (see LiveFeed._dated)."""
+    whose, says = (
+        (event.fields.get("container"), None)
+        if path is None
+        else (path.stem, event.details)
+    )
+    known = [slug, whose, event.when, event.who.value, event.what, says]
+    return hashlib.blake2b(json.dumps(known).encode(), digest_size=16).hexdigest()
 
 
 type Payload = Callable[[Snapshot, dict[str, RunLive]], dict]
@@ -334,7 +356,9 @@ class LiveFeed:
         for slug, project in running.items():
             followed = self._followed.get(slug)
             if followed is None:
-                self._followed[slug] = _Followed(self._make_follower(project), now)
+                self._followed[slug] = _Followed(
+                    self._make_follower(project), since=now, running_at=now
+                )
             else:
                 followed.running_at = now
         for slug in list(self._followed):
@@ -403,6 +427,8 @@ class LiveFeed:
         if path is not None:
             listed["t"] = self._dated(slug, followed, path, listed["t"])
         said = {
+            "id": _known_by(slug, path, event),
+            "following": followed.since,
             "project": slug,
             "conversation": path.stem if path is not None else None,
             "run": run.id if run else None,

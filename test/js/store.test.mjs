@@ -52,6 +52,23 @@ test("the log keeps so many, the oldest let go, and one older than all of them i
   assert.equal(withActivity(full, []), full);
 });
 
+test("an event another following tells again is kept once, two alike of one following twice", () => {
+  const by = (following, id, t, line) => ({ ...told(t, 0, line), id, following });
+  const kept = withActivity([], [by(1, "a", 10, "first"), by(1, "b", 20, "alike")]);
+  // Logged at the same moment and saying the same, two requests are two
+  const twice = withActivity(kept, [by(1, "b", 20, "alike")]);
+  assert.deepEqual(lines(twice), ["alike", "alike", "first"]);
+  // Followed anew: the last events from before, then what is new
+  const more = withActivity(twice, [
+    by(2, "a", 10, "first, again"),
+    by(2, "b", 20, "alike, again"),
+    by(2, "c", 30, "new"),
+  ]);
+  assert.deepEqual(lines(more), ["new", "alike", "alike", "first"]);
+  // Nothing to draw again for those alone
+  assert.equal(withActivity(more, [by(3, "a", 10, "first, once more")]), more);
+});
+
 test("more events than are kept come to the latest of them, in order", () => {
   const more = Array.from({ length: 2000 }, (_, at) => told(at));
   const kept = withActivity([], more);

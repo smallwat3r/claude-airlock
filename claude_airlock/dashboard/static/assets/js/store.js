@@ -86,21 +86,28 @@ const happened = (item) => (Number.isFinite(item.event.t) ? item.event.t : Infin
  * by when each happened, not by when the stream told of it: what is read
  * of a sandbox, its health, can come after what its transcript said
  * later. Of those of the same time, the last told first. One older than
- * all those kept, when they are as many as are kept, is not. The list
- * given when nothing of the more is kept.
+ * all those kept, when they are as many as are kept, is not. Nor is one
+ * that is kept already, from another following of its project: each
+ * begins with the last events from before it. Two alike of the same
+ * following are two events. The list given when nothing of the more is
+ * kept.
  * @param {readonly Activity[]} kept
  * @param {readonly Activity[]} more
  * @returns {readonly Activity[]}
  */
 export function withActivity(kept, more) {
   const next = [...kept];
+  const tellers = new Map(kept.map((item) => [item.id, item.following]));
   let added = false;
   for (const item of more) {
+    const teller = tellers.get(item.id);
+    if (teller !== undefined && teller !== item.following) continue;
     const at = next.findIndex((one) => !(happened(one) > happened(item)));
     const place = at < 0 ? next.length : at;
     if (place >= MOST_ACTIVITY) continue;
     next.splice(place, 0, item);
     next.length = Math.min(next.length, MOST_ACTIVITY);
+    tellers.set(item.id, item.following);
     added = true;
   }
   return added ? next : kept;

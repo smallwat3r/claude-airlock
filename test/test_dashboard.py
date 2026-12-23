@@ -419,6 +419,53 @@ class LiveFeedTest(LauncherTest):
             (None, "claude-proj"),
         ]
 
+    def test_an_event_told_again_by_a_new_following_is_known_as_the_one_it_is(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(live, "RUNS_EVERY", 0.0)
+        mine = self.transcripts / "0a1b2c3d-mine.jsonl"
+        # Ahead by a little: told as of now, another now each time
+        when = time.time() + 600
+
+        def call(command: str, link: str) -> tuple[Path, Event]:
+            return mine, Event(when, Who.CLAUDE, "bash", [command], {}, link=link)
+
+        def opened(said: str) -> tuple[None, Event]:
+            fields = {"container": "claude-proj"}
+            return None, Event(1_000.0, Who.SANDBOX, Kind.SECRET, [said], fields)
+
+        feed, page = self.following(
+            Round(
+                events=[
+                    call("make", "7"),
+                    call("make test", "8"),
+                    opened("key, OPENED"),
+                ]
+            )
+        )
+        feed.step()
+        make, test, key = self.told(page, "activity")
+        assert len({make["id"], test["id"], key["id"]}) == 3
+        # No session for long enough, then another: the project is
+        # followed anew, its calls numbered anew, the process that opened
+        # the file known by now
+        self.sessions.clear()
+        with monkeypatch.context() as patched:
+            patched.setattr(live, "ENDED_KEPT_SECONDS", -1.0)
+            feed.step()
+        self.sessions.append("claude-proj")
+        anew = Followed(
+            Round(events=[call("make test", "1"), opened("key, OPENED  by: [40] cat")])
+        )
+        feed._make_follower = lambda _project: anew  # type: ignore[assignment, return-value]
+        feed.step()
+        again = self.told(page, "activity")
+        assert [one["id"] for one in again] == [test["id"], key["id"]]
+        # And told apart from a second one alike by which following tells it
+        (first,) = {one["following"] for one in (make, test, key)}
+        (second,) = {one["following"] for one in again}
+        assert first < second
+
     def test_a_follower_that_fails_is_said_and_the_feed_goes_on(self, sandbox: None):
         class Failing:
             def poll(self) -> Round:

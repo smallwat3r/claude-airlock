@@ -1515,6 +1515,10 @@ export interface Flows {
 
 /** The data of the stream's activity event: an event of a running session. */
 export interface ActivityItem {
+  /** What it is known by, the same whichever following tells it. */
+  id: string;
+  /** When the following of its project that tells it began, in seconds. */
+  following: number;
   /** The slug of its project. */
   project: string;
   /** Null for one of no transcript. */
