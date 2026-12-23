@@ -1360,12 +1360,24 @@ class HeldTest:
             again = json.dumps(fields).replace("setup.sh", "install.sh")
             twice = [entry, attached(kind, **json.loads(again))]
             assert summary.planted_reads(twice) == summary.planted_shown(events(twice))
+            # The ? is for one that should say where it is from
+            assert "?" not in said.details[0], kind
         # A text is found however deep within what holds it
         deep: object = {"text": PLANTED}
         for _ in range(10_000):
             deep = [deep]
         (said,) = events([attached("teammate_mailbox", messages=deep)])
         assert went_wrong(said)
+
+    def test_a_text_says_where_it_is_from_where_it_should(self):
+        def line(kind: str, content: str) -> str:
+            (said,) = events([attached(kind, content=content)])
+            return said.details[0]
+
+        assert line("sandbox_instructions", "Stay in.") == (
+            "sandbox instructions (8 chars)"
+        )
+        assert line("directory", "a.md") == ("directory named with @: ? (4 chars)")
 
 
 class UntoldTest:

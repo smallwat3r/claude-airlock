@@ -82,9 +82,14 @@ class Given:
         return ATTACHED[self.kind].shown
 
     @property
+    def named(self) -> str:
+        """What it is and where it was from, a ? when it does not say."""
+        return f"{self.what}: {flat(self.source) or '?'}"
+
+    @property
     def line(self) -> str:
         """How it is told."""
-        return f"{self.what}: {flat(self.source) or '?'} ({amount(self.size)} chars)"
+        return f"{self.named} ({amount(self.size)} chars)"
 
     @property
     def fields(self) -> dict:
@@ -144,11 +149,12 @@ def _memories(given: dict) -> list[Text]:
 
 @dataclass(frozen=True)
 class Attached:
-    """An attachment that holds texts: how each is told, and what reads
-    them out of it."""
+    """An attachment that holds texts: how each is told, what reads them
+    out of it, and whether it is to say where they were from."""
 
     shown: str
     read: Reader
+    sourced: bool = True
 
 
 # Each, by its kind as Claude Code names it. One more is one more here.

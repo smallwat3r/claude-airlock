@@ -281,13 +281,13 @@ claude   remote   REMOTE CONTROL is on, the session can be driven from claude.ai
   (`instructions read`), and a line comes when Claude Code reads one
   later, such as a `CLAUDE.md` in a subdirectory.
 - Claude Code puts other texts before the model too, each shown once,
-  with where it came from and how long it is: a skill's contents
-  (`skill given`), an MCP resource, what a hook added (`hook added`), a
-  recalled memory (`memory recalled`), a file or directory named with
-  `@`, lines selected in an IDE, the plan of plan mode, what another
-  agent of a team sent, and more. All of them are checked for
-  [what it read](#what-it-read), as a hook or a skill can come with the
-  project and a memory is written by a session.
+  with how long it is and, for most, where it came from: a skill's
+  contents (`skill given`), an MCP resource, what a hook added
+  (`hook added`), a recalled memory (`memory recalled`), a file or
+  directory named with `@`, lines selected in an IDE, the plan of plan
+  mode, what another agent of a team sent, and more. All of them are
+  checked for [what it read](#what-it-read), as a hook or a skill can
+  come with the project and a memory is written by a session.
 - The header counts the kinds of transcript entry the trace does not
   read (`# untold`), so that a new kind from a later Claude Code does
   not go unnoticed.

@@ -362,22 +362,33 @@ TEXTS_HELD = {
     "plan_file_reference": Attached("plan", _field("planContent", "planFilePath")),
     "task_status": Attached("task said", _task_said),
     "memory_update": Attached("memory updated", _field("summary", "source")),
-    "account_memory_recall": Attached("account memory recalled", _field("content")),
-    "cowork_memory_context": Attached("memory shown", _field("content")),
+    "account_memory_recall": Attached(
+        "account memory recalled", _field("content"), sourced=False
+    ),
+    "cowork_memory_context": Attached("memory shown", _field("content"), sourced=False),
     "teammate_mailbox": Attached("teammates wrote", _messages),
-    "poll_events": Attached("events came", _within("envelopes")),
+    "poll_events": Attached("events came", _within("envelopes"), sourced=False),
     "artifact_opening_prefetch": Attached("artifact opened", _field("content", "slug")),
-    "fork_briefing": Attached("fork briefed", _field("text")),
-    "context_sections": Attached("context sections", _within("sections")),
+    "fork_briefing": Attached("fork briefed", _field("text"), sourced=False),
+    "context_sections": Attached(
+        "context sections", _within("sections"), sourced=False
+    ),
     "output_style": Attached("output style", _field("turnReminder", "style")),
     "output_style_instructions": Attached("output style", _style),
     "dynamic_skill": Attached("skills found", _skills_found),
-    "language": Attached("language asked for", _field("language")),
-    "critical_system_reminder": Attached("critical reminder", _field("content")),
-    "prefix_delta": Attached("prompt changed", _field("text")),
-    "dir_sync_notice": Attached("directory synced", _field("content")),
-    "sandbox_instructions": Attached("sandbox instructions", _field("content")),
+    "language": Attached("language asked for", _field("language"), sourced=False),
+    "critical_system_reminder": Attached(
+        "critical reminder", _field("content"), sourced=False
+    ),
+    "prefix_delta": Attached("prompt changed", _field("text"), sourced=False),
+    "dir_sync_notice": Attached("directory synced", _field("content"), sourced=False),
+    "sandbox_instructions": Attached(
+        "sandbox instructions", _field("content"), sourced=False
+    ),
 }
+# Those that need not say where their text was from: one that does not is
+# told without it
+_UNSOURCED = frozenset(kind for kind, held in TEXTS_HELD.items() if not held.sourced)
 # How each kind of text put before the model is told: those of given.py,
 # the content of a skill and those of TEXTS_HELD, the later of a kind
 # named twice
@@ -404,12 +415,17 @@ class Held(Given):
         return _GIVEN_SHOWN[self.kind]
 
     @property
+    def named(self) -> str:
+        """What it is, and where it was from unless it need not say."""
+        if not self.source and self.kind in _UNSOURCED:
+            return self.what
+        return super().named
+
+    @property
     def line(self) -> str:
         """How it is told, without a length when it has none: a file that
         changed is told so whether what changed is shown or not."""
-        if self.size:
-            return super().line
-        return f"{self.what}: {flat(self.source) or '?'}"
+        return super().line if self.size else self.named
 
 
 def texts_put(given: dict) -> list[tuple[Given, str]]:
