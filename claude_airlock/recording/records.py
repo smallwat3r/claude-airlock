@@ -251,10 +251,11 @@ def _noted_as(session: TracedSession) -> tuple[str, str, float, str, str, str]:
     )
 
 
-def recorded_sessions(host: Host, start: float, end: float) -> list[TracedSession]:
-    """The sessions of this project in the record that ran at some point
-    between start and end. A filtered one, known by its address, ran
-    until a later session was given the same address."""
+def every_recorded_session(host: Host) -> list[TracedSession]:
+    """Every session of the record, of every project, each with until
+    when it ran as far as the record tells. A filtered one, known by its
+    address, ran until a later session was given the same address, a
+    session of any project."""
     sessions = read_traced_sessions(host)
     starts: dict[str, list[float]] = {}
     for session in sessions:
@@ -264,13 +265,22 @@ def recorded_sessions(host: Host, start: float, end: float) -> list[TracedSessio
         same_address.sort()
     found = []
     for session in sessions:
-        if session.project != host.project_dir:
-            continue
         until = session.end
         if until is None:
             later = starts.get(session.ip, [])
             at = bisect.bisect_right(later, session.start)
             until = later[at] if at < len(later) else math.inf
-        if session.start <= end and until >= start:
-            found.append(dataclasses.replace(session, until=until))
+        found.append(dataclasses.replace(session, until=until))
     return found
+
+
+def recorded_sessions(host: Host, start: float, end: float) -> list[TracedSession]:
+    """The sessions of this project in the record that ran at some point
+    between start and end, see every_recorded_session."""
+    return [
+        session
+        for session in every_recorded_session(host)
+        if session.project == host.project_dir
+        and session.start <= end
+        and session.until >= start
+    ]

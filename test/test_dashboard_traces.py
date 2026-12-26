@@ -53,6 +53,7 @@ from claude_airlock.dashboard.trace.traces import (
 )
 from claude_airlock.dashboard.trace.views import NEAR_EVENTS, made_trace, made_view
 from claude_airlock.events import Event, Kind, Who, Wrong
+from claude_airlock.recording import records
 from claude_airlock.recording.net.capture import session_capture
 from claude_airlock.recording.net.connection import Went
 from claude_airlock.recording.net.egress_log import (
@@ -861,6 +862,27 @@ class ReachTest(LauncherTest):
         reach = reaches.of(run, captures)
         assert reach is not None
         return reach
+
+    def test_the_record_is_read_once_for_the_runs_of_every_project(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        for project in ("/home/me/one", "/home/me/two", "/home/me/three"):
+            line = TracedSession(
+                "claude", project, 1000.0, capture="c.pcap", end=1060.0
+            )
+            self.host.state.traced_sessions.add(line.as_line())
+        reads: list[Host] = []
+        read = records.read_traced_sessions
+
+        def counted(host: Host) -> list[TracedSession]:
+            reads.append(host)
+            return read(host)
+
+        monkeypatch.setattr(records, "read_traced_sessions", counted)
+        captures = Reaches(self.host).captures()
+        assert len(reads) == 1
+        for project in ("/home/me/one", "/home/me/two", "/home/me/three"):
+            assert len(captures.of(a_run(project, "claude", 1001.0, 1050.0))) == 1
 
     def test_a_filtered_run_reached_what_it_asked_the_proxy_for(self):
         # As its trace counts it: by where each request asked to go, those

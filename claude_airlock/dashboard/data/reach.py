@@ -40,7 +40,7 @@ from pathlib import Path
 from ...budget import Budget
 from ...errors import Fatal
 from ...recording.net.egress_log import ProxyLog, proxy_log
-from ...recording.records import TracedSession, read_traced_sessions, recorded_sessions
+from ...recording.records import TracedSession, every_recorded_session
 from ...report.records.predicates import proxied_containers
 from ...report.records.reached import Place, network_events
 from ...report.records.recorded import Recorded
@@ -193,7 +193,7 @@ def _kept(recorded: Recorded) -> bool:
 def _over(line: TracedSession) -> float:
     """When what a line of the record tells of was over: a capture when
     it ended, the address of a filtered session when it was given again,
-    as far as the record tells (see recorded_sessions)."""
+    as far as the record tells (see every_recorded_session)."""
     return line.end if line.end is not None else line.until
 
 
@@ -252,21 +252,6 @@ class Captures:
         return tuple(reversed(held))
 
 
-def _recorded(base: Host) -> list[TracedSession]:
-    """Every session of the record, of each project in turn, with until
-    when it ran as far as the record tells, see recorded_sessions: an
-    address is over once it is given again, to a session of any
-    project."""
-    projects = sorted({session.project for session in read_traced_sessions(base)})
-    return [
-        session
-        for project in projects
-        for session in recorded_sessions(
-            dataclasses.replace(base, project_dir=project), 0.0, math.inf
-        )
-    ]
-
-
 def _made(
     host: Host,
     lines: tuple[TracedSession, ...],
@@ -300,7 +285,7 @@ class Reaches:
         found = self._captures.get(path)
         if found is not None and found[0] == made_of:
             return found[2]
-        captures = Captures(_recorded(self._base))
+        captures = Captures(every_recorded_session(self._base))
         self._captures.keep(path, made_of, captures)
         return captures
 
