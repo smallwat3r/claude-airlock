@@ -33,11 +33,13 @@ does not see it, and a session does not see the host's."""
 from __future__ import annotations
 
 import errno
+import functools
 import json
 import os
 import shlex
 import shutil
 import stat
+from collections.abc import Callable
 from pathlib import Path
 
 from ...docker import Origin, RunArg, Tmpfs, bind, env_arg, volume_takes
@@ -56,6 +58,7 @@ from ...settings import (
     variable,
 )
 from ..login import LOGIN
+from .folding import folds_case
 from .hidden import empty_dir
 from .history import PER_PROJECT_DIRS, PROMPT_HISTORY, TRANSCRIPTS
 from .withheld import HostMounts, Kind
@@ -101,11 +104,8 @@ MOUNTED_TREES = (
 )
 MOUNTED_FILES = (*CONFIG_FILES, PROMPT_HISTORY)
 # The names of a session's ~/.claude that the launcher has its own way
-# with: those, and the files it keeps in the base. Each as every spelling
-# of it folds, see managed
-_MANAGED = frozenset(
-    folded(name) for name in (*MOUNTED_TREES, *MOUNTED_FILES, CONFIG, LOGIN)
-)
+# with: those, and the files it keeps in the base
+MANAGED = frozenset((*MOUNTED_TREES, *MOUNTED_FILES, CONFIG, LOGIN))
 
 
 def _read_config(path: Path, left_out: tuple[str, ...] = ()) -> str | None:
@@ -286,14 +286,28 @@ def _unprepared(problem: OSError, directory: str, cause: str = "") -> Fatal:
     )
 
 
-def managed(name: str) -> bool:
+def spelling(host: Host) -> Callable[[str], str]:
+    """How a name in the base is told from another: as it is written, or,
+    where the base folds case (see folds_case of folding.py), as every
+    spelling of it folds (see folded). There Projects is projects, and
+    what is made, removed or mounted over by the one name is by the
+    other. Where case tells them apart they are two, each with a place
+    of its own. Asked of a file the base always has, see prepare_home."""
+    place = os.path.join(host.state.sandbox_claude_dir, PROMPT_HISTORY)
+    return folded if folds_case(place) else str
+
+
+@functools.cache
+def _managed(spelt: Callable[[str], str]) -> frozenset[str]:
+    """MANAGED as a base tells its names apart, see spelling."""
+    return frozenset(spelt(name) for name in MANAGED)
+
+
+def managed(name: str, spelt: Callable[[str], str]) -> bool:
     """Whether a name at the top of a session's ~/.claude is one the
-    launcher has its own way with (see _MANAGED), in any case and Unicode
-    form: where the base folds them, as macOS does, Projects there is
-    projects, and what is made or removed by the one name is by the
-    other. Where it does not, a name that differs from one of them by
-    that alone is given no place all the same."""
-    return folded(name) in _MANAGED
+    launcher has its own way with (see MANAGED), as the base tells its
+    names apart (spelt, see spelling)."""
+    return spelt(name) in _managed(spelt)
 
 
 def place_in_base(host: Host, inner: str) -> bool:
@@ -308,7 +322,7 @@ def place_in_base(host: Host, inner: str) -> bool:
     anything a session put in the base that is no plain directory or
     file: a mount over a link would land where the link says."""
     names = inner.split(os.sep)
-    if managed(names[0]) or not all(names) or ".." in names:
+    if managed(names[0], spelling(host)) or not all(names) or ".." in names:
         return False
     place = host.state.sandbox_claude_dir
     try:

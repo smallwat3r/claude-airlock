@@ -39,7 +39,6 @@ from ..launcher import Launcher
 from ..notice import warn
 from ..paths import docker_safe_name, is_strictly_under, is_within, overlap
 from ..recording.net.model_api import user_base_hosts
-from ..recording.procwatch.rules import folded
 from ..settings import (
     CONTAINER_CLAUDE,
     CONTAINER_HOME,
@@ -66,6 +65,7 @@ from .mounts.home import (
     place_anew_in_base,
     place_in_base,
     session_state,
+    spelling,
     stand_in,
     statusline_of,
 )
@@ -607,18 +607,19 @@ def mount_imports(
     no place for (see base_takes of home.py) is passed over, and the file
     that names it said, see _say_passed_over. Nor is one given a place
     at, in or above where something of the host is mounted in the session
-    already, the statusline or another import, in whatever case and
-    Unicode form, as for a name the launcher has its own way with (see
-    managed of home.py): made anew there, it would take the place of what
-    is mounted."""
+    already, the statusline or another import, by any spelling of its
+    name where the base folds case (see spelling of home.py), as for a
+    name the launcher has its own way with (see managed there): made anew
+    there, it would take the place of what is mounted."""
     instructions = os.path.join(host.claude_dir, INSTRUCTIONS)
     if from_host.refused(instructions, (host.claude_dir,)) is not None:
         return []
     args: list[RunArg] = []
     # Where something of the host is mounted in the session already, the
     # statusline for one, and where each import is once it has its place:
-    # both as every spelling of a place folds
-    taken = [folded(at) for _, at in from_host.mounted]
+    # both as the base tells one name from another
+    spelt = spelling(host)
+    taken = [spelt(at) for _, at in from_host.mounted]
     placed: list[str] = []
     not_imported: list[str] = []
     passed_over: dict[str, None] = {}
@@ -630,7 +631,7 @@ def mount_imports(
             continue
         inner = os.path.relpath(path, host.claude_dir)
         in_claude = is_strictly_under(path, host.claude_dir)
-        if in_claude and managed(inner.partition(os.sep)[0]):
+        if in_claude and managed(inner.partition(os.sep)[0], spelt):
             # The launcher has its own way with it
             continue
         markdown = in_claude and inner.endswith(IMPORTED_ENDING)
@@ -643,7 +644,7 @@ def mount_imports(
         if not markdown:
             continue
         target = f"{CONTAINER_CLAUDE}/{inner}"
-        place = folded(target)
+        place = spelt(target)
         if any(overlap(place, each) for each in (*placed, *taken)):
             # Nor one in another, nor in what is mounted already: a file
             # can be mounted over one of them

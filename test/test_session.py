@@ -14,11 +14,13 @@ import shutil
 import socket
 import stat
 import subprocess
+import sys
 import threading
 import time
 import tracemalloc
 from functools import partial
 from pathlib import Path
+from typing import NamedTuple
 from unittest import mock
 
 import pytest
@@ -31,6 +33,12 @@ from claude_airlock.sandbox import session
 from claude_airlock.sandbox.ending import Ending
 from claude_airlock.sandbox.mounts import home, withheld
 from claude_airlock.sandbox.net import egress_proxy, shared_proxy, socket_proxy
+
+# Where the temporary directories tell one case of a name from another, as
+# those of macOS do not (see FOLDS_CASE of harness.py)
+tells_case_apart = pytest.mark.skipif(
+    sys.platform == "darwin", reason="the temporary directories fold case"
+)
 
 
 class SessionUserTest(LauncherTest):
@@ -1070,12 +1078,9 @@ class HomeTest(LauncherTest):
         assert "n3.md" not in result.stderr
 
     def test_an_import_in_the_place_of_another_is_left_out(self):
-        # One would be mounted in the other, which docker refuses, in
-        # another case of its name too: the same place where the base
-        # folds case
+        # One would be mounted in the other, which docker refuses
         (self.home / ".claude" / "a.md").write_text("Tabs.\n")
-        text = "@a.md @a.md/b.md @A.MD/e.md @c.md/d.md @c.md\n"
-        result = self.launched_importing(text)
+        result = self.launched_importing("@a.md @a.md/b.md @c.md/d.md @c.md\n")
         targets = {
             flag.split(":")[1].removeprefix(f"{self.CLAUDE}/")
             for flag in result.flags
@@ -1552,6 +1557,23 @@ class HomeTest(LauncherTest):
         home._make_missing(str(base), ("skills",), (), asked=True)
         assert (base / "skills").is_symlink()
 
+    @tells_case_apart
+    def test_a_statusline_under_another_case_of_a_part_has_its_place(self):
+        # ~/.claude/Hooks is not the hooks the launcher mounts, where case
+        # tells the two apart
+        script = self.home / ".claude" / "Hooks" / "line.sh"
+        script.parent.mkdir()
+        script.write_text("#!/bin/sh\n")
+        line = {"type": "command", "command": str(script)}
+        settings_file = self.home / ".claude" / "settings.json"
+        settings_file.write_text(json.dumps({"statusLine": line}))
+        home.prepare_home(self.host)
+        from_host = withheld.HostMounts(self.host, roots=(str(self.project),))
+        session.mount_own_statusline(self.host, [str(self.project)], from_host)
+        target = f"{self.CLAUDE}/Hooks/line.sh"
+        assert from_host.mounted == [(str(script), target)]
+        assert stat.S_ISREG((self.base / "Hooks" / "line.sh").lstat().st_mode)
+
 
 # Names of an import as only a session writes them, which the base has no
 # place for, by what is wrong with each
@@ -1569,15 +1591,19 @@ ODD_NAMES = {
     "an escape sequence": "a\x1b[2Jb.md",
     "as long as one may be": "n" * 197 + ".md",
 }
-# Those at or under what the launch mounts already, the statusline of
-# ImportNamesTest and the parts of ~/.claude, in any case of their names
-MOUNTED_ALREADY = (
-    "line.sh/x.md",
-    "LINE.SH/x.md",
-    "CLAUDE.MD/x.md",
-    "Settings.JSON/x.md",
-    "Projects/-another/notes.md",
-)
+# Other cases of the names of what a launch mounts already, the statusline
+# of ImportNamesTest and parts of ~/.claude
+ANOTHER_CASE = ("LINE.SH/x.md", "CLAUDE.MD/x.md", "Settings.JSON/x.md", "Rules/x.md")
+
+
+class Imports(NamedTuple):
+    """What a launch planned of what a CLAUDE.md imports, each by its name
+    in a session's ~/.claude: what is mounted of the host, what has an
+    empty stand-in, and what was made in the base."""
+
+    of_the_host: list[str]
+    stand_ins: list[str]
+    made: set[str]
 
 
 class ImportNamesTest(LauncherTest):
@@ -1595,11 +1621,9 @@ class ImportNamesTest(LauncherTest):
         line = {"type": "command", "command": "~/.claude/line.sh"}
         (claude / "settings.json").write_text(json.dumps({"statusLine": line}))
 
-    def imported(self, *names: str) -> tuple[list[str], set[str]]:
+    def imported(self, *names: str) -> Imports:
         """The mounts of a launch planned as far as the imports of a
-        CLAUDE.md that names those of ~/.claude: which of them have a
-        stand-in, and what was made in the base for them, both by their
-        names there."""
+        CLAUDE.md that names those of ~/.claude, see Imports."""
         claude = self.home / ".claude"
         lines = "".join(f"@~/.claude/{name}\n" for name in names)
         (claude / "CLAUDE.md").write_text(lines)
@@ -1607,12 +1631,15 @@ class ImportNamesTest(LauncherTest):
         mounted = [str(self.project)]
         from_host = withheld.HostMounts(self.host, roots=tuple(mounted))
         session.mount_own_statusline(self.host, mounted, from_host)
+        ahead = len(from_host.mounted)
         before = set(self.base.rglob("*"))
-        stand_ins = session.mount_imports(self.host, mounted, from_host)
+        args = session.mount_imports(self.host, mounted, from_host)
         made = set(self.base.rglob("*")) - before
-        targets = [flag.split(":")[1] for flag in docker.rendered(stand_ins)]
-        return (
-            [target.removeprefix(f"{self.CLAUDE}/") for target in targets],
+        own = [target for _, target in from_host.mounted[ahead:]]
+        empty = [arg.target for arg in args if isinstance(arg, docker.Mount)]
+        return Imports(
+            [target.removeprefix(f"{self.CLAUDE}/") for target in own],
+            [target.removeprefix(f"{self.CLAUDE}/") for target in empty],
             {str(path.relative_to(self.base)) for path in made},
         )
 
@@ -1632,7 +1659,8 @@ class ImportNamesTest(LauncherTest):
         self, name: str, capsys
     ):
         # Nothing is made by it or mounted over it, and the next is taken
-        assert self.imported(name, "after.md") == (["after.md"], {"after.md"})
+        after = Imports([], ["after.md"], {"after.md"})
+        assert self.imported(name, "after.md") == after
         assert capsys.readouterr().err == self.passed_over()
 
     def test_a_file_of_the_users_under_such_a_name_is_said_the_same_way(self, capsys):
@@ -1641,25 +1669,55 @@ class ImportNamesTest(LauncherTest):
         (claude / "docs").mkdir()
         for name in ("a:b.md", "docs/a:b.md"):
             (claude / name).write_text("Tabs.\n")
-        assert self.imported("a:b.md", "docs/a:b.md") == ([], set())
+        assert self.imported("a:b.md", "docs/a:b.md") == Imports([], [], set())
         assert capsys.readouterr().err == self.passed_over()
 
     @pytest.mark.parametrize("name", ODD_NAMES.values(), ids=list(ODD_NAMES))
     def test_an_odd_name_the_base_takes_has_its_stand_in(self, name: str, capsys):
-        assert self.imported(name) == ([name], {name})
+        assert self.imported(name) == Imports([], [name], {name})
         assert stat.S_ISREG((self.base / name).lstat().st_mode)
         assert capsys.readouterr().err == ""
 
-    @pytest.mark.parametrize("name", MOUNTED_ALREADY)
-    def test_a_name_where_something_is_mounted_already_is_left_out(
+    def test_a_name_under_the_statusline_is_left_out(self, capsys):
+        # Made anew for it, the statusline's place would be a directory,
+        # which docker mounts no file over
+        assert self.imported("line.sh/x.md") == Imports([], [], set())
+        assert stat.S_ISREG((self.base / "line.sh").lstat().st_mode)
+        assert capsys.readouterr().err == ""
+
+    @pytest.mark.parametrize("name", ANOTHER_CASE)
+    def test_another_case_of_a_name_is_its_place_where_the_base_folds_case(
         self, name: str, capsys
     ):
-        # Made anew for it, the place of the statusline or of CLAUDE.md
-        # would be a directory, which docker mounts no file over
-        assert self.imported(name) == ([], set())
+        # As the volumes macOS makes do, said here in the place of one:
+        # made anew for it, the place of the statusline or of CLAUDE.md
+        # would be a directory there
+        with mock.patch.object(home, "folds_case", return_value=True):
+            assert self.imported(name) == Imports([], [], set())
         for kept in ("line.sh", "CLAUDE.md", "settings.json"):
             assert stat.S_ISREG((self.base / kept).lstat().st_mode), kept
         assert capsys.readouterr().err == ""
+
+    @tells_case_apart
+    @pytest.mark.parametrize("name", ANOTHER_CASE)
+    def test_another_case_of_a_name_is_another_where_the_base_tells_them_apart(
+        self, name: str, capsys
+    ):
+        # With a stand-in of its own: a session can leave a file by that
+        # name too, for the later ones to follow
+        made = {name.partition("/")[0], name}
+        assert self.imported(name) == Imports([], [name], made)
+        assert capsys.readouterr().err == ""
+
+    @tells_case_apart
+    def test_two_files_of_the_users_that_differ_by_case_are_both_mounted(self):
+        for name in ("a.md", "A.md"):
+            (self.home / ".claude" / name).write_text("Tabs.\n")
+        both = ["a.md", "A.md"]
+        assert self.imported(*both) == Imports(both, [], set(both))
+        # One alone where the base folds case, the same place there
+        with mock.patch.object(home, "folds_case", return_value=True):
+            assert self.imported(*both).of_the_host == ["a.md"]
 
     def test_a_name_of_many_parts_takes_no_more_than_its_length(self):
         # Twice as long a name, twice as much held, not four times: no
