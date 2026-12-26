@@ -17,11 +17,11 @@ from __future__ import annotations
 import enum
 from collections.abc import Iterable, Mapping
 from collections.abc import Set as AbstractSet
-from urllib.parse import urlsplit
 
 from ...events import Event, Kind, Stage, Who, Wrong
 from ...recording.doors import REFUSED, UNRECORDED
 from ...recording.net.connection import Went
+from ...recording.net.egress_log import requested_place
 from ...settings import EGRESS_PORT
 from ..unicode_known import known_lower
 
@@ -118,15 +118,12 @@ def proxy_request(event: Event) -> bool:
 
 def asked_host(values: Mapping[str, object]) -> str:
     """The host a request to the egress proxy asked for, by the values
-    of its event: that of its URL, or the one it asked to be connected
-    to, empty when it names none. In small letters as the Unicode of
-    Python 3.13 has them, see known_lower."""
-    url = str(values.get("url"))
-    try:
-        host = _host_written(urlsplit(url if "//" in url else f"//{url}").netloc)
-    except ValueError:
-        host = ""
-    return known_lower(host)
+    of its event: that of the place its method and its URL name (see
+    requested_place of egress_log.py), empty when they name none. In
+    small letters as the Unicode of Python 3.13 has them, see
+    known_lower."""
+    place = requested_place(str(values.get("method")), str(values.get("url")))
+    return known_lower(place[0]) if place else ""
 
 
 def asked_for(values: Mapping[str, object]) -> str:
@@ -134,17 +131,6 @@ def asked_for(values: Mapping[str, object]) -> str:
     its event: its host (see asked_host), the URL itself when it names
     none, in small letters as the host is."""
     return asked_host(values) or known_lower(str(values.get("url")))
-
-
-def _host_written(netloc: str) -> str:
-    """The host of the place a URL names, as the hostname of urlsplit
-    has it but as it is written: that is in small letters, by the Unicode
-    of the Python that reads it."""
-    _, _, place = netloc.rpartition("@")
-    _, bracketed, within = place.partition("[")
-    if bracketed:
-        return within.partition("]")[0]
-    return place.partition(":")[0]
 
 
 def proxied_containers(events: Iterable[Event]) -> set[object]:

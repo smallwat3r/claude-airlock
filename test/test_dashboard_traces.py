@@ -135,9 +135,9 @@ class TallyTest:
         # As --trace counts them: the connections of a proxied container
         # to the proxy are what its requests went over, not counted again,
         # and the proxy's log has no address of where they went
-        def asked(url: str, denied: bool = False) -> Event:
+        def asked(url: str, denied: bool = False, method: str = "CONNECT") -> Event:
             request = ProxyRequest(
-                10.0, 0.5, "172.20.0.5", denied, "CONNECT", url, 4000, 300
+                10.0, 0.5, "172.20.0.5", denied, method, url, 4000, 300
             )
             event = proxy_event(request)
             name_container([event], "claude-proj", True)
@@ -156,7 +156,7 @@ class TallyTest:
         events = [
             asked("Vite.dev:443"),
             asked("vite.dev:443"),
-            asked("http://denied.test/x", denied=True),
+            asked("http://denied.test/x", denied=True, method="GET"),
             to_the_proxy("claude-proj"),
             to_the_proxy("claude-other"),
         ]
@@ -785,13 +785,19 @@ class CapturesTest:
 
 
 def squid_line(
-    ended: float, address: str, result: str, url: str, size: int = 4000
+    ended: float,
+    address: str,
+    result: str,
+    url: str,
+    size: int = 4000,
+    method: str = "CONNECT",
 ) -> bytes:
     """A line of the egress proxy's log, as squid writes one: when it
-    ended, how long it took, who asked, what became of it, its size, and
-    after the URL what the session sent, the last of its fields."""
+    ended, how long it took, who asked, what became of it, its size, the
+    method, and after the URL what the session sent, the last of its
+    fields."""
     return (
-        f"{ended:.3f}    100 {address} {result} {size} CONNECT ".encode()
+        f"{ended:.3f}    100 {address} {result} {size} {method} ".encode()
         + url.encode()
         + b" - HIER_DIRECT/203.0.113.9 - 900\n"
     )
@@ -872,6 +878,7 @@ class ReachTest(LauncherTest):
                 self.ADDRESS,
                 "TCP_DENIED/403",
                 "http://evil.test/\x1b[2J\u202egnp.exe",
+                method="GET",
             )
             # Of another container, and of this address once the run is over
             + squid_line(1004.0, "172.20.0.9", "TCP_TUNNEL/200", "other.test:443")
