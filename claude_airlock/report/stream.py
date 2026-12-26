@@ -183,10 +183,12 @@ class Timeline:
         self._began[container] = when
 
     def let_go(self) -> None:
-        """Let go of every call, for what goes on in another transcript:
-        when the containers were started is still known."""
+        """Let go of every call, for what goes on in another transcript,
+        whose calls are looked through as those of a timeline that held
+        none (see _forget): when the containers were started is still
+        known."""
         self._calls.clear()
-        self._kept = 0
+        self._kept = self._left_kept = self._noted_since = 0
         self._latest = None
 
     def take(self, event: Event) -> None:

@@ -2761,6 +2761,12 @@ class DuringTest:
         return Event(cls.THEN + after, Who.CLAUDE, "bash", said, fields, call=True)
 
     @classmethod
+    def over(cls, number: int, after: float) -> Event:
+        """The result of a command issued live, so long after THEN."""
+        fields = {"tool": "Bash", "id": f"t{number}", "stage": Stage.RESULT}
+        return Event(cls.THEN + after, Who.CLAUDE, "bash", [], fields, call=True)
+
+    @classmethod
     def connected(cls, after: float) -> Event:
         return Event(cls.THEN + after, Who.SANDBOX, Kind.NET, ["tcp"], {})
 
@@ -2800,6 +2806,31 @@ class DuringTest:
         assert during(6) == ["during: $ make 1"]
         timeline.let_go()
         assert during(7) == ["(no call running)"]
+
+    def test_a_timeline_that_let_go_of_calls_is_as_one_that_held_none(self):
+        # What goes on in another transcript is held against its calls
+        # as a timeline of its own would hold it, however many calls the
+        # one before left running: a long call, more short ones over than
+        # are looked through for those running, then a connection
+        apart = stream.TIMELINE_SLACK + 1
+
+        def during(timeline: Timeline, long: int) -> list[str]:
+            timeline.take(self.issued(long, long * apart, live=True))
+            short = range(long + 1, long + stream.MOST_LOOKED_AT + 2)
+            for number in short:
+                timeline.take(self.issued(number, number * apart, live=True))
+                timeline.take(self.over(number, number * apart + 1))
+            made = self.connected(short.stop * apart)
+            timeline.take(made)
+            return made.notes
+
+        left = 5 * stream.MOST_LOOKED_AT
+        used = Timeline()
+        for number in range(left):
+            used.take(self.issued(number, number * apart, live=True))
+        used.let_go()
+        said = [f"during: $ make {left}"]
+        assert during(Timeline(), left) == during(used, left) == said
 
     def test_what_happens_once_a_trace_is_out_of_time_says_no_call(self):
         # The time of a trace is up while its events are put in order:
