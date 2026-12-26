@@ -56,7 +56,22 @@ help: ## List the targets
 		{ printf "  %-12s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
 .PHONY: check
-check: lint types js test bare ## Everything CI checks but the image build
+check: quick test bare ## Everything CI checks but the image build
+
+.PHONY: quick
+quick: lint types js ## What of it takes no tests: under a minute, for before a push
+
+# In the clone's own hooks, next to those the user has there: one of the
+# name that is not this one is left as it is
+PRE_PUSH = $(shell git rev-parse --git-path hooks)/pre-push
+.PHONY: hooks
+hooks: ## Have git run make quick before each push of this clone
+	@if [ -e "$(PRE_PUSH)" ] && ! grep -qx 'exec make quick' "$(PRE_PUSH)"; then \
+		echo "$(PRE_PUSH) is there already: add make quick to it"; exit 1; \
+	fi
+	mkdir -p "$(dir $(PRE_PUSH))"
+	printf '%s\n' '#!/bin/sh' '# Made by make hooks' 'exec make quick' > "$(PRE_PUSH)"
+	chmod +x "$(PRE_PUSH)"
 
 .PHONY: lint
 lint: ## ruff, its formatter and shellcheck

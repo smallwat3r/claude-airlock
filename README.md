@@ -470,6 +470,8 @@ the egress filter, are in [docs/sandbox.md](docs/sandbox.md#known-limits).
 
 ```
 make check          # everything CI runs: ruff, shellcheck, mypy, the dashboard's scripts and the tests
+make quick          # what of it takes no tests, in under a minute
+make hooks          # have git run make quick before each push
 make test K=trace   # only the tests with "trace" in their name
 make js             # the dashboard's scripts: tsc, prettier, their tests, the vendored Preact
 make coverage       # the tests with coverage, report in htmlcov/index.html
