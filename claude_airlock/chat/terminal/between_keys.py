@@ -17,7 +17,10 @@ neither library takes it over. A read of the terminal it comes in goes on
 (see siginterrupt), which editline needs: it waits for the rest of some
 keys, and for all of a search of the lines typed (Ctrl-R), within the
 first key of them, and takes a read that was interrupted for the end of
-what is typed. What is asked then has no answer until that is over.
+what is typed. What is asked then has no answer until that is over, and
+whoever asks looks itself: the library waits, with the line as it was
+before that key, and only what ends the key right then could still be in
+the middle of it.
 
 Not PyOS_InputHook, which Python calls in the same place: it does so
 before it looks at a Ctrl-C, whose handler would run within the hook,
@@ -37,9 +40,10 @@ LOOK = signal.SIGURG
 # How long one signal is given to be answered, in seconds, before the next
 ASKED_AGAIN = 0.002
 # How long to ask for, in seconds: a key takes no time, a machine that is
-# busy can. Past it the thread is within a key that is not done, and is
-# sent one signal for each that asks until it gets to one
-ANSWER_WAIT = 1.0
+# busy some hundredths of one. Past it the thread is within a key that is
+# not done, and is given the time of one signal by each that asks until it
+# gets to one: what is written waits for as long
+ANSWER_WAIT = 0.25
 
 
 class BetweenKeys:
@@ -84,10 +88,10 @@ class BetweenKeys:
                 self._reader = None
             signal.signal(LOOK, previous)
 
-    def ask[T](self, look: Callable[[], T]) -> T | None:
+    def ask[T](self, look: Callable[[], T]) -> T:
         """What look returns, called where the library is at rest: by the
-        thread that reads while it does, by this one while none reads.
-        None where that thread does not get to it, see ANSWER_WAIT."""
+        thread that reads while it does, by this one while none reads, or
+        where that thread does not get to it, see ANSWER_WAIT."""
         # One of its own: an answer that comes too late is nobody's. And
         # one a handler can put into whatever it came in the middle of
         answers: queue.SimpleQueue[T] = queue.SimpleQueue()
@@ -103,7 +107,7 @@ class BetweenKeys:
                 return answers.get(timeout=ASKED_AGAIN)
             if time.monotonic() >= until:
                 self._held_up = True
-                return None
+                return look()
 
     def _look(self, _number: int, _frame: object) -> None:
         """The handler of the signal: do what is asked, once however many

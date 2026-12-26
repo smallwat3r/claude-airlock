@@ -291,8 +291,8 @@ class Typed:
     """What is typed of the line being read, as it is on the screen, and
     how much of it is before the cursor."""
 
-    line: str = ""
-    before: str = ""
+    line: str
+    before: str
 
 
 class Console:
@@ -338,10 +338,8 @@ class Console:
         # What the line being read starts with that readline does not
         # have, see _prompt_set: editline cannot be given the start of one
         self._begun = ""
-        # What looks at what is typed of it, and what was typed when that
-        # was last seen, see _seen
+        # What looks at what is typed of it, see _seen
         self._between_keys = BetweenKeys()
-        self._typed_last = Typed()
         # The lines above the prompt, and above those the ones that say
         # what runs now, see set_working. Whether the line being read
         # has them, and what is on the screen of it, head and prompt: at
@@ -671,7 +669,6 @@ class Console:
         ends while it waits. A resize of the terminal is taken here
         alone, by a readline that can, see resizing.py, and what is typed
         is looked at for the threads that write, see between_keys.py."""
-        self._typed_last = Typed(self._begun, self._begun)
         with self._between_keys.reading():
             try:
                 self._waiting = True
@@ -1162,13 +1159,9 @@ class Console:
 
     def _seen(self) -> Typed:
         """What is typed of the line being read, looked at by the thread
-        that reads it, see between_keys.py: as it was last where that is
-        within a key that is not done. Called with the lock held, which
-        that thread does not wait for while a line is typed."""
-        seen = self._between_keys.ask(self._look)
-        if seen is not None:
-            self._typed_last = seen
-        return self._typed_last
+        that reads it, see between_keys.py. Called with the lock held,
+        which that thread does not wait for while a line is typed."""
+        return self._between_keys.ask(self._look)
 
     def _look(self) -> Typed:
         """What is typed of the line being read: what it was begun with,

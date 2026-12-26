@@ -893,6 +893,23 @@ while True:
     number += 1
     chat.write([Shown(f"\nread {line!r}")])
 """
+# Reads a line at a terminal with the console of a chat, and says what is
+# typed of it once the file named is there, not before
+ASKED_ONCE = r"""
+import os, sys, threading, time
+from claude_airlock.chat.terminal import console, screen
+from claude_airlock.report.layout import Shown
+
+chat = console.Console(".", columns=lambda: 100)
+
+def ask():
+    while not os.path.exists(sys.argv[1]):
+        time.sleep(0.01)
+    chat.write([Shown(f"typed {chat.typed()!r}")])
+
+threading.Thread(target=ask, daemon=True).start()
+chat.read(screen.as_prompt("> "))
+"""
 # How many lines are entered, and how many are left with Ctrl-C, while
 # what is typed is asked for
 ASKED_LINES = 40
@@ -944,11 +961,11 @@ class ReadlineTest:
                 place = window.dragged_until(f"{number}> ", place)
 
     @contextlib.contextmanager
-    def asked_all_along(self) -> Iterator[Terminal]:
-        """A console at a terminal that is asked for what is typed all
-        along, see ASKED_ALL_ALONG."""
+    def asked(self, script: str, *names: str) -> Iterator[Terminal]:
+        """A console at a terminal that is asked for what is typed, by one
+        of the scripts above."""
         environment = {**os.environ, "TERM": "xterm", "PYTHONPATH": str(ROOT)}
-        command = [sys.executable, "-c", ASKED_ALL_ALONG]
+        command = [sys.executable, "-c", script, *names]
         with contextlib.closing(Terminal(command, environment, PATIENCE)) as reader:
             yield reader
 
@@ -956,7 +973,7 @@ class ReadlineTest:
         # Asked of the library by another thread while a key was taken,
         # the line grew as it was decoded, and the interpreter was ended
         # for it within the first few lines
-        with self.asked_all_along() as reader:
+        with self.asked(ASKED_ALL_ALONG) as reader:
             place = 0
             for number in range(ASKED_LINES):
                 place = reader.read_until(f"{number}> ", place)
@@ -970,7 +987,7 @@ class ReadlineTest:
 
     def test_ctrl_c_ends_a_line_as_what_is_typed_is_asked_for(self):
         # Both come to the thread that reads, and at once here
-        with self.asked_all_along() as reader:
+        with self.asked(ASKED_ALL_ALONG) as reader:
             place = 0
             for number in range(INTERRUPTED_LINES):
                 place = reader.read_until(f"{number}> ", place)
@@ -979,10 +996,24 @@ class ReadlineTest:
                 reader.type("\x03")
                 place = reader.read_until("read 'Ctrl-C'", place)
 
+    def test_what_is_typed_before_a_key_that_is_not_done_is_known(self, tmp_path):
+        # Editline waits within Esc for the key it goes with: what was
+        # typed since it was last asked for was left off the screen
+        now = tmp_path / "now"
+        with self.asked(ASKED_ONCE, str(now)) as reader:
+            place = reader.read_until("> ")
+            reader.type("hello there\x1b")
+            place = reader.read_until("hello there", place)
+            # For the Esc to be taken
+            reader.read_for(0.2)
+            now.touch()
+            place = reader.read_until("typed 'hello there'", place)
+            reader.read_until("> hello there", place)
+
     def test_a_search_of_the_lines_typed_goes_on_as_what_is_typed_is_asked_for(self):
         # Editline waits for all of a search within the key that starts
         # it: it is not to take what asks for the end of the input
-        with self.asked_all_along() as reader:
+        with self.asked(ASKED_ALL_ALONG) as reader:
             place = reader.read_until("0> ")
             reader.type("alpha one\r")
             place = reader.read_until("1> ", place)
