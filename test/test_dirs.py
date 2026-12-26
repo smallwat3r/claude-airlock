@@ -575,7 +575,7 @@ class ExtraDirsTest(LauncherTest):
 
     def test_a_secret_that_cannot_be_hidden_is_not_left_visible(self):
         (self.project / ".env.a:b\nc").touch()
-        self.assert_refused(self.launch(), "cannot hide")
+        self.assert_refused(self.launch(), "cannot mount")
 
     def test_a_path_protected_in_two_mounted_directories_is_mounted_once(self):
         kit = self.project / "sub" / "kit"

@@ -953,8 +953,8 @@ def _refuse_line_break(path: str) -> None:
     which the reader of that way changes, see _long_mount_arg."""
     if "\n" in path or "\r" in path:
         raise Fatal(
-            f"cannot hide {path!r}: docker takes no path with a colon and a"
-            " line break, rename or remove the file"
+            f"cannot mount {path!r}: docker takes no path with a colon and a"
+            " line break, rename or remove it"
         )
 
 
