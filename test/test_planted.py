@@ -618,7 +618,7 @@ class QuickLookTest:
         assert not any(holds)
         # Nor is a word of what is maybe not there at all needed
         optional = choices(_parser.parse(r"\bsend\s+(?:your\s+)?keys"))
-        assert [[["your"]]] not in [choice for choice in optional]
+        assert [["your"]] not in optional
         assert [["send"]] in optional
 
     def test_a_character_that_matches_a_letter_whatever_its_case_folds_to_it(
