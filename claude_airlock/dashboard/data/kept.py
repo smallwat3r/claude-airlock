@@ -20,6 +20,10 @@ from typing import NamedTuple
 # The most values kept, of one group where they are kept apart, the least
 # lately asked for let go first
 MOST_KEPT = 4000
+# Seconds until what could not be made is tried again of what it failed
+# of: what failed for want of memory at that moment is then made, and
+# what fails for good is said no more often
+TRIED_AGAIN_AFTER = 600.0
 # Where a value that could not be made is said: the dashboard's standard
 # error, which docker keeps
 LOG = logging.getLogger(__name__)
@@ -96,8 +100,9 @@ class Maker[Value]:
     some are asked for, and keeps them by their keys, those of each group
     apart: get gives a value as last made, and asks for it anew once what
     it is made of changed. One that could not be made is said in the log,
-    and not made again until then either. done is called once values were
-    made and no more are asked for."""
+    and not made again until then either, or TRIED_AGAIN_AFTER seconds
+    later. done is called once values were made and no more are asked
+    for."""
 
     def __init__(
         self, name: str, most: int = MOST_KEPT, done: Callable[[], None] = lambda: None
@@ -129,7 +134,11 @@ class Maker[Value]:
         ):
             return found.value
         failed = self._failed.of(group).get(key)
-        if failed is None or failed.made_of != made_of:
+        if (
+            failed is None
+            or failed.made_of != made_of
+            or time.time() - failed.at >= TRIED_AGAIN_AFTER
+        ):
             self._ask(_Asked(group, key, made_of, make))
         return found.value if found is not None else None
 

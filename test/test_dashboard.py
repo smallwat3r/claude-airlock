@@ -215,7 +215,7 @@ class KeptTest:
         wait_until(lambda: maker._thread is None)
 
     def test_what_could_not_be_made_is_said_in_the_log_once_and_the_next_made(
-        self, caplog: pytest.LogCaptureFixture
+        self, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
     ):
         ready = threading.Event()
         maker: kept.Maker[str] = kept.Maker("made", done=ready.set)
@@ -241,13 +241,19 @@ class KeptTest:
         made_after("spoilt", 1)
         made_after("alone", 0, group="")
         assert tried == ["spoilt"] * 3
+        # Tried again after a while, of the same: what it failed for may
+        # have been the dashboard's and not its own
+        monkeypatch.setattr(kept, "TRIED_AGAIN_AFTER", 0.0)
+        made_after("spoilt", 1)
+        assert tried == ["spoilt"] * 4
         said = [record for record in caplog.records if record.name == kept.LOG.name]
         assert [record.getMessage() for record in said] == [
             "made: 'spoilt' of 'mine' could not be made",
             "made: 'spoilt' of 'mine' could not be made",
             "made: 'alone' could not be made",
+            "made: 'spoilt' of 'mine' could not be made",
         ]
-        assert caplog.text.count("TypeError: as a session wrote it") == 3
+        assert caplog.text.count("TypeError: as a session wrote it") == 4
 
     def test_a_listing_that_took_long_is_kept_as_many_times_as_long(self):
         times = copies.CopyTimes(Host("/home/me", "/home/me/proj", "", ""))
