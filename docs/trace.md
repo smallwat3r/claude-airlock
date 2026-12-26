@@ -1023,7 +1023,7 @@ sandbox, possible injection, and changes to the transcripts.
 
 - A destination is new when no earlier session of the project was noted
   reaching it, by its name. Behind the egress filter it is a host the
-  proxy let the session through to, never the proxy itself.
+  proxy let the session through to.
 - What was sent is summed by host from 10 MB, leaving out the model's
   API at Anthropic's published addresses. A line also sums all that was
   sent elsewhere than the model's API, from 10 MB in all, so an upload
