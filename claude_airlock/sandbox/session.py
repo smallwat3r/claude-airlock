@@ -27,6 +27,7 @@ from ..docker import (
     docker_answer,
     docker_ok,
     env_arg,
+    standing_in,
 )
 from ..events import flat
 from ..files import (
@@ -545,15 +546,16 @@ def _say_not_imported(host: Host, files: Sequence[str]) -> None:
 
 def _say_passed_over(naming: Sequence[str]) -> None:
     """Say which files name an import that is passed over, one the base
-    has no place for (see base_takes of home.py): on one line, see
-    _first_named. By the file that names it alone, its own name can be
-    megabytes of what a session wrote. Nothing when there is none."""
+    has no place for (see base_takes of home.py), with what follows from
+    it and what to do: on one line, see _first_named. By the file that
+    names it alone, its own name can be megabytes of what a session
+    wrote. Nothing when there is none."""
     if not naming:
         return
     warn(
-        f"passed over, of what {_first_named(naming)}"
-        f" {'imports' if len(naming) == 1 else 'import'}: {NO_PLACE}. A session"
-        " may have written it"
+        f"{_first_named(naming)} {'imports' if len(naming) == 1 else 'import'}"
+        f" {NO_PLACE}: a session reads what another left by that name. Take the"
+        " line out, a session may have written it"
     )
 
 
@@ -565,7 +567,7 @@ class _Import(enum.Enum):
     NOTHING = enum.auto()
     # A file of the home a session is not given, said where there is one
     NOT_GIVEN = enum.auto()
-    # A name the base has no place for: passed over, and said
+    # A name longer than the base has a place for: passed over, and said
     PASSED_OVER = enum.auto()
     # A Markdown file right in ~/.claude: the host's own is mounted, or
     # an empty stand-in where that is not there or is kept back
@@ -585,8 +587,9 @@ def _import(
     the project or a directory mounted next to it (mounted), which is
     there already, for one under a name the launcher has its own way
     with (see managed of home.py, spelt as the base tells names apart),
-    and for one out of the home directory, where a session has the
-    image's."""
+    for one out of the home directory, where a session has the image's,
+    and for a name with a NUL in it, which no file has: none is mounted,
+    and none can have been left in its place."""
     if any(is_within(path, root) for root in mounted):
         return _Import.NOTHING, ""
     in_claude = is_strictly_under(path, host.claude_dir)
@@ -596,6 +599,8 @@ def _import(
     if not (in_claude and inner.endswith(IMPORTED_ENDING)):
         of_home = is_strictly_under(path, host.home)
         return (_Import.NOT_GIVEN if of_home else _Import.NOTHING), ""
+    if "\0" in inner:
+        return _Import.NOTHING, ""
     if not base_takes(inner):
         return _Import.PASSED_OVER, ""
     return (_Import.STAND_IN if os.sep in inner else _Import.MOUNTED), inner
@@ -648,15 +653,16 @@ def mount_imports(
 
     A session can have written the names too, so what becomes of each is
     told by the name alone, see _import, before anything is made by it or
-    docker is given it. One the base has no place for is passed over,
-    without a stand-in, and the file that names it said, see
-    _say_passed_over. Nor has one a place at, in or above where something
-    of the host is mounted in the session already, the statusline or
-    another import, by any spelling of its name where the base folds case
-    (see spelling of home.py): made anew there, it would take the place
-    of what is mounted. The files right in ~/.claude are given their
-    places first, whatever the order they are named in, for no name
-    under one of them to take its place."""
+    docker is given it. One with a colon in it has its stand-in all the
+    same (see standing_in of docker.py). One longer than the base has a
+    place for is passed over, without a stand-in, and the file that names
+    it said, see _say_passed_over. Nor has one a place at, in or above
+    where something of the host is mounted in the session already, the
+    statusline or another import, by any spelling of its name where the
+    base folds case (see spelling of home.py): made anew there, it would
+    take the place of what is mounted. The files right in ~/.claude are
+    given their places first, whatever the order they are named in, for
+    no name under one of them to take its place."""
     instructions = os.path.join(host.claude_dir, INSTRUCTIONS)
     if from_host.refused(instructions, (host.claude_dir,)) is not None:
         return []
@@ -690,8 +696,7 @@ def mount_imports(
         taken.append(place)
         place_anew_in_base(host, inner)
         if what is _Import.STAND_IN or not _import_mounted(from_host, path, inner):
-            empty = stand_in(host, INSTRUCTIONS)
-            args.append(bind(empty, target, Origin.LAUNCHER, "ro,z"))
+            args.append(standing_in(stand_in(host, INSTRUCTIONS), target))
     _say_not_imported(host, not_imported)
     _say_passed_over(list(passed_over))
     return args

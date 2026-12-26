@@ -921,6 +921,18 @@ def covering(empty: str, path: str) -> Mount:
     return Mount(empty, path, Origin.COVERS, read_only=True, long=True)
 
 
+def standing_in(empty: str, path: str) -> Mount:
+    """An empty file or directory of the launcher's own mounted over a
+    path, read-only, in the place of what a session is not given there
+    (see stand_in of sandbox/mounts/home.py). A path with a colon the
+    long way, as hiding and for the same reason: a session can have
+    written the name of what stands there."""
+    if volume_takes(path):
+        return bind(empty, path, Origin.LAUNCHER, "ro,z")
+    _refuse_line_break(path)
+    return Mount(empty, path, Origin.LAUNCHER, read_only=True, long=True)
+
+
 def holding(path: str, source: str = "") -> Mount:
     """A directory mounted on itself, writable as it was: a mount cannot
     be renamed or removed, which is what it is for (see _held_in_place of

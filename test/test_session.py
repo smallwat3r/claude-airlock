@@ -1089,9 +1089,9 @@ class HomeTest(LauncherTest):
         }
         assert targets == {"CLAUDE.md", "loop.md", "a.md", "c.md"}
 
-    def test_a_name_the_base_has_no_place_for_does_not_end_the_launch(self):
-        # As a session leaves them in a file the user's CLAUDE.md imports,
-        # here one of the project: each ended every later launch
+    def test_names_only_a_session_writes_do_not_end_the_launch(self):
+        # As one leaves them in a file the user's CLAUDE.md imports, here
+        # one of the project: each ended every later launch
         claude = self.home / ".claude"
         (claude / "private.md").write_text("Tabs.\n")
         notes = self.project / "notes.md"
@@ -1102,8 +1102,13 @@ class HomeTest(LauncherTest):
         assert self.mounted_at(result.flags, target) == [
             f"--volume={claude / 'private.md'}:{target}:ro,z"
         ]
-        assert result.stderr.count("passed over") == 1
-        assert f"passed over, of what {notes} imports: a name with" in result.stderr
+        # The colon has its stand-in, the long way round docker's colons
+        empty = self.state / "history" / "stand-ins" / "CLAUDE.md"
+        colon = f"source={empty},target={self.CLAUDE}/a:b.md,readonly"
+        assert f"--mount=type=bind,{colon}" in result.flags
+        # The two that are too long are said once, by the file
+        assert result.stderr.count("a name longer than") == 1
+        assert f"{notes} imports a name longer than" in result.stderr
         assert "Traceback" not in result.stderr
 
     def test_a_claude_md_that_is_kept_back_has_nothing_imported(self):
@@ -1576,21 +1581,24 @@ class HomeTest(LauncherTest):
         assert stat.S_ISREG((self.base / "Hooks" / "line.sh").lstat().st_mode)
 
 
-# Names of an import as only a session writes them, which the base has no
-# place for, by what is wrong with each
-NO_PLACE_FOR = {
-    "a NUL": "a\0b.md",
-    "a colon": "a:b.md",
-    "a colon above it": "a:b/c.md",
-    "one long name": "n" * 300 + ".md",
-    "few characters of many bytes": "é" * 110 + ".md",
+# As long a path from ~/.claude as the base has a place for
+LONGEST = home.LONGEST_PLACED
+# Names of an import as only a session writes them, longer than that, by
+# how each is
+TOO_LONG = {
+    "one byte past it": "n" * (LONGEST - 2) + ".md",
+    "few characters of many bytes": "é" * (LONGEST // 2) + ".md",
     "many short parts": "d/" * 4000 + "x.md",
 }
-# Odd ones a file system and docker take as any other
+# Odd ones a file system and docker take as any other. The last in one
+# part: a file is first written under another name, a few bytes longer
+# than its own, which the bound has to leave room for
 ODD_NAMES = {
     "a comma": "a,b.md",
     "an escape sequence": "a\x1b[2Jb.md",
-    "as long as one may be": "n" * 197 + ".md",
+    "a colon": "a:b.md",
+    "a colon above it": "a:b/c.md",
+    "as long as one may be": "n" * (LONGEST - 3) + ".md",
 }
 # Other cases of the names of what a launch mounts already, the statusline
 # of ImportNamesTest and parts of ~/.claude
@@ -1647,40 +1655,81 @@ class ImportNamesTest(LauncherTest):
             {str(path.relative_to(self.base)) for path in made},
         )
 
-    def passed_over(self) -> str:
-        """What a launch says, all it says, of a CLAUDE.md that names what
-        the base has no place for: the file, never the name, megabytes of
-        which are a session's to write."""
+    def passed_over(self, naming: str) -> str:
+        """The one line a launch says of the files that name an import
+        the base has no place for (naming, with what they do): never the
+        name, megabytes of which are a session's to write."""
         return (
-            f"claude-airlock: passed over, of what {self.home / '.claude' / 'CLAUDE.md'}"
-            " imports: a name with a NUL or a colon in it, or longer than 200 bytes,"
-            " which a session's ~/.claude has no place for. A session may have"
-            " written it\n"
+            f"claude-airlock: {naming} a name longer than {LONGEST} bytes, which is"
+            " given no place in a session's ~/.claude: a session reads what another"
+            " left by that name. Take the line out, a session may have written it\n"
         )
 
-    @pytest.mark.parametrize("name", NO_PLACE_FOR.values(), ids=list(NO_PLACE_FOR))
-    def test_a_name_the_base_has_no_place_for_is_passed_over_and_said(
+    @pytest.mark.parametrize("name", TOO_LONG.values(), ids=list(TOO_LONG))
+    def test_a_name_too_long_for_a_place_is_passed_over_and_said(
         self, name: str, capsys
     ):
         # Nothing is made by it or mounted over it, and the next is taken
         after = Imports([], ["after.md"], {"after.md"})
         assert self.imported(name, "after.md") == after
-        assert capsys.readouterr().err == self.passed_over()
+        instructions = self.home / ".claude" / "CLAUDE.md"
+        assert capsys.readouterr().err == self.passed_over(f"{instructions} imports")
 
     def test_a_file_of_the_users_under_such_a_name_is_said_the_same_way(self, capsys):
         # Once, and not as a file a session does not have as well
-        claude = self.home / ".claude"
-        (claude / "docs").mkdir()
-        for name in ("a:b.md", "docs/a:b.md"):
-            (claude / name).write_text("Tabs.\n")
-        assert self.imported("a:b.md", "docs/a:b.md") == Imports([], [], set())
-        assert capsys.readouterr().err == self.passed_over()
+        name = "/".join(("d" * (LONGEST // 2), "e" * (LONGEST // 2), "x.md"))
+        file = self.home / ".claude" / name
+        file.parent.mkdir(parents=True)
+        file.write_text("Tabs.\n")
+        assert self.imported(name) == Imports([], [], set())
+        instructions = self.home / ".claude" / "CLAUDE.md"
+        assert capsys.readouterr().err == self.passed_over(f"{instructions} imports")
+
+    def test_the_first_few_files_that_name_one_are_said_and_the_rest_counted(
+        self, capsys
+    ):
+        notes = [self.project / f"notes{number}.md" for number in range(5)]
+        for number, file in enumerate(notes):
+            file.write_text(f"@~/.claude/{'n' * LONGEST}{number}.md\n")
+        self.planned("".join(f"@{file}\n" for file in notes))
+        said = capsys.readouterr().err
+        assert sum(f"{file}" in said for file in notes) == 3
+        assert said.endswith(
+            self.passed_over("and 2 more import")[len("claude-airlock: ") :]
+        )
+        assert said.count("\n") == 1
+
+    def test_a_name_with_a_nul_in_it_is_nothing(self, capsys):
+        # No file has such a name: none to mount, none a session could
+        # have left, and nothing to say
+        after = Imports([], ["after.md"], {"after.md"})
+        assert self.imported("a\0b.md", "after.md") == after
+        assert capsys.readouterr().err == ""
 
     @pytest.mark.parametrize("name", ODD_NAMES.values(), ids=list(ODD_NAMES))
     def test_an_odd_name_the_base_takes_has_its_stand_in(self, name: str, capsys):
-        assert self.imported(name) == Imports([], [name], {name})
+        parts = name.split("/")
+        made = {"/".join(parts[: count + 1]) for count in range(len(parts))}
+        assert self.imported(name) == Imports([], [name], made)
         assert stat.S_ISREG((self.base / name).lstat().st_mode)
         assert capsys.readouterr().err == ""
+
+    def test_a_link_after_an_at_is_stood_in_for_without_a_word(self, capsys):
+        # As a user writes one in their own CLAUDE.md: a name of
+        # ~/.claude as any other that is not there
+        name = "https:/google.github.io/styleguide/pyguide.md"
+        text = "Style: @https://google.github.io/styleguide/pyguide.md\n"
+        assert self.planned(text).stand_ins == [name]
+        assert capsys.readouterr().err == ""
+
+    def test_a_file_of_the_users_with_a_colon_in_its_name_has_a_stand_in(self, capsys):
+        file = self.home / ".claude" / "a:b.md"
+        file.write_text("Tabs.\n")
+        assert self.imported("a:b.md") == Imports([], ["a:b.md"], {"a:b.md"})
+        assert capsys.readouterr().err == (
+            f"claude-airlock: {file} is not mounted, the session has an empty one:"
+            " docker takes no path with a colon\n"
+        )
 
     def test_a_name_under_a_file_of_the_users_does_not_take_its_place(self):
         # Named first, by a file of the project a session can write, and

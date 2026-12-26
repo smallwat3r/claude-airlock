@@ -42,7 +42,7 @@ import stat
 from collections.abc import Callable
 from pathlib import Path
 
-from ...docker import Origin, RunArg, Tmpfs, bind, env_arg, volume_takes
+from ...docker import Origin, RunArg, Tmpfs, bind, env_arg, standing_in
 from ...errors import Fatal
 from ...events import flat
 from ...files import json_object, private_dir, write_whole
@@ -348,25 +348,20 @@ def place_in_base(host: Host, inner: str) -> bool:
 LONGEST_PLACED = 200
 # What is said of a path the base has no place for, see base_takes
 NO_PLACE = (
-    "a name with a NUL or a colon in it, or longer than"
-    f" {LONGEST_PLACED} bytes, which a session's ~/.claude has no place for"
+    f"a name longer than {LONGEST_PLACED} bytes, which is given no place in a"
+    " session's ~/.claude"
 )
 
 
 def base_takes(inner: str) -> bool:
     """Whether a path from ~/.claude can be given a place in the base to
-    be mounted over, see place_anew_in_base. Not one with a NUL in it,
-    which no file has, nor one docker cannot be told to mount over (see
-    volume_takes of docker.py), nor one longer than LONGEST_PLACED. Asked
-    before anything is made of it or looked for by it: each of those
-    would end the launch, and a long one of short parts have it hold
-    every directory above the file at once, by the square of its
+    be mounted over, see place_anew_in_base: one no longer than
+    LONGEST_PLACED. Asked before anything is made of it or looked for by
+    it: a longer one would end the launch at the first name of it that
+    is longer than a file system takes, and one of short parts first have
+    it hold every directory above the file at once, by the square of its
     length."""
-    return (
-        len(os.fsencode(inner)) <= LONGEST_PLACED
-        and "\0" not in inner
-        and volume_takes(inner)
-    )
+    return len(os.fsencode(inner)) <= LONGEST_PLACED
 
 
 def place_anew_in_base(host: Host, inner: str) -> None:
@@ -376,7 +371,8 @@ def place_anew_in_base(host: Host, inner: str) -> None:
     leaves such a place alone, and the file unmounted, where sessions
     would go on reading what is there. Not for a name the launcher has
     its own way with (see managed), nor for a path the base has no place
-    for (see base_takes). Fatal when it cannot be done, see _unprepared."""
+    for (see base_takes) or that has a NUL in it, which no file has.
+    Fatal when it cannot be done, see _unprepared."""
     base = host.state.sandbox_claude_dir
     # The directories it is in, the outermost first
     above = tuple(str(each) for each in reversed(Path(inner).parents[:-1]))
@@ -497,14 +493,7 @@ def protect_config_args(
             continue
         path = os.path.join(host.claude_dir, item)
         warn(f"{path} is not mounted, the session has an empty one: {refused.said}")
-        args.append(
-            bind(
-                stand_in(host, item),
-                f"{CONTAINER_CLAUDE}/{item}",
-                Origin.LAUNCHER,
-                "ro,z",
-            )
-        )
+        args.append(standing_in(stand_in(host, item), f"{CONTAINER_CLAUDE}/{item}"))
     if settings.rw_config:
         # Said in docker/CLAUDE-airlock.md
         args.append(env_arg(variable("rw_config"), 1))
