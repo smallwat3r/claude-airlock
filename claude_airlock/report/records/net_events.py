@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 import os
 from collections import Counter, OrderedDict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -176,15 +176,13 @@ def say_new(
             event.notes.append(NEW)
 
 
-def _say_noted_new(
-    events: list[Event], session: TracedSession, said: set[str], filtered: bool
-) -> None:
-    """Say new the destinations the events reach that the line of the
-    record they were read by notes so (see TracedSession.new), as say_new
-    says them: what --trace --follow says as they come."""
-    new = session.reached_new()
+def _say_noted_new(events: list[Event], new: Collection[bytes], filtered: bool) -> None:
+    """Say new the destinations the events of a session reach that the
+    record they were read by notes so, by the digest of each (see
+    TracedSession.new), as say_new says them: what --trace --follow says
+    as they come."""
     if new:
-        say_new(events, lambda key: new_digest(key) in new, said, filtered)
+        say_new(events, lambda key: new_digest(key) in new, set(), filtered)
 
 
 def _proxy_summary(
@@ -274,19 +272,22 @@ def _proxy_requests(recorded: Recorded) -> tuple[list[str], list[Event]]:
     if recorded.requests is None:
         return ["  the egress proxy's log cannot be read"], []
     requests = []
-    # Those of each address a session asked from, a line of the record
-    told: dict[TracedSession, list[Event]] = {}
+    events = []
+    # Those of each session, with what the lines of its addresses note
+    # new: it asks from an address of IPv6 too where the daemon gives its
+    # networks those, each a line of the record of the one start. Not by
+    # its container alone, whose name is the next session's to take
+    asked: dict[tuple[str, float], tuple[list[Event], set[bytes]]] = {}
     for request, by in recorded.requests:
         event = proxy_event(request)
         name_container([event], by.name, recorded.several)
         requests.append(request)
-        told.setdefault(by, []).append(event)
-    # Once a session, which asks from an address of IPv6 too where the
-    # daemon gives its networks those
-    said: dict[str, set[str]] = {}
-    for by, asked in told.items():
-        _say_noted_new(asked, by, said.setdefault(by.name, set()), filtered=True)
-    events = [event for asked in told.values() for event in asked]
+        events.append(event)
+        its_own, new = asked.setdefault((by.name, by.start), ([], set()))
+        its_own.append(event)
+        new.update(by.reached_new())
+    for its_own, new in asked.values():
+        _say_noted_new(its_own, new, filtered=True)
     lines = _proxy_summary(requests, recorded.filtered)
     begins = recorded.log_begins
     if begins is not None:
@@ -1324,7 +1325,7 @@ def _captured_connections(
             gone = f"is NOT READ, the trace is {found.unread}"
         return [heading, f"  its capture {gone}", *recorders], []
     events = capture_events(capture, verbose, links=found.links)
-    _say_noted_new(events, session, set(), recorded.behind_filter(session))
+    _say_noted_new(events, session.reached_new(), recorded.behind_filter(session))
     record = recorded.processes_of(session)
     if record:
         name_processes(events, record)

@@ -4,6 +4,7 @@ filtered session from the egress proxy's log."""
 
 from __future__ import annotations
 
+import dataclasses
 import difflib
 import gc
 import json
@@ -2179,6 +2180,44 @@ class NetworkTraceTest(LauncherTest):
         assert "CONNECT good.test:443 allowed" in new[0]
         events = map(json.loads, self.trace("--json").splitlines())
         assert [e["url"] for e in events if e.get("new")] == ["good.test:443"]
+
+    def said_new(self) -> list[tuple[str, int]]:
+        """The requests to the proxy a trace says reached a host new to
+        the project, each by what it asked for and how much came back."""
+        events = map(json.loads, self.trace("--json").splitlines())
+        return [(e["url"], e["bytes"]) for e in events if e.get("new")]
+
+    def ask_from(self, address: str, after: float, size: int) -> None:
+        """Have the proxy's log say good.test was asked for from an
+        address, so long after the first request it has ended."""
+        logged = self.access_log.read_text()
+        when = float(logged.split()[0]) + after
+        asked = f"TCP_TUNNEL/200 {size} CONNECT good.test:443 - -"
+        self.access_log.write_text(f"{logged}{when:.3f} 0 {address} {asked}\n")
+
+    def test_a_host_asked_for_from_two_addresses_is_new_where_first_reached(self):
+        # A session has an address of IPv6 too where the daemon gives its
+        # networks those, and asks the proxy from either: each is a line
+        # of the record, and the host is new once, on the first request
+        (address,) = records.read_traced_sessions(self.host)
+        other = dataclasses.replace(address, ip="fd00::5")
+        for line in (address, other):
+            noted = line.noting_new(["tcp good.test 443"])
+            records.record_traced_session(self.host, noted)
+        self.ask_from("fd00::5", -2, 7)
+        assert self.said_new() == [("good.test:443", 7)]
+
+    def test_a_host_new_to_two_sessions_of_one_container_is_said_of_each(self):
+        # The name of a container is the next session's to take, and the
+        # project can have let go of a host between the two: what the
+        # record notes new of each is said in a trace that has both
+        (address,) = records.read_traced_sessions(self.host)
+        later = dataclasses.replace(address, start=address.start + 1, ip="fd00::9")
+        for line in (address, later):
+            noted = line.noting_new(["tcp good.test 443"])
+            records.record_traced_session(self.host, noted)
+        self.ask_from("fd00::9", 3, 7)
+        assert self.said_new() == [("good.test:443", 4000), ("good.test:443", 7)]
 
     def test_an_open_session_records_no_address(self):
         self.launch(FAKE_IP="172.20.0.6")
