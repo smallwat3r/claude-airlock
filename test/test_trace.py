@@ -2187,6 +2187,11 @@ class NetworkTraceTest(LauncherTest):
         assert "CONNECT good.test:443 allowed" in new[0]
         events = map(json.loads, self.trace("--json").splitlines())
         assert [e["url"] for e in events if e.get("new")] == ["good.test:443"]
+        # Past the most noted of a session, that the rest is not marked
+        assert net_events.NEW_CUT not in self.trace()
+        cut = address.noting_new(reached, cut=True)
+        records.record_traced_session(self.host, cut)
+        assert self.trace().count(f"  {net_events.NEW_CUT}\n") == 1
 
     def test_what_a_line_notes_new_costs_nothing_for_each_request(self):
         # A session asks the proxy as often as it likes, and the line of

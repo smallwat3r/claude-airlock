@@ -3197,7 +3197,10 @@ class CaptureSessionTest(LauncherTest):
         reached = ["tcp a.test 443", "udp 10.0.0.7 53"]
         noted = session.noting_new(reached)
         assert len(noted.new) == 2 * records.NEW_DIGEST
-        assert records.TracedSession.from_line(noted.as_line()) == noted
+        for cut in (False, True):
+            noted = session.noting_new(reached, cut)
+            assert records.TracedSession.from_line(noted.as_line()) == noted
+            assert noted.new_cut is cut
         assert noted.reached_new() == set(map(records.new_digest, reached))
         # What is not a whole number of digests in hex is none, the line is
         # read all the same

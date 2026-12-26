@@ -107,6 +107,9 @@ class TracedSession:
     # Empty when it reached none, of the first session of its project,
     # and of one whose launcher ended before it could say.
     new: bytes = b""
+    # Whether it reached more that were new than are noted of a session,
+    # which new says nothing of (MOST_NEW_NOTED of digest.py)
+    new_cut: bool = False
 
     def reached_new(self) -> frozenset[bytes]:
         """The digests of the destinations its line notes new, see new."""
@@ -114,35 +117,34 @@ class TracedSession:
             self.new[at : at + NEW_DIGEST] for at in range(0, len(self.new), NEW_DIGEST)
         )
 
-    def noting_new(self, keys: Iterable[str]) -> TracedSession:
+    def noting_new(self, keys: Iterable[str], cut: bool = False) -> TracedSession:
         """The session with the destinations it reached new, each by what
-        it is known by, see new."""
-        return dataclasses.replace(self, new=b"".join(map(new_digest, keys)))
+        it is known by, see new, and whether it reached more, see
+        new_cut."""
+        new = b"".join(map(new_digest, keys))
+        return dataclasses.replace(self, new=new, new_cut=cut)
 
     def as_line(self) -> dict[str, object]:
-        """The session as its line of the record."""
-        kept = {"name": self.name, "project": self.project, "start": self.start}
-        if self.ip:
-            kept["ip"] = self.ip
-        if self.capture:
-            kept["capture"] = self.capture
-        if self.processes:
-            kept["processes"] = self.processes
-        if self.end is not None:
-            kept["end"] = self.end
-        if self.stopped:
-            kept["stopped"] = self.stopped
-        if self.dropped:
-            kept["dropped"] = self.dropped
-        if self.capture_lost:
-            kept["capture_lost"] = True
-        if self.ended_early is not None:
-            kept["ended_early"] = self.ended_early
-        if self.how_ended:
-            kept["how_ended"] = self.how_ended
-        if self.ended_with_session is not None:
-            kept["ended_with_session"] = self.ended_with_session
-        return kept | ({"new": self.new.hex()} if self.new else {})
+        """The session as its line of the record: what there is to say of
+        it, and no more."""
+        said = {
+            "name": self.name,
+            "project": self.project,
+            "start": self.start,
+            "ip": self.ip or None,
+            "capture": self.capture or None,
+            "processes": self.processes or None,
+            "end": self.end,
+            "stopped": self.stopped or None,
+            "dropped": self.dropped or None,
+            "capture_lost": self.capture_lost or None,
+            "ended_early": self.ended_early,
+            "how_ended": self.how_ended or None,
+            "ended_with_session": self.ended_with_session,
+            "new": self.new.hex() or None,
+            "new_cut": self.new_cut or None,
+        }
+        return {key: value for key, value in said.items() if value is not None}
 
     @classmethod
     def from_line(cls, said: dict) -> TracedSession | None:
@@ -189,6 +191,7 @@ class TracedSession:
             how_ended=how_ended,
             ended_with_session=moment(said.get("ended_with_session")),
             new=_digests(said.get("new")) if capture or ip else b"",
+            new_cut=said.get("new_cut") is True and bool(capture or ip),
         )
 
 

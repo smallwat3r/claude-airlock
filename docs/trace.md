@@ -1145,6 +1145,7 @@ you are most likely to meet:
 | Text checked for signs of injection | 400,000 characters | `NOT ALL LOOKED AT` |
 | Each part of the capture | 100,000 packets, 200,000 of the model's answers | `STOPPED at its packet limit`, `GAP` |
 | Plain HTTP requests of a capture | 10,000 | `NOT KEPT` |
+| Places a session reached that are new for the project | 500 | `MORE WERE NEW for this project` |
 | A name looked up, names under one parent, under one domain | 255 bytes, 30, 100 | `FLAGGED` |
 | What a launcher copies of a transcript | 512 MB, 2 GB of all of a session's | `NOT ALL COPIED` |
 | All the transcripts of a trace | 3 GB and five minutes, the session's own first | `NOT ALL READ`, `NOT COMPARED` |

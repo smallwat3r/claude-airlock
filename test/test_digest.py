@@ -466,6 +466,14 @@ class DigestTest(LauncherTest):
         first = list(found)[: digest.MOST_NEW_NOTED]
         assert noted.reached_new() == set(map(records.new_digest, first))
         assert len(noted.new) == digest.MOST_NEW_NOTED * records.NEW_DIGEST
+        # And that it reached more, which a trace does not mark
+        assert noted.new_cut
+        few = {f"tcp few{n}.test 443": digest.Reach(f"few{n}") for n in range(3)}
+        digest._new_lines(self.host, few, [(alone, [usual, *few])])
+        (_, noted) = records.read_traced_sessions(self.host)
+        assert noted.capture == "d.pcap"
+        assert len(noted.reached_new()) == 3
+        assert not noted.new_cut
 
     def test_a_name_does_not_make_an_address_the_models(self):
         posing = [

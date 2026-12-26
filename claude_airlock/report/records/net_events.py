@@ -104,6 +104,11 @@ CAPTURE_LOST = (
 )
 # What is said next to a destination the project was not noted to reach
 NEW = "NEW for this project"
+# What the header says where that is not said of all it goes for, see
+# new_cut of TracedSession
+NEW_CUT = (
+    "MORE WERE NEW for this project than are marked so, past the most of a session"
+)
 
 
 def destination_key(transport: str, name: str | None, address: str, port: int) -> str:
@@ -307,6 +312,8 @@ def _proxy_requests(recorded: Recorded) -> tuple[list[str], list[Event]]:
         new = {digest for line in noted.values() for digest in line.reached_new()}
         _say_noted_new(its_own, new, filtered=True)
     lines = _proxy_summary(requests, recorded.filtered)
+    if any(session.new_cut for session in recorded.filtered):
+        lines.append(f"  {NEW_CUT}")
     begins = recorded.log_begins
     if begins is not None:
         lines.append(f"  {LOG_SHORT.format(datetime.fromtimestamp(begins))}")
@@ -1348,7 +1355,10 @@ def _captured_connections(
     if record:
         name_processes(events, record)
     name_container(events, session.name, recorded.several)
-    return [heading, *capture_summary(capture, verbose), *recorders], events
+    summary = capture_summary(capture, verbose)
+    if session.new_cut:
+        summary.append(f"  {NEW_CUT}")
+    return [heading, *summary, *recorders], events
 
 
 def capture_recorders(session: TracedSession) -> list[str]:

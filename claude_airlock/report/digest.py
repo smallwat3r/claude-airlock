@@ -600,7 +600,7 @@ def _new_lines(
     if found is None:
         return []
     keys = newly_reached(host, found)
-    _noted_new(host, reached_by, keys[:MOST_NEW_NOTED])
+    _noted_new(host, reached_by, keys)
     reaches = [found[key] for key in keys]
     crowd = Counter(reach.under for reach in reaches)
     new = [reach.shown for reach in sorted(reaches, key=lambda one: one.rank(crowd))]
@@ -625,14 +625,17 @@ def _noted_new(
     them new: a fact once it is over, which a later session that reaches
     them does not change. MOST_NEW_NOTED of them at the most, each by a
     digest (see TracedSession.new), a line is no longer for what a
-    session reached. Not a line that reached none. One that cannot be
-    written is passed over, the digest says them all the same."""
-    noted = set(new)
+    session reached: that it reached more is noted, for the trace to say
+    that it does not mark them all. Not a line that reached none. One
+    that cannot be written is passed over, the digest says them all the
+    same."""
+    noted, more = set(new[:MOST_NEW_NOTED]), set(new[MOST_NEW_NOTED:])
     for session, reached_there in reached_by:
         its_own = [key for key in reached_there if key in noted]
-        if its_own:
+        cut = not more.isdisjoint(reached_there)
+        if its_own or cut:
             with suppress(OSError):
-                record_traced_session(host, session.noting_new(its_own))
+                record_traced_session(host, session.noting_new(its_own, cut))
 
 
 def _denied_lines(recorded: Recorded) -> list[str]:
