@@ -190,9 +190,15 @@ def _make_missing(
 
     Each right in the directory, by one name: for a place further down
     in the base, where a session can put a link above it, see _placed.
-    A directory is not made through a link by its name, nor a file
-    written through one, which is given its name whole or not at all
-    (see write_whole of files.py)."""
+    A directory is not made through a link by its name. A file is
+    written under another name of the directory first, one made for it
+    and through no link, and has its own name given to what is by that
+    other name, itself, where nothing has the name yet (see write_whole
+    of files.py). In the base a session that runs meanwhile can put
+    something else by the other name. The name then is what that
+    session put there, a link too and never what the link leads to:
+    no more than it can put by the name itself at that moment, and
+    nothing of the host from out of the base."""
     for name in trees:
         path = os.path.join(directory, name)
         try:
@@ -395,7 +401,12 @@ def spelling(host: Host) -> Callable[[str], str]:
     spelling of it folds (see folded). There Projects is projects, and
     what is made, removed or mounted over by the one name is by the
     other. Where case tells them apart they are two, each with a place
-    of its own. Asked of a file the base always has, see prepare_home."""
+    of its own. Asked of the prompt history in the base, which every
+    launch makes (see prepare_home) and every session has a mount over.
+    So no session can remove it, which would leave the answer to the
+    names a session made there, two of one file among them, nor give the
+    file itself a second name in another case: a session has what is
+    mounted over it, never the base's own."""
     place = os.path.join(host.state.sandbox_claude_dir, PROMPT_HISTORY)
     return folded if folds_case(place) else str
 
