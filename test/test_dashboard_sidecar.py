@@ -33,7 +33,7 @@ from claude_airlock.files import lock_file, private_dir
 from claude_airlock.notice import UserLeft
 from claude_airlock.sandbox.ending import END_SIGNALS
 from claude_airlock.sandbox.mounts.remembered import Remembered, WrittenDir
-from claude_airlock.sandbox.net import socket_proxy
+from claude_airlock.sandbox.net import shared_proxy, socket_proxy
 from claude_airlock.sandbox.net.egress_proxy import (
     EGRESS_ACCESS_LOG,
     EGRESS_LOG_DIR,
@@ -879,6 +879,15 @@ class HeldTest(DashboardTest):
         # Why it failed, in docker's own words, before what came of it
         assert logged.index(FETCHED) < logged.index(TAKEN)
         assert logged.index(TAKEN) < logged.index("the dashboard was not started:")
+
+    def test_a_proxy_that_is_slow_to_start_is_said_in_the_log_alone(
+        self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ):
+        monkeypatch.setattr(shared_proxy, "LISTEN_TIMEOUT", 0)
+        monkeypatch.setattr(shared_proxy, "docker_refused", lambda *_: "refused")
+        logged = self.bring_up(monkeypatch)
+        assert f"{DOCKER} is slow to start" in logged
+        assert capfd.readouterr() == ("", "")
 
     def test_what_a_start_is_not_given_is_said_in_the_log_alone(
         self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]

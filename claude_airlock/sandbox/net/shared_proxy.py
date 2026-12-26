@@ -8,7 +8,7 @@ import os
 import shutil
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from ...docker import (
@@ -107,10 +107,10 @@ class SharedProxy:
             return False
         return container_label(self.name, SIDECAR_CONFIG_LABEL) == self.config
 
-    def start(self, host: Host) -> None:
+    def start(self, host: Host, say: Callable[[str], None] = warn) -> None:
         """(Re)create it, labelled with its config, and wait until it takes
-        connections. It reads copies of its files as they are here, see
-        ProxyFiles."""
+        connections, or say that it does not. It reads copies of its files
+        as they are here, see ProxyFiles."""
         docker_ok("rm", "--force", self.name)
         copies = ProxyFiles(host, self.name)
         kept = copies.keep(self.files)
@@ -130,9 +130,9 @@ class SharedProxy:
             self.image,
         )
         copies.drop_all_but(kept)
-        self._wait_listening()
+        self._wait_listening(say)
 
-    def _wait_listening(self) -> None:
+    def _wait_listening(self, say: Callable[[str], None]) -> None:
         """Wait until it takes connections, LISTEN_TIMEOUT at the most. It
         takes a moment to listen once its container runs, and a session
         started sooner has its first requests refused."""
@@ -144,7 +144,7 @@ class SharedProxy:
             if time.monotonic() >= deadline:
                 break
             time.sleep(LISTEN_EVERY)
-        warn(
+        say(
             f"{self.name} is slow to start, the first requests through it"
             f" may fail: {why}"
         )

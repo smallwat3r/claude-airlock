@@ -562,16 +562,17 @@ class Started:
         return int(port) if port.isdigit() else None
 
 
-def _start(host: Host, started: Started) -> int:
+def _start(host: Host, started: Started, say: Callable[[str], None] = warn) -> int:
     """(Re)create the dashboard's networks and containers, see Started.
-    Returns the port of the host it is published at."""
+    What there is to say of it goes to say, see _brought_up. Returns the
+    port of the host it is published at."""
     docker_ok("rm", "--force", DASHBOARD)
     _make_network(DASHBOARD_NET, *internal_reach().options)
     _make_network(DASHBOARD_WEB)
     if started.proxied:
         proxy = _docker_proxy()
         if not proxy.current():
-            proxy.start(host)
+            proxy.start(host, say)
     else:
         docker_ok("rm", "--force", DASHBOARD_DOCKER)
     port = _free_port()
@@ -623,25 +624,25 @@ def _held(host: Host) -> bool:
 
 
 def _brought_up(
-    host: Host, image: DashboardImage, say: Callable[[str], None] | None = None
+    host: Host, image: DashboardImage, say: Callable[[str], None] = warn
 ) -> int | None:
     """Start the dashboard from the image, unless it runs as it would be
     started now, or it is no longer wanted: what started the build may
-    be over. What it is not given of what it reads is said, to whoever
-    listens (say): the user of --dashboard, the log behind a session.
+    be over. What it is not given of what it reads is said, and a proxy of
+    its that is slow to start: to the user of --dashboard, or in the log
+    behind a session (say).
     Returns the port of the host it is published at, none when it is not
     wanted."""
     with host.state.locked(Lock.DASHBOARD):
         if not _in_use(host):
             return None
         started = Started.now(host, image)
-        if say is not None:
-            for kept_back in started.kept_back:
-                say(kept_back)
+        for kept_back in started.kept_back:
+            say(kept_back)
         port = started.current()
         if port is not None:
             return port
-        port = _start(host, started)
+        port = _start(host, started, say)
     _drop_earlier_images(image)
     return port
 

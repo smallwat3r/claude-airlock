@@ -311,9 +311,10 @@ capture_and_processes() {
 # The launcher starts the socket proxy of the session's mode anew, as
 # replace_sidecars removed it, and waits until it takes connections, by
 # what its image has to try one with, before the session starts: or says
-# that it did not within its time
+# that it did not within its time. That it waits at all is for the unit
+# tests, here it is that what it tries works in the image
 check_proxy_waited_for() {
-  check "the proxy took connections before the session started" \
+  check "the proxy took connections within the time it is given" \
     bash -c "! grep -q 'is slow to start' '${SESSION_ERR}'"
 }
 
