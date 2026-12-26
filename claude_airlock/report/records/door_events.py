@@ -24,9 +24,7 @@ from ...recording.doors import (
     Past,
     read_uses,
 )
-from ...recording.started import stays_between
 from ...settings import Host
-from .net_events import name_container
 from .predicates import unnoted_uses
 
 
@@ -165,8 +163,8 @@ def use_event(said: dict) -> Event | None:
     session: it is cleaned like the rest. Whose use it is was not: the
     launcher notes each with the container of its session, where
     nothing a door was asked stands in for it (see Notes.add), and the
-    event names that container as every event of what was recorded
-    does, see name_container."""
+    event names that container among its values, as every event of
+    what was recorded does."""
     door = str(said.get("door"))
     shown = DOOR_EVENTS.get(door)
     if shown is None:
@@ -188,17 +186,9 @@ def door_events(
     """What this project's sessions did through the doors between two
     times, as summary rows (each door with what it was used for) and as
     events. Of one session when it is named: a transcript does not say
-    which container wrote it, the launcher of a session knows. Of all of
-    them, each use says on its line which container it is of where more
-    than one session ran then, as the rest of what the launcher recorded
-    does (see name_container)."""
+    which container wrote it, the launcher of a session knows."""
     uses = read_uses(host, start, end, session)
     events = [event for event in map(use_event, uses) if event]
-    ran = {stay.container for stay in stays_between(host, start, end)}
-    several = session is None and len(ran) > 1
-    for event in events:
-        container = event.fields["container"]
-        name_container([event], container, several and bool(container))
     one_by_one = [event for event in events if UNRECORDED not in event.fields]
     by_door = Counter(event.what for event in one_by_one)
     # What was counted and not noted, by the door

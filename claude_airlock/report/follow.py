@@ -101,7 +101,7 @@ from .records.net_events import (
     name_container,
     name_processes,
 )
-from .records.noted import NewlyNoted
+from .records.noted import NewlyNoted, name_on_their_lines
 from .session_trace import traced_secrets
 from .shown import GAP, sidecar_ended
 from .stream import (
@@ -1345,7 +1345,10 @@ class NetworkFollower:
         """What the launchers of the project's sessions noted since the
         last time: the starts, the uses of the doors, the changes chats
         found and the requests to the model, each of those with where
-        the capture of its session saw it go."""
+        the capture of its session saw it go. Of all the project's
+        sessions, each says on its line which it is of where more than
+        one ran since the first of them was noted, as a trace has them
+        (see name_on_their_lines)."""
         self._take_notes()
         noted, self._taken = self._taken, []
         captures = {tail.session: tail for tail in self._captures.values()}
@@ -1353,6 +1356,9 @@ class NetworkFollower:
             tail = captures.get(str(event.fields.get("container")))
             if event.kind is Kind.REQUEST and tail:
                 tail.wire.place(event, tail.seen)
+        if noted and self._container is None:
+            first = min(event.when for event in noted)
+            name_on_their_lines(self._host, first, time.time(), noted)
         found.events += [(None, event) for event in noted]
 
     def traffic(self) -> Traffic:

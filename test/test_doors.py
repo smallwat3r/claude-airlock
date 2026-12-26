@@ -608,6 +608,28 @@ class AgentDoorTest(LauncherTest):
         assert followed() == paths[2:]
         assert followed() == []
 
+    def test_a_use_followed_says_which_of_two_sessions_it_is_of(self):
+        # Two sessions of the project side by side, with nothing recorded
+        # of the network or the processes of either: a use of a door is
+        # followed with its container on its line, as their trace has it
+        follower = follow.Follower(self.host, verbose=False)
+        later = time.time() + 5
+
+        def used(by: str) -> tuple[str, object]:
+            with mock.patch.object(time, "time", return_value=later):
+                doors.note_use(self.host, by, doors.Door.DOCKER, path="/_ping")
+            found = follow.Round()
+            follower.network.poll_notes(found)
+            (use,) = (event for _, event in found.events if event.what == "docker")
+            return use.tag, use.fields["container"]
+
+        record = started.start_record(self.host)
+        record.add(self.host.project_dir, "claude-proj", did=started.STARTED)
+        assert used("claude-proj") == ("", "claude-proj")
+        record.add(self.host.project_dir, "claude-proj-2", did=started.STARTED)
+        assert used("claude-proj-2") == ("[claude-proj-2]", "claude-proj-2")
+        assert used("claude-proj") == ("[claude-proj]", "claude-proj")
+
 
 class SocketWatchTest(LauncherTest):
     @pytest.fixture(autouse=True)
