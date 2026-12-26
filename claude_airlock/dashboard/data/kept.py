@@ -20,8 +20,8 @@ from typing import NamedTuple
 # The most values kept, of one group where they are kept apart, the least
 # lately asked for let go first
 MOST_KEPT = 4000
-# Where a value that could not be made is said: uvicorn's log, which
-# docker keeps
+# Where a value that could not be made is said: the dashboard's standard
+# error, which docker keeps
 LOG = logging.getLogger(__name__)
 
 # What makes a value: what it was made of, as it was read, and the value,
@@ -82,11 +82,12 @@ class Grouped[Key, Value]:
 
 
 class _Asked[Value](NamedTuple):
-    """A value asked for: of which group, by which key, and what makes
-    it."""
+    """A value asked for: of which group, by which key, what it would be
+    made of as things were then, and what makes it."""
 
     group: str
     key: str
+    made_of: object
     make: Make[Value]
 
 
@@ -94,8 +95,9 @@ class Maker[Value]:
     """Makes values one at a time, on a thread of its own that runs while
     some are asked for, and keeps them by their keys, those of each group
     apart: get gives a value as last made, and asks for it anew once what
-    it is made of changed. done is called once values were made and no
-    more are asked for."""
+    it is made of changed. One that could not be made is said in the log,
+    and not made again until then either. done is called once values were
+    made and no more are asked for."""
 
     def __init__(
         self, name: str, most: int = MOST_KEPT, done: Callable[[], None] = lambda: None
@@ -103,6 +105,8 @@ class Maker[Value]:
         self.done = done
         self._name = name
         self._kept: Grouped[str, Value] = Grouped(most)
+        # What could not be made, each with what it was to be made of
+        self._failed: Grouped[str, None] = Grouped(most)
         self._asked: deque[_Asked[Value]] = deque()
         self._pending: set[tuple[str, str]] = set()
         self._lock = threading.Lock()
@@ -124,7 +128,9 @@ class Maker[Value]:
             found.made_of == made_of or time.time() - found.at < kept_for
         ):
             return found.value
-        self._ask(_Asked(group, key, make))
+        failed = self._failed.of(group).get(key)
+        if failed is None or failed.made_of != made_of:
+            self._ask(_Asked(group, key, made_of, make))
         return found.value if found is not None else None
 
     def _ask(self, asked: _Asked[Value]) -> None:
@@ -152,14 +158,12 @@ class Maker[Value]:
                 made_of, value = asked.make()
             except Exception:
                 # What it is made of is a session's to write. A page is
-                # given none of it, and asks again: why is for whoever
-                # reads the log
-                LOG.exception(
-                    "%s: %r of %r could not be made",
-                    self._name,
-                    asked.key,
-                    asked.group,
-                )
+                # given none of it and asks again, every few seconds
+                # while it is open: why is said once, for whoever reads
+                # the log
+                of = f" of {asked.group!r}" if asked.group else ""
+                LOG.exception("%s: %r%s could not be made", self._name, asked.key, of)
+                self._failed.of(asked.group).keep(asked.key, asked.made_of, None)
                 made_of, value = None, None
             with self._lock:
                 self._pending.discard((asked.group, asked.key))

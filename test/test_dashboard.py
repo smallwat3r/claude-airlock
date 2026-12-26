@@ -214,22 +214,40 @@ class KeptTest:
         # A thread for as long as something is asked for, and no longer
         wait_until(lambda: maker._thread is None)
 
-    def test_what_could_not_be_made_is_said_in_the_log_and_the_next_made(
+    def test_what_could_not_be_made_is_said_in_the_log_once_and_the_next_made(
         self, caplog: pytest.LogCaptureFixture
     ):
         ready = threading.Event()
         maker: kept.Maker[str] = kept.Maker("made", done=ready.set)
+        tried: list[str] = []
+        sound = itertools.count()
 
         def spoilt() -> tuple[object, str | None]:
+            tried.append("spoilt")
             raise TypeError("as a session wrote it")
 
-        assert maker.get("spoilt", 0, spoilt, group="mine") is None
-        assert maker.get("sound", 0, lambda: (0, "made"), group="mine") is None
-        assert ready.wait(30)
-        assert maker.get("sound", 0, lambda: (0, "made"), group="mine") == "made"
-        (said,) = (record for record in caplog.records if record.name == kept.LOG.name)
-        assert said.getMessage() == "made: 'spoilt' of 'mine' could not be made"
-        assert "TypeError: as a session wrote it" in caplog.text
+        def made_after(key: str, made_of: int, group: str = "mine") -> None:
+            """Ask for what cannot be made, then wait for what can, which
+            is made after it."""
+            ready.clear()
+            assert maker.get(key, made_of, spoilt, group=group) is None
+            maker.get(f"sound {next(sound)}", 0, lambda: (0, "made"), group=group)
+            assert ready.wait(30)
+
+        made_after("spoilt", 0)
+        # Neither made nor said again while it would be made of the same
+        made_after("spoilt", 0)
+        assert tried == ["spoilt"]
+        made_after("spoilt", 1)
+        made_after("alone", 0, group="")
+        assert tried == ["spoilt"] * 3
+        said = [record for record in caplog.records if record.name == kept.LOG.name]
+        assert [record.getMessage() for record in said] == [
+            "made: 'spoilt' of 'mine' could not be made",
+            "made: 'spoilt' of 'mine' could not be made",
+            "made: 'alone' could not be made",
+        ]
+        assert caplog.text.count("TypeError: as a session wrote it") == 3
 
     def test_a_listing_that_took_long_is_kept_as_many_times_as_long(self):
         times = copies.CopyTimes(Host("/home/me", "/home/me/proj", "", ""))
