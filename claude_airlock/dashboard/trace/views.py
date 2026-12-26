@@ -8,9 +8,9 @@ database that a page asks a part of at a time.
             timeline, files changed, what it was told and what went wrong
             (see Section), the tree of its programs (see Commands.tree),
             what each tool took (see timeline.py), what its commands do,
-            the other sessions whose record those leave out (see
-            made_view), when it was made, and what whoever saves it notes
-            of it (see TraceView.save)
+            the sessions of its time those leave out, or cannot tell
+            from its own (see _others_said), when it was made, and what
+            whoever saves it notes of it (see TraceView.save)
   events    each event, in the order they happened: what a list gives
             of it (see Shown.listed), the lines kept of it, its values as
             --trace --json writes them (none past MOST_KEPT_BYTES), and
@@ -138,8 +138,8 @@ WRONG_FROM = int(Wrong.NO)
 # Of the events around one, near:N, how many on each side of it: what led
 # to it and what came of it, a page of them
 NEAR_EVENTS = 50
-# Of the other sessions whose record a view leaves out of what it says of
-# its own (see made_view), the most named, those of the most events: a
+# Of the sessions of its time a view does not know for the conversation's
+# own (see _others_said), the most named, those of the most events: a
 # conversation carried on for days has every session of its project
 # meanwhile in its trace
 MOST_OTHERS = 8
@@ -808,24 +808,21 @@ def made_view(
     of_another of owners.py) is listed among its events and its commands,
     each named with its container, and goes to no collector of a section
     nor into what its record comes to: the view says which sessions those
-    were, by their containers, the MOST_OTHERS of the most events, and
-    how many events of how many sessions."""
+    were. Where its own are not known every session's is counted, and
+    the view says that of them (see _others_said)."""
     db = _new_database()
     session = path.stem
     tally = Tally(proxied_containers(traced.events))
     timeline = Timeline()
     sections = collectors(traced.figures.cost, timeline)
     ties = tied(traced.events, own)
-    others: Counter[str] = Counter()
     rows: list[tuple[object, ...]] = []
     kept = 0
     with nullcontext() if deflated is None else deflated.making():
         for place, event in enumerate(traced.events):
             another = of_another(event, own)
             tally.add(event, another)
-            if another:
-                others[container_of(event)] += 1
-            else:
+            if not another:
                 for collector in sections.values():
                     collector.add(place, event)
             whole = event_json(session, event) if kept < MOST_KEPT_BYTES else None
@@ -859,16 +856,34 @@ def made_view(
         "timed": timeline.timed(),
         "commands": commands.said(),
         Section.PROCESSES.value: commands.tree(),
-        "others": {
-            "sessions": [cut(name) for name, _ in others.most_common(MOST_OTHERS)],
-            "counted": counted_of(others),
-        },
+        "others": _others_said(traced.events, own),
         "settled": traced.settled,
         "span": None if traced.span is None else list(traced.span),
         "spent": None if spent is None else spent.name,
         "why": "",
     }
     return _finished(path, db, about)
+
+
+def _others_said(events: Sequence[Event], own: frozenset[str] | None) -> dict:
+    """The sessions of a trace's time that are not known for the
+    conversation's own, by their containers, the MOST_OTHERS of the most
+    events, with how many sessions there are and how many events of them
+    all. With its own known, the others (see of_another of owners.py),
+    whose record a view leaves out of what it says of its own. Where
+    they are not and the record is of several sessions, all of those:
+    any may be its own, and a view counts what every one did."""
+    if own is None:
+        sessions = Counter(filter(None, map(container_of, events)))
+        others = sessions if len(sessions) > 1 else Counter()
+    else:
+        named = (container_of(event) for event in events if of_another(event, own))
+        others = Counter(named)
+    return {
+        "own_known": own is not None,
+        "sessions": [cut(name) for name, _ in others.most_common(MOST_OTHERS)],
+        "counted": counted_of(others),
+    }
 
 
 def _changes_counted(changes: Mapping[str, Any]) -> dict[str, Any]:

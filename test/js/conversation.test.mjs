@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { h, render } from "preact";
-import { HealthTab, OthersLeftOut, tokensDetail } from "/assets/js/views/conversation.js";
+import { HealthTab, OthersSaid, tokensDetail } from "/assets/js/views/conversation.js";
 import { healthOn, samplesOf } from "/assets/js/views/conversation/live.js";
 import { sectionsOf, tabOpened } from "/assets/js/views/conversation/outline.js";
 import { briefCards, tabCards, timelineCard } from "/assets/js/views/conversation/sections.js";
@@ -248,9 +248,9 @@ function drawnText(component) {
 test("the other sessions of its time are named once, with what of them the tabs leave out", () => {
   const LEFT_OUT =
     "is in the events and the commands, each starting with its container, and in no other tab.";
-  /** @param {string[]} sessions @param {number} all @param {number} count */
-  const said = (sessions, all, count) =>
-    drawnText(h(OthersLeftOut, { others: { sessions, counted: { all, count } } }));
+  /** @param {string[]} sessions @param {number} all @param {number} count @param {boolean} [known] */
+  const said = (sessions, all, count, known = true) =>
+    drawnText(h(OthersSaid, { others: { own_known: known, sessions, counted: { all, count } } }));
   assert.equal(
     said(["claude-api-2"], 1, 14),
     `claude-api-2, another session of the project, ran in this conversation's time. What it did, 14 events, ${LEFT_OUT}`,
@@ -265,6 +265,22 @@ test("the other sessions of its time are named once, with what of them the tabs 
   assert.ok(said(["<b>x</b>"], 1, 1).startsWith("<b>x</b>, another session"));
   // Nothing of a conversation alone in its time
   assert.equal(said([], 0, 0), "");
+});
+
+test("where which session is its own is not known, the line says the tabs count each", () => {
+  /** @param {string[]} sessions @param {number} all */
+  const said = (sessions, all) =>
+    drawnText(
+      h(OthersSaid, { others: { own_known: false, sessions, counted: { all, count: 40 } } }),
+    );
+  assert.equal(
+    said(["claude-api", "claude-api-2"], 2),
+    "claude-api and claude-api-2, sessions of the project, ran in this conversation's time, and which is its own is not known: every tab counts what both did.",
+  );
+  assert.ok(said(["a", "b", "c"], 3).endsWith("every tab counts what all of them did."));
+  assert.ok(said(["a", "b"], 9).startsWith("a, b and 7 more, sessions of the project,"));
+  // One session alone in its time is its own, known or not
+  assert.equal(said([], 0), "");
 });
 
 test("the health of sessions that ran at once is said not to be drawn, and why", () => {

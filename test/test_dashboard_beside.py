@@ -254,12 +254,14 @@ def test_the_other_session_is_named_with_how_much_of_it_was_left_out():
     theirs = recorded(OTHER, *THEIRS)
     said = beside().summary()["others"]
     assert said == {
+        "own_known": True,
         "sessions": [OTHER],
         "counted": {"all": 1, "count": len(theirs)},
     }
     # None of a conversation alone in its time
     alone = view_of([*CONVERSATION, *recorded(OWN, *OURS)], frozenset({OWN}))
     assert alone.summary()["others"] == {
+        "own_known": True,
         "sessions": [],
         "counted": {"all": 0, "count": 0},
     }
@@ -325,12 +327,26 @@ def test_what_a_transcript_holds_is_the_conversations_whatever_it_names():
     ]
 
 
-def test_where_its_own_sessions_are_not_known_every_session_is_taken_for_one():
+def test_where_its_own_sessions_are_not_known_every_one_is_counted_and_said():
+    # As while one of them still runs, and for good of a conversation
+    # that is not the first its session wrote
     view = beside(own=None)
-    assert view.summary()["others"]["counted"] == {"all": 0, "count": 0}
     (turn,) = view.section(Section.TURNS)["turns"]
     assert turn["connections"] == 4
     assert marked(view.summary()["tally"]["network"], THEIRS)
+    both = [*recorded(OWN, *OURS), *recorded(OTHER, *THEIRS)]
+    assert view.summary()["others"] == {
+        "own_known": False,
+        "sessions": [OWN, OTHER],
+        "counted": {"all": 2, "count": len(both)},
+    }
+    # The one session of its time is taken for its own, and nothing said
+    alone = view_of([*CONVERSATION, *recorded(OWN, *OURS)], None)
+    assert alone.summary()["others"] == {
+        "own_known": False,
+        "sessions": [],
+        "counted": {"all": 0, "count": 0},
+    }
 
 
 def test_the_health_of_sessions_that_ran_at_once_is_no_one_series():

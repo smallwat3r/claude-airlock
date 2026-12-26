@@ -706,8 +706,15 @@ export interface Tally {
   };
 }
 
-/** The sessions of its project that ran in a conversation's time and are not its own: their record is in its events and commands alone. */
+/**
+ * The sessions of its project that ran in a conversation's time and are
+ * not known for its own. With its own known, the others: their record is
+ * in its events and commands alone. Where they are not and several ran,
+ * all of them: every tab counts what each did.
+ */
 export interface OtherSessions {
+  /** Whether which sessions are the conversation's own is known. */
+  own_known: boolean;
   /** Their containers, those of the most events first, no more than a few. */
   sessions: string[];
   /** How many sessions, and how many events of them all. */

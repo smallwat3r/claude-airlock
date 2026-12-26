@@ -573,17 +573,20 @@ function TraceReading({ brief, embedded, tab, q, onSelect }) {
 }
 
 /**
- * What a conversation's tabs leave out, said once over them: the record
- * of the other sessions of its project that ran in its time, which its
- * events and its commands alone list, each line starting with its
- * container. Nothing of a conversation alone in its time.
+ * What is said once over a conversation's tabs of the other sessions of
+ * its project that ran in its time. With its own session known, that the
+ * tabs leave their record out: its events and its commands alone list
+ * it, each line starting with its container. Where which is its own is
+ * not known, that every tab counts what each did. Nothing of a
+ * conversation alone in its time.
  * @param {{ others: TraceRead["others"] }} props
  */
-export function OthersLeftOut({ others }) {
+export function OthersSaid({ others }) {
   const { sessions, counted } = others;
   if (!counted.all) return null;
   const unnamed = counted.all - sessions.length;
   const named = fmt.listed([...sessions, ...(unnamed > 0 ? [`${fmt.count(unnamed)} more`] : [])]);
+  const ran = "ran in this conversation's time";
   const [who, did] =
     counted.all > 1
       ? ["other sessions of the project", "What they did"]
@@ -591,7 +594,9 @@ export function OthersLeftOut({ others }) {
   return h(
     "p",
     { class: "unlisted" },
-    `${named}, ${who}, ran in this conversation's time. ${did}, ${fmt.plural(counted.count, "event")}, is in the events and the commands, each starting with its container, and in no other tab.`,
+    others.own_known
+      ? `${named}, ${who}, ${ran}. ${did}, ${fmt.plural(counted.count, "event")}, is in the events and the commands, each starting with its container, and in no other tab.`
+      : `${named}, sessions of the project, ${ran}, and which is its own is not known: every tab counts what ${counted.all > 2 ? "all of them" : "both"} did.`,
   );
 }
 
@@ -769,7 +774,7 @@ function TraceShown({ slug, id, answer, reading, embedded, q, tab }) {
       onSelect: keepTab,
     },
     h(FigureStats, { slug, id, trace, embedded }),
-    h(OthersLeftOut, { others: trace.others }),
+    h(OthersSaid, { others: trace.others }),
     live
       ? h(LiveBar, {
           trace,
