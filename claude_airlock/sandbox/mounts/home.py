@@ -297,7 +297,7 @@ def _put_right(directory: int, name: str, takes: Kind, path: str) -> None:
     session that runs meanwhile can put a link where a directory above
     was, between a look and what follows it, and what is then done by a
     path is done where the link leads, to a file of the host's. By a
-    name, the worst it finds there is another thing of the base's own
+    name, the worst it acts on there is another thing of the base's own
     than was looked at, see _removed. Fatal for what cannot be put
     aside."""
     try:
@@ -495,8 +495,10 @@ def _placed(host: Host, inner: str, *, anew: bool) -> bool:
     by a single name in the directory that was opened, see _directory_in
     and _file_in. The base is every sandboxed session's to write, one
     that runs meanwhile too: a link it puts where a directory was, at
-    any moment, has nothing of the host looked at, made, removed or
-    given another mode, as a path of several names would.
+    any moment, has nothing of the host made, removed or given another
+    mode, as a path of several names would. Nor looked at, but for what
+    is opened and closed again as a directory in the way is removed, see
+    _removed.
 
     What is in the way, anything a session put there that is no plain
     directory or file, is removed and said with anew, and has the place
