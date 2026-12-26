@@ -286,20 +286,24 @@ def _proxy_requests(recorded: Recorded) -> tuple[list[str], list[Event]]:
         return ["  the egress proxy's log cannot be read"], []
     requests = []
     events = []
-    # Those of each session, with what the lines of its addresses note
-    # new: it asks from an address of IPv6 too where the daemon gives its
-    # networks those, each a line of the record of the one start. Not by
-    # its container alone, whose name is the next session's to take
-    asked: dict[tuple[str, float], tuple[list[Event], set[bytes]]] = {}
+    several = recorded.several
+    # Those of each session, with the line of each address it asked
+    # from, which notes what it reached new: it has an address of IPv6
+    # too where the daemon gives its networks those, each a line of the
+    # record of the one start. Not by its container alone, whose name is
+    # the next session's to take. The lines, not what they note: a
+    # session asks as often as it likes, and a line notes hundreds
+    asked: dict[tuple[str, float], tuple[list[Event], dict[str, TracedSession]]] = {}
     for request, by in recorded.requests:
         event = proxy_event(request)
-        name_container([event], by.name, recorded.several)
+        name_container([event], by.name, several)
         requests.append(request)
         events.append(event)
-        its_own, new = asked.setdefault((by.name, by.start), ([], set()))
+        its_own, noted = asked.setdefault((by.name, by.start), ([], {}))
         its_own.append(event)
-        new.update(by.reached_new())
-    for its_own, new in asked.values():
+        noted[by.ip] = by
+    for its_own, noted in asked.values():
+        new = {digest for line in noted.values() for digest in line.reached_new()}
         _say_noted_new(its_own, new, filtered=True)
     lines = _proxy_summary(requests, recorded.filtered)
     begins = recorded.log_begins

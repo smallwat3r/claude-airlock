@@ -35,7 +35,13 @@ from claude_airlock.recording.net import egress_log
 from claude_airlock.recording.transcripts import copies as copies_module
 from claude_airlock.recording.transcripts.copier import Copier, catch_up
 from claude_airlock.recording.transcripts.copies import copy_path
-from claude_airlock.report import session_list, session_trace, stream, trace
+from claude_airlock.report import (
+    digest,
+    session_list,
+    session_trace,
+    stream,
+    trace,
+)
 from claude_airlock.report.layout import (
     BOLD,
     GREEN,
@@ -52,7 +58,9 @@ from claude_airlock.report.layout import (
     rows,
     went_wrong,
 )
+from claude_airlock.report.records import net_events
 from claude_airlock.report.records.door_events import use_event
+from claude_airlock.report.records.recorded import Recorded
 from claude_airlock.report.records.unseen import ran_between
 from claude_airlock.report.session_trace import trace_budget
 from claude_airlock.report.shown import size
@@ -2218,6 +2226,32 @@ class NetworkTraceTest(LauncherTest):
             records.record_traced_session(self.host, noted)
         self.ask_from("fd00::9", 3, 7)
         assert self.said_new() == [("good.test:443", 4000), ("good.test:443", 7)]
+
+    def test_what_a_line_notes_new_costs_nothing_for_each_request(self):
+        # A session asks the proxy as often as it likes, and the line of
+        # its address notes hundreds of hosts new: what the line notes
+        # was read again for every request. Timed against the same
+        # requests of a line that notes one, on the one machine
+        (address,) = records.read_traced_sessions(self.host)
+        now = time.time()
+        asked = [
+            egress_log.ProxyRequest(
+                now + at / 1000, 0.0, address.ip, False, "CONNECT", "h.test:443", 9
+            )
+            for at in range(10_000)
+        ]
+
+        def took(new: int) -> float:
+            line = address.noting_new(f"tcp n{n}.test 443" for n in range(new))
+            recorded = Recorded(self.host, [line], now - 60, now + 60)
+            recorded.__dict__["requests"] = [(request, line) for request in asked]
+            recorded.__dict__["proxy_log"] = None
+            began = time.monotonic()
+            _, events = net_events.network(recorded, verbose=False)
+            assert len(events) == len(asked)
+            return time.monotonic() - began
+
+        assert any(2 * took(1) > took(digest.MOST_NEW_NOTED) for _ in range(3))
 
     def test_an_open_session_records_no_address(self):
         self.launch(FAKE_IP="172.20.0.6")
