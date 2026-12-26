@@ -722,9 +722,8 @@ class CaptureTail:
             known: said for known, said in self._progress.items() if known in there
         }
         for connection in still:
-            to_model = is_model_api(connection.address) or (
-                self.filtered
-                and tunnel_to_model(connection.port, connection.asked, self.places)
+            to_model = is_model_api(connection.address) or tunnel_to_model(
+                connection.port, connection.asked, self.filtered, self.places
             )
             if connection.inbound or to_model:
                 continue

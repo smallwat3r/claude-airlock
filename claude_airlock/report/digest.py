@@ -81,9 +81,10 @@ from .records.net_events import (
     through_proxy,
 )
 from .records.noted import noted_events
+from .records.predicates import asked_host
 from .records.recorded import Recorded, Traced
 from .records.wire import BY_LOOKUP, on_the_wire
-from .shown import LOG_SHORT, over, reached, sidecar_ended, silence, size
+from .shown import LOG_SHORT, reached, sidecar_ended, silence, size
 from .transcripts.calls import (
     outside_sandbox_calls,
     secrets_called,
@@ -227,12 +228,14 @@ def _let_through(recorded: Recorded) -> dict[TracedSession, dict[str, Reach]]:
     go to the proxy. None where the proxy's log cannot be read."""
     found: dict[TracedSession, dict[str, Reach]] = {}
     for request, by in recorded.requests or ():
-        key = reached_key(proxy_event(request), filtered=True)
+        asked = proxy_event(request)
+        key = reached_key(asked, filtered=True)
         if key is None:
             continue
-        shown = flat(f"{over('proxy', request.port)} {request.host}:{request.port}")
-        asked = found.setdefault(by, {})
-        reach = asked.setdefault(key, Reach(shown, name=known_lower(request.host)))
+        said = asked.fields
+        host = asked_host(said)
+        shown = flat(f"{said['protocol']} {host}:{said['port']}")
+        reach = found.setdefault(by, {}).setdefault(key, Reach(shown, name=host))
         reach.sent += request.sent or 0
     return found
 

@@ -116,17 +116,24 @@ def proxy_request(event: Event) -> bool:
     return event.kind is Kind.NET and "denied" in event.fields
 
 
-def asked_for(values: Mapping[str, object]) -> str:
-    """Where a request to the egress proxy asked to go, by the values of
-    its event: the host of its URL, or the host it asked to be connected
-    to, the URL itself when it names none. In small letters as the
-    Unicode of Python 3.13 has them, see known_lower."""
+def asked_host(values: Mapping[str, object]) -> str:
+    """The host a request to the egress proxy asked for, by the values
+    of its event: that of its URL, or the one it asked to be connected
+    to, empty when it names none. In small letters as the Unicode of
+    Python 3.13 has them, see known_lower."""
     url = str(values.get("url"))
     try:
         host = _host_written(urlsplit(url if "//" in url else f"//{url}").netloc)
     except ValueError:
         host = ""
-    return known_lower(host or url)
+    return known_lower(host)
+
+
+def asked_for(values: Mapping[str, object]) -> str:
+    """Where a request to the egress proxy asked to go, by the values of
+    its event: its host (see asked_host), the URL itself when it names
+    none, in small letters as the host is."""
+    return asked_host(values) or known_lower(str(values.get("url")))
 
 
 def _host_written(netloc: str) -> str:

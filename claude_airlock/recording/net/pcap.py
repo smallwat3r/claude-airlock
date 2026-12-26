@@ -34,7 +34,7 @@ from ...settings import EGRESS_PORT
 from ..procwatch import is_loopback
 from ..reader import NotThis
 from .answers import ANSWERS_PART, DOWNLOADS_PART, Answers
-from .connection import ASKED_LENGTH, Connection, Went
+from .connection import ASKED_LENGTH, Connection, Went, asked_place
 from .lookups import DNS_PORT, Lookups
 from .model_api import is_model_api
 from .packets import (
@@ -647,7 +647,8 @@ class Capture:
         when the hello asks for a name it was reached by, and when that
         cannot be told: the address was not looked up, the lookups up to
         that time are not all there (see whole_by of lookups.py), or it
-        goes to the egress proxy and what it asked of it was not seen."""
+        goes to the egress proxy and what it asked of it was not seen,
+        or names no host."""
         if connection.asked:
             host = _asked_host(connection.asked)
             return "" if name == host else host
@@ -786,11 +787,11 @@ def _kept(target: str) -> str:
 
 
 def _asked_host(asked: str) -> str:
-    """The host a connection asked a proxy for, by what it asked
-    (host:port), in small letters: an address of IPv6 without its
-    brackets."""
-    host = asked.rpartition(":")[0] or asked
-    return host.strip("[]").lower()
+    """The host a connection asked a proxy for (see asked_place), as the
+    name of a hello is held against it: in small letters, without the
+    dot a name can end with. Empty where what it asked names none."""
+    place = asked_place(asked)
+    return place[0].lower().rstrip(".") if place else ""
 
 
 def _asked_told(connection: Connection) -> bool:
@@ -805,10 +806,14 @@ def _to_named_https(connection: Connection) -> bool:
     for an address, it has none to give."""
     if not connection.asked:
         return connection.port == HTTPS_PORT
+    place = asked_place(connection.asked)
+    if place is None:
+        return False
+    host, port = place
     try:
-        ipaddress.ip_address(_asked_host(connection.asked))
+        ipaddress.ip_address(host)
     except ValueError:
-        return connection.asked.rpartition(":")[2] == str(HTTPS_PORT)
+        return port == HTTPS_PORT
     return False
 
 

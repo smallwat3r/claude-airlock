@@ -19,7 +19,9 @@ from datetime import datetime
 from ...events import Event, Kind, Stage, Who, Wrong, clean, flat, labelled
 from ...oldest import forget_oldest
 from ...recording.net.capture import parts_cut_short
+from ...recording.net.connection import asked_place
 from ...recording.net.egress_log import ProxyRequest
+from ...recording.net.model_api import LONGEST_HOST
 from ...recording.net.payloads import Lookup
 from ...recording.net.pcap import (
     FIRST_PART,
@@ -68,7 +70,7 @@ from ..shown import (
 )
 from ..unicode_known import known_lower
 from .links import Links, links_of
-from .predicates import asked_for, made_connection, opens_connection, proxy_request
+from .predicates import asked_host, made_connection, opens_connection, proxy_request
 from .recorded import Recorded, Traced
 
 # Of the command line of a process seen to run
@@ -108,8 +110,16 @@ def destination_key(transport: str, name: str | None, address: str, port: int) -
     """What a destination is known by: its transport, its name (its
     address without one) in small letters as the Unicode of Python 3.13
     has them (see known_lower), and its port. What a project's sessions
-    reached before is kept by it, and a host of another Python reads it."""
-    return f"{transport} {known_lower(name or address)} {port}"
+    reached before is kept by it, and a host of another Python reads it.
+
+    A name is the session's to write, in what it looks up, in a hello
+    and in what it asks a proxy for. It is known without the dot it can
+    end with, which names the same host, and by no more of it than a
+    host name can be long: the record of what a project reached is
+    sized for that many names of that length, and one that could not be
+    written would have nothing a session reached said new."""
+    known = known_lower(name or address).rstrip(".")[:LONGEST_HOST]
+    return f"{transport} {known} {port}"
 
 
 def through_proxy(port: object, filtered: bool) -> bool:
@@ -121,7 +131,7 @@ def through_proxy(port: object, filtered: bool) -> bool:
     return filtered and port == EGRESS_PORT
 
 
-def reached_key(event: Event, filtered: bool = False) -> str | None:
+def reached_key(event: Event, filtered: bool) -> str | None:
     """What the destination an event of a session reaches is known by
     (see destination_key), none for an event that reaches none. A
     destination is reached by a connection the session made, or what it
@@ -136,29 +146,32 @@ def reached_key(event: Event, filtered: bool = False) -> str | None:
     says so as it is made, the log only once a tunnel is over, and
     whether it was let through. Either by the host and port asked for,
     as a connection straight to that host by its name is known: a
-    project knows a place the same with the filter and without."""
+    project knows a place the same with the filter and without. A
+    request of the log reaches one when the proxy did not refuse it and
+    it names a host and a port: what a line of the log has in the place
+    of a URL is the session's doing, and the proxy writes other things
+    there of a request it could not read."""
     fields = event.fields
     if proxy_request(event):
-        if fields["denied"]:
+        host, port = asked_host(fields), fields["port"]
+        if fields["denied"] or not (host and port):
             return None
-        return destination_key("tcp", asked_for(fields), "", fields["port"])
+        return destination_key("tcp", host, "", port)
     if not (made_connection(event) and opens_connection(event)):
         return None
     if not through_proxy(fields["port"], filtered):
         return destination_key(
             fields["transport"], fields["name"], fields["address"], fields["port"]
         )
-    _, named, port = fields.get("asked", "").rpartition(":")
-    if not named or not (port.isascii() and port.isdigit()):
-        return None
-    return destination_key("tcp", asked_for({"url": fields["asked"]}), "", int(port))
+    place = asked_place(fields.get("asked", ""))
+    return None if place is None else destination_key("tcp", place[0], "", place[1])
 
 
 def say_new(
     events: Iterable[Event],
     new: Callable[[str], bool],
     said: set[str],
-    filtered: bool = False,
+    filtered: bool,
 ) -> None:
     """Say of each destination the events of a session reach that is new
     to the project, by what it is known by (see reached_key, filtered as

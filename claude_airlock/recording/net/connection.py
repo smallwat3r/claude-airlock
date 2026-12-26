@@ -489,3 +489,18 @@ class Connection:
             bool(self.outgoing and self.outgoing.uncounted),
             bool(self.incoming and self.incoming.uncounted),
         )
+
+
+def asked_place(asked: str) -> tuple[str, int] | None:
+    """The host and port a connection asked a proxy to connect it to, by
+    what it asked (host:port, see Connection.asked): the host as it is
+    written, an address of IPv6 without its brackets. None where that
+    names no host or no port. The one reading of it for all that go by
+    it: the host is all there is ahead of the last colon, whatever else
+    a session wrote there, so nothing in it has another host read."""
+    host, _, port = asked.rpartition(":")
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    if not host or not (port.isascii() and port.isdigit()):
+        return None
+    return host, int(port)

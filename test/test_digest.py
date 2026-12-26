@@ -384,6 +384,39 @@ class DigestTest(LauncherTest):
         unread.__dict__["requests"] = None
         assert digest._network_lines(self.host, unread) == []
 
+    def test_names_as_long_as_a_session_likes_leave_what_it_reached_said(self):
+        # What the proxy logs of a request is as long as the session made
+        # it. A place is known by no more of a name than a host name can
+        # be, so the record of what the project reached is written
+        # whatever was asked for, and what the session reached is said
+        self.session(*self.known())
+        now = time.time()
+        filtered = records.TracedSession(
+            "claude-proj", str(self.project), now - 60, ip="172.20.0.5"
+        )
+        records.record_traced_session(self.host, filtered)
+        long = [f"http://n{n}.{'a' * 20_000}.test/" for n in range(450)]
+        recorded = self.recorded(filtered)
+        recorded.__dict__["requests"] = [
+            (
+                egress_log.ProxyRequest(
+                    now - 9, 1.0, "172.20.0.5", False, "GET", url, 0
+                ),
+                filtered,
+            )
+            for url in ("http://paste.test/", *long)
+        ]
+        recorded.__dict__["proxy_log"] = None
+        said = digest._network_lines(self.host, recorded)
+        assert said[:2] == [
+            "reached for the first time from this project:",
+            "  proxy/http paste.test:80",
+        ]
+        known = digest.known_destinations(self.host)
+        assert known is not None
+        assert "tcp paste.test 80" in known
+        assert sum(key.startswith("tcp n") for key in known) == len(long)
+
     def test_what_a_session_reached_new_is_noted_with_its_capture_line(self):
         # Long names, as many as a session likes
         found = {

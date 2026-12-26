@@ -50,13 +50,13 @@ from dataclasses import dataclass
 from ...events import Event, Kind, Who, Wrong, flat
 from ...recording.net.answers import Answer
 from ...recording.net.capture import parts_cut_short
+from ...recording.net.connection import asked_place
 from ...recording.net.model_api import ANTHROPIC_ONLY, MODEL_DOMAIN, ModelPlaces, Named
 from ...recording.net.pcap import Capture
 from ...recording.net.uploads import ELSEWHERE_PART, UPLOADS_PART, Upload, began_between
-from ...settings import EGRESS_PORT
 from ..shown import over, reached, size
 from .links import Links, links_of
-from .net_events import name_container, name_processes
+from .net_events import name_container, name_processes, through_proxy
 from .recorded import Recorded
 
 # Seconds an upload can end before its request says it was written out
@@ -104,15 +104,14 @@ def asked_for(capture: Capture, upload: Upload) -> str:
     return connection.asked if connection else ""
 
 
-def tunnel_to_model(
-    port: int, asked: str, places: ModelPlaces = ANTHROPIC_ONLY
-) -> bool:
-    """Whether a connection to a port that asked a proxy for something
-    is a tunnel through the egress proxy to the model's host: one of
+def tunnel_to_model(port: int, asked: str, filtered: bool, places: ModelPlaces) -> bool:
+    """Whether a connection of a session to a port that asked a proxy
+    for something is a tunnel through the egress proxy (see
+    through_proxy, filtered as there) to the model's host: one of
     Anthropic's, or of the places given, see ModelPlaces. The proxy
     looks the name up, not the session."""
-    host = asked.rpartition(":")[0]
-    return port == EGRESS_PORT and places.host(host)
+    place = asked_place(asked)
+    return through_proxy(port, filtered) and place is not None and places.host(place[0])
 
 
 @dataclass(frozen=True)
@@ -170,7 +169,7 @@ class Sent:
         model's API all the same, see Sent."""
         if self.filtered:
             asked = asked_for(self.capture, upload)
-            return tunnel_to_model(upload.key[2], asked, self.places)
+            return tunnel_to_model(upload.key[2], asked, self.filtered, self.places)
         return self.by_lookup(upload) is not None
 
     def by_lookup(self, upload: Upload) -> Named | None:

@@ -55,7 +55,13 @@ from claude_airlock.action import Action
 from claude_airlock.dashboard.host.maker_start import Maker
 from claude_airlock.events import Event
 from claude_airlock.recording import records, sidecar, started
-from claude_airlock.recording.net import address, egress_log, payloads, pcap
+from claude_airlock.recording.net import (
+    address,
+    egress_log,
+    model_api,
+    payloads,
+    pcap,
+)
 from claude_airlock.recording.net import capture as capture_module
 from claude_airlock.recording.net import lookups as lookups_module
 from claude_airlock.recording.net.pcap_file import (
@@ -858,6 +864,13 @@ class ToldOfConnectionsTest:
             ]
         )
         assert unseen.noticed == []
+        # Nor a hello for the name the proxy was asked for with the dot a
+        # name can end with, which a hello leaves out
+        dotted = b"CONNECT Good.test.:443 HTTP/1.1\r\n\r\n"
+        sent = self.connected(
+            dotted, client_hello("good.test"), port=3128, to=self.PROXY
+        )
+        assert read_parts(sent).noticed == []
 
     def test_a_hello_is_held_against_the_name_its_address_was_looked_up_under(self):
         looked_up = (1.0, dns_response("good.test", self.THERE), False)
@@ -3270,6 +3283,55 @@ class CaptureSessionTest(LauncherTest):
         assert said == {place}
         assert opened.notes[-1] == net_events.NEW
         assert not any("new" in other.fields for other in (let_through, refused, left))
+
+    def test_a_place_is_one_however_a_session_writes_its_name(self):
+        # What a connection asks the proxy for is the session's to write,
+        # and what the proxy logs of a request is what the session sent:
+        # no way of writing it has a place be another, pass for a known
+        # one, or be known by a name of any length
+        proxy = "172.20.0.2"
+
+        def asked(target: bytes) -> str | None:
+            ask = b"CONNECT " + target + b" HTTP/1.1\r\n\r\n"
+            tunnel = [
+                (10.0, tcp(proxy, settings.EGRESS_PORT, sequence=1000), True),
+                (10.2, tcp(proxy, settings.EGRESS_PORT, 0x18, ask, 1001, 5001), True),
+            ]
+            made, *_ = net_events.capture_events(read_parts(tunnel), verbose=False)
+            return net_events.reached_key(made, filtered=True)
+
+        def logged(url: str, result: str = "TCP_TUNNEL/200") -> str | None:
+            line = f"12.000 5 172.20.0.5 {result} 50 GET {url} - HIER_DIRECT/- - 9"
+            request = egress_log.parse_proxy_request(line.encode())
+            assert request is not None
+            return net_events.reached_key(net_events.proxy_event(request), True)
+
+        def place(name: str) -> str:
+            return net_events.destination_key("tcp", name, "", 443)
+
+        # The dot a name can end with names the same host
+        assert asked(b"paste.test.:443") == place("paste.test")
+        assert logged("paste.test.:443") == place("paste.test")
+        assert asked(b"[2001:DB8::1]:443") == place("2001:db8::1")
+        # The host is all there is ahead of the last colon
+        for written in (
+            "http://known.test/",
+            "known.test#@paste.test",
+            "known.test/@paste.test",
+            "[known.test",
+        ):
+            assert asked(f"{written}:443".encode()) == place(written)
+            assert asked(f"{written}:443".encode()) != place("known.test")
+        # What names no host or no port is no place
+        for nowhere in (b":443", b"paste.test", b"paste.test:", b"paste.test:x"):
+            assert asked(nowhere) is None, nowhere
+        for nowhere in ("http:///x", "http://[@paste.test/", "paste.test:x"):
+            assert logged(nowhere) is None, nowhere
+        # Nor is what the proxy writes of a request it could not read
+        assert logged("error:invalid-request", "NONE_NONE/400") is None
+        # A name longer than a host name can be is known by that much
+        longest = len(place("n" * model_api.LONGEST_HOST))
+        assert len(logged(f"http://{'n' * 20_000}.test:443/") or "") == longest
 
     def trace(self, *args: str) -> str:
         self.captured()
