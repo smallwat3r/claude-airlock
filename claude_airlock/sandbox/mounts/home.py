@@ -263,6 +263,13 @@ def _removed(directory: int, name: str) -> str:
     return aside
 
 
+def _closed(directory: int) -> bool:
+    """Whether an open directory of the base has the user's rights to it
+    taken away, as a session that runs meanwhile can: the launcher gives
+    them back to each as it goes into it, see _put_right."""
+    return os.fstat(directory).st_mode & stat.S_IRWXU != stat.S_IRWXU
+
+
 def _put_right(directory: int, name: str, takes: Kind, path: str) -> None:
     """Remove what is by a name in an open directory of the base, where a
     mount goes or a directory above one is, and is not what belongs
@@ -289,7 +296,8 @@ def _put_right(directory: int, name: str, takes: Kind, path: str) -> None:
     path is done where the link leads, to a file of the host's. By a
     name, the worst it acts on there is another thing of the base's own
     than was looked at, see _removed. Fatal for what cannot be put
-    aside."""
+    aside, OSError where that is for the open directory, closed since
+    (see _closed), which is not what is there to remove."""
     try:
         mode = os.stat(name, dir_fd=directory, follow_symlinks=False).st_mode
     except FileNotFoundError:
@@ -303,6 +311,8 @@ def _put_right(directory: int, name: str, takes: Kind, path: str) -> None:
     except FileNotFoundError:
         return
     except OSError as problem:
+        if _closed(directory):
+            raise
         raise Fatal(
             f"{path} is not {takes.value}, where one is to be, and cannot be"
             f" removed ({problem.strerror}): remove it for a session to start"
@@ -426,7 +436,8 @@ PLACE_TRIES = 2
 
 def _keeps_changing(path: str) -> Fatal:
     """What is said of a name in the base that had something else in its
-    way again each time it was made anew, PLACE_TRIES times. A session
+    way again each time it was made anew, PLACE_TRIES times, or whose
+    directory was closed once the launcher had gone into it. A session
     that runs meanwhile does that: there is nothing for the user to put
     right, and no mount that is refused."""
     return Fatal(
@@ -492,9 +503,11 @@ def _placed(host: Host, inner: str, *, anew: bool) -> bool:
     What is in the way, anything a session put there that is no plain
     directory or file, is removed and said with anew, and has the place
     given up without. OSError with the path for what could not be
-    done. ValueError for what is no path of names in the base, an empty
-    name, . or .. among them: what is made and removed by such a one is
-    the base itself, or out of it."""
+    done, but for a directory below the base that was closed meanwhile,
+    which with anew ends the launch as a place that keeps changing does:
+    the next one opens it up again. ValueError for what is no path of
+    names in the base, an empty name, . or .. among them: what is made
+    and removed by such a one is the base itself, or out of it."""
     base = host.state.sandbox_claude_dir
     names = inner.split(os.sep)
     if not all(names) or not {os.curdir, os.pardir}.isdisjoint(names):
@@ -513,6 +526,8 @@ def _placed(host: Host, inner: str, *, anew: bool) -> bool:
         path = os.path.join(path, name)
         return _file_in(current, name, path, anew)
     except OSError as problem:
+        if anew and os.path.dirname(path) != base and _closed(current):
+            raise _keeps_changing(path) from None
         raise _by_path(problem, path) from None
     finally:
         os.close(current)

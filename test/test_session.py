@@ -133,6 +133,22 @@ def swapped_once_unlinked(into: Path) -> Iterator[None]:
     assert done, "the launcher never found a directory to remove"
 
 
+@contextlib.contextmanager
+def closed_once_called(call: str, name: str, directory: Path) -> Iterator[None]:
+    """A session that runs meanwhile, with the base to write: right before
+    the launcher makes a call of os by a name in an open directory, it
+    takes every right to a directory of the base away."""
+    real = getattr(os, call)
+
+    def called(what, *args, **kwargs):
+        if what == name:
+            directory.chmod(0)
+        return real(what, *args, **kwargs)
+
+    with mock.patch.object(os, call, called):
+        yield
+
+
 def kept_to_name(call: mock._Call) -> bool:
     """Whether a call of os.open followed no link by the name given."""
     flags = call.args[1] if len(call.args) > 1 else call.kwargs["flags"]
@@ -1004,29 +1020,42 @@ class HomeTest(LauncherTest):
             " session to start"
         )
 
-    @closed_to_its_owner
     def test_what_cannot_be_put_aside_in_the_base_ends_the_launch_in_words(self):
-        # A link where a file goes, and the base closed to writing the
-        # moment the launcher gives the link another name
+        # A link where a file goes, that cannot be given another name
         home.prepare_home(self.host)
         place = self.base / "settings.json"
         place.unlink()
         place.symlink_to("plugins/x/settings.json")
-        real = os.rename
-
-        def renamed(*args, **kwargs):
-            self.base.chmod(0o500)
-            return real(*args, **kwargs)
-
+        kept = OSError(errno.EPERM, os.strerror(errno.EPERM), place.name)
         with (
-            mock.patch.object(os, "rename", renamed),
+            mock.patch.object(os, "rename", side_effect=kept),
+            pytest.raises(errors.Fatal) as refused,
+        ):
+            home.prepare_home(self.host)
+        assert str(refused.value) == (
+            f"{place} is not a file, where one is to be, and cannot be removed"
+            f" ({os.strerror(errno.EPERM)}): remove it for a session to start"
+        )
+        assert place.is_symlink()
+
+    @closed_to_its_owner
+    def test_a_base_closed_as_something_is_put_aside_is_the_one_to_open(self):
+        # Not the link there to remove: closed, the base has no name of
+        # its own given or taken
+        home.prepare_home(self.host)
+        place = self.base / "settings.json"
+        place.unlink()
+        place.symlink_to("plugins/x/settings.json")
+        with (
+            closed_once_called("rename", place.name, self.base),
             pytest.raises(errors.Fatal) as refused,
         ):
             home.prepare_home(self.host)
         self.base.chmod(0o700)
         assert str(refused.value) == (
-            f"{place} is not a file, where one is to be, and cannot be removed"
-            f" ({os.strerror(errno.EACCES)}): remove it for a session to start"
+            f"cannot prepare {place} for a session ({os.strerror(errno.EACCES)}), a"
+            f" session may have made it so: make {self.base} yours to use again"
+            f" (chmod u+rwx {self.base}) for a session to start"
         )
 
     def test_the_config_is_seeded_whatever_a_session_puts_in_the_base_meanwhile(self):
@@ -2106,6 +2135,32 @@ class ImportNamesTest(LauncherTest):
         # The base alone is opened as it is, links too
         assert [call.args[0] for call in followed] == [str(self.base)]
         assert stat.S_ISREG((self.base / "top.md").lstat().st_mode)
+
+    @closed_to_its_owner
+    @pytest.mark.parametrize(
+        ("left", "call"),
+        [(None, "open"), ("z/x.md/held", "rename")],
+        ids=["as the place is made", "as what is in its way is put aside"],
+    )
+    def test_a_directory_closed_once_gone_into_has_the_user_launch_again(
+        self, left: str | None, call: str
+    ):
+        # The next launch opens it up as it goes into it: neither the base
+        # is to be given back, as was said, nor what is there removed
+        home.prepare_home(self.host)
+        (self.base / (left or "z")).mkdir(parents=True)
+        with (
+            closed_once_called(call, "x.md", self.base / "z"),
+            pytest.raises(errors.Fatal) as refused,
+        ):
+            home.place_anew_in_base(self.host, "z/x.md")
+        assert str(refused.value) == (
+            f"cannot prepare {self.base / 'z' / 'x.md'} for a session: what is there"
+            " keeps changing, a session that runs meanwhile may have made it so."
+            " Launch again"
+        )
+        home.place_anew_in_base(self.host, "z/x.md")
+        assert stat.S_ISREG((self.base / "z" / "x.md").lstat().st_mode)
 
     @pytest.mark.parametrize(
         ("name", "left", "seen", "swapped", "into"),
