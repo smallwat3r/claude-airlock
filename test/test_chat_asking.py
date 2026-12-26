@@ -59,12 +59,19 @@ def an_asker(
 # A removal Claude Code takes for dangerous, as 2.1.354 asks about it where
 # it asks about no tool
 REMOVAL = {
+    "subtype": "can_use_tool",
     "tool_name": "Bash",
-    "input": {"command": "cd build && rm -f ./*"},
+    "display_name": "Bash",
+    "input": {"command": "cd build && rm -f ./*", "description": "Empty the build"},
+    "description": "Empty the build",
     "permission_suggestions": [],
-    "decision_reason": "Dangerous rm operation on './*'",
-    "decision_reason_type": "subcommandResults",
+    "decision_reason": (
+        "Dangerous rm operation on './*': Claude Code can't follow the directory"
+        " changes in this command, so it can't tell what that would remove"
+    ),
+    "decision_reason_type": "safetyCheck",
     "classifier_approvable": False,
+    "tool_use_id": "toolu_01",
     "suppress_always_allow_rule": True,
 }
 
@@ -583,9 +590,10 @@ class AskingTest:
         assert decision.get("updatedInput") == None
 
     def test_a_dangerous_removal_is_let_run_unasked_when_it_may(self):
-        for tool in ("Bash", "Monitor"):
+        # Of either shell tool, claude's own or a subagent's
+        for more in ({}, {"tool_name": "Monitor"}, {"agent_id": "a1b2"}):
             asker = an_asker(removals=True)
-            request = {**REMOVAL, "tool_name": tool}
+            request = {**REMOVAL, **more}
             assert not asker.puts(request)
             with written() as lines:
                 decision = asker.decide(request)
@@ -612,9 +620,14 @@ class AskingTest:
             # what the check says
             {**REMOVAL, "matched_ask_rule": rule},
             plain,
+            # A hook of theirs does, of a line that holds a removal too
+            {**REMOVAL, "hook_asked": True, "hook_ask_reason": "before a deploy"},
             {**REMOVAL, "classifier_approvable": True},
             {**REMOVAL, "classifier_approvable": None},
             {**REMOVAL, "requires_user_interaction": True},
+            # Or whatever a later Claude Code says it asks for, even unset
+            {**REMOVAL, "policy_asked": True},
+            {**REMOVAL, "matched_ask_rule": None},
             {**REMOVAL, "tool_name": "mcp__files__remove"},
             {**REMOVAL, "tool_name": ["Bash"]},
         ):

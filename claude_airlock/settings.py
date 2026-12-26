@@ -85,8 +85,8 @@ class SocketAccess(enum.Enum):
 class AskedAbout(enum.Enum):
     """What the user is asked about before claude does it, each by what
     CLAUDE_AIRLOCK_ASK says for it, the less first. What claude has to ask
-    the user itself, and what a rule of their own asks about, is asked
-    whatever it is."""
+    the user itself, and what a rule or a hook of their own asks about, is
+    asked whatever it is."""
 
     NOTHING = "0"
     # The removals Claude Code takes for dangerous (rm -rf *), which it

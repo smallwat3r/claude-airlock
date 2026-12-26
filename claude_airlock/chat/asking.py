@@ -138,6 +138,27 @@ MOST_RULE_ROWS = 3
 # The tools that run a command in a shell, in which Claude Code looks for
 # removals
 SHELL_TOOLS = ("Bash", "Monitor")
+# All that Claude Code 2.1.354 says of a command it asks about for its
+# check of removals alone, a subagent's too. Whatever else has it ask
+# says so under a name of its own: a rule of the user's
+# (matched_ask_rule), a hook of theirs (hook_asked), a question that is
+# theirs to answer (requires_user_interaction)
+REMOVAL_FIELDS = frozenset(
+    {
+        "subtype",
+        "tool_name",
+        "display_name",
+        "input",
+        "description",
+        "tool_use_id",
+        "agent_id",
+        "permission_suggestions",
+        "decision_reason",
+        "decision_reason_type",
+        "classifier_approvable",
+        "suppress_always_allow_rule",
+    }
+)
 # Who allowed a call nobody was asked about, as Claude Code keeps it with
 # the call: the settings, and not the user, as it would take it to be
 BY_SETTINGS = {"decisionClassification": "config"}
@@ -370,14 +391,16 @@ def _is_flagged_removal(request: dict) -> bool:
     """Whether claude asks about a command only because Claude Code takes
     it for a dangerous removal (rm -rf *), or cannot tell that it is
     none, the one check of its own that no permission mode skips. Told by
-    what it says of the check, that no classifier may answer it. A rule
-    of the user's that asks about the command comes without that, or is
-    named: what they asked to be asked about is."""
+    what it says of the check, that no classifier may answer it, with
+    nothing more than it says of such a command (see REMOVAL_FIELDS). A
+    rule or a hook of the user's that asks about the command comes
+    without the former, or is named with it: what they asked to be asked
+    about is. So is a command that comes with anything not known here,
+    which a later Claude Code may ask about for a reason of its own."""
     return (
         request.get("tool_name") in SHELL_TOOLS
         and request.get("classifier_approvable") is False
-        and not request.get("matched_ask_rule")
-        and not request.get("requires_user_interaction")
+        and request.keys() <= REMOVAL_FIELDS
     )
 
 
