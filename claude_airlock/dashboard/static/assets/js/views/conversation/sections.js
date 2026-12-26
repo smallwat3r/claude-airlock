@@ -284,14 +284,20 @@ export function tabCards(trace, live, health = trace.tally.health.points) {
             ? `${linesSaid(trace.changes)} lines`
             : (read ?? fetched ?? "none written"),
         },
-    health: tally.health.samples
-      ? tally.health.out_of_memory
-        ? { detail: "out of memory", tone: "critical" }
-        : { detail: `peak ${fmt.memory(peak)}` }
-      : {
-          ...unknown,
-          detail: live && runningOf(trace.id) ? "live" : tally.health.at_once ? "not drawn" : once,
-        },
+    // What ended for want of memory first, whether or not its readings
+    // are drawn, and those of sessions at once are not, live or over
+    health: tally.health.out_of_memory
+      ? { detail: "out of memory", tone: "critical" }
+      : tally.health.samples
+        ? { detail: `peak ${fmt.memory(peak)}` }
+        : {
+            ...unknown,
+            detail: tally.health.at_once
+              ? "not drawn"
+              : live && runningOf(trace.id)
+                ? "live"
+                : once,
+          },
     record: { detail: "where it is kept" },
   };
 }

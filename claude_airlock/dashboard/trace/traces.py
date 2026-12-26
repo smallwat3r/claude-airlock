@@ -443,15 +443,15 @@ class Tally:
     def _health_said(self) -> dict:
         """Its health: the points of its sessions one after another (see
         _in_turn), no more than MOST_POINTS of them, how many there were,
-        and how many processes ended for want of memory. Of sessions that
-        ran at once, no point, and how many sessions they were."""
+        and how many processes ended for want of memory. Of sessions two
+        of which ran at once, no point, and that it is so."""
         series = _in_turn(self.health.values())
         points = [] if series is None else series
         return {
             "points": thinned(points),
             "samples": len(points),
             "out_of_memory": self.out_of_memory,
-            "at_once": len(self.health) if series is None else 0,
+            "at_once": series is None,
         }
 
 

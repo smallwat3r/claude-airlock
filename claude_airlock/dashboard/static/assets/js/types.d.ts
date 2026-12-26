@@ -701,8 +701,8 @@ export interface Tally {
     /** How many points there were in all. */
     samples: number;
     out_of_memory: number;
-    /** How many sessions ran at once, none of them known for its own: their points are in none of the above, 0 otherwise. */
-    at_once: number;
+    /** Whether sessions ran at once, none of them known for its own: there is then no point, a line through those of both would be of neither. */
+    at_once: boolean;
   };
 }
 

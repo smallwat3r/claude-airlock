@@ -143,14 +143,14 @@ const trace = /** @type {never} */ ({
 
 /**
  * The times of the samples of the health of conversation c, as a page
- * that follows it or not shows them
- * @param {{ follow: boolean }} props
+ * that follows it or not shows them, of the trace above unless given one
+ * @param {{ follow: boolean, of?: never }} props
  */
-function Health({ follow }) {
+function Health({ follow, of = trace }) {
   return h(
     "p",
     null,
-    useHealth(trace, follow)
+    useHealth(of, follow)
       .map((one) => one.t)
       .join(","),
   );
@@ -162,6 +162,18 @@ test("followed, a conversation's health is its trace's then what the stream said
   assert.equal(page.root.textContent, "10,20,30");
   streamSays([10, 20, 30, 40]);
   await until(() => page.root.textContent === "10,20,30,40", "the newer sample");
+});
+
+test("of sessions that ran at once, a conversation's health takes nothing of the stream", () => {
+  // Which is its own is not known, and the run the stream gives it may
+  // be the other's: none of its points, for the tab or the timeline
+  streamSays([10, 20, 30]);
+  const atOnce = /** @type {never} */ ({
+    id: "c",
+    tally: { health: { points: [], samples: 0, out_of_memory: 0, at_once: true } },
+  });
+  render(h(Health, { follow: true, of: atOnce }), page.root);
+  assert.equal(page.root.textContent, "");
 });
 
 test("followed, a conversation's health is drawn again for a newer sample alone", async () => {

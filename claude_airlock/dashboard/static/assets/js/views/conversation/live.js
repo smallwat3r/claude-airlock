@@ -75,7 +75,9 @@ export function healthOn(traced, streamed) {
  * it, then of one that runs as the stream says it since, while the page
  * follows it (follow). Not followed, what the stream said stays, for the
  * page to hold still. Drawn again as the stream says a newer sample, not
- * as it says anything else of the session.
+ * as it says anything else of the session. Nothing of the stream where
+ * its trace says sessions ran at once: which is its own is not known
+ * then, and the run the stream gives it may be the other's.
  * @param {TraceRead} trace
  * @param {boolean} follow
  */
@@ -83,7 +85,8 @@ export function useHealth(trace, follow) {
   // What the stream said, the same points until it says a newer one
   const said = useRef(NO_POINTS);
   const latest = useComputed(() => {
-    const points = runningOf(trace.id)?.live?.health ?? NO_POINTS;
+    const run = trace.tally.health.at_once ? null : runningOf(trace.id);
+    const points = run?.live?.health ?? NO_POINTS;
     if (points.at(-1)?.t !== said.current.at(-1)?.t) said.current = points;
     return said.current;
   });

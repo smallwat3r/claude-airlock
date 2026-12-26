@@ -304,15 +304,35 @@ function TracedHealth({ slug, id, trace, tail, points }) {
 
 /**
  * What the health tab says in place of the readings of sessions that ran
- * at once, none of them known for the conversation's own: a line through
- * those of both would be of neither
- * @param {{ sessions: number }} props
+ * at once, none of them known for the conversation's own (see OthersSaid,
+ * which says that over the tabs): a line through those of both would be
+ * of neither, and the run the stream gives the conversation may be the
+ * other's
  */
-function HealthAtOnce({ sessions }) {
+function HealthAtOnce() {
   return h(
     "p",
     { class: "unlisted" },
-    `${fmt.count(sessions)} sessions of the project ran at once in this conversation's time, and which is its own is not known: their health is not drawn as one. Each reading is in the events, starting with its container.`,
+    "Sessions of the project ran at once in this conversation's time: their health is not drawn as one. Each reading is in the events, starting with its container.",
+  );
+}
+
+/**
+ * That processes ended for want of memory, said first of a session's
+ * health, whether or not its readings are drawn
+ * @param {{ ended: number }} props
+ */
+function OutOfMemory({ ended }) {
+  if (!ended) return null;
+  return h(
+    "div",
+    { class: "alert alert--critical", role: "note" },
+    h(
+      "p",
+      { class: "alert__title" },
+      h("span", { "aria-hidden": "true" }, "! "),
+      `${fmt.plural(ended, "process", "processes")} ended for want of memory`,
+    ),
   );
 }
 
@@ -323,32 +343,23 @@ function HealthAtOnce({ sessions }) {
  */
 export function HealthTab({ slug, id, trace, live, tail, points }) {
   const health = trace.tally.health;
+  const ended = h(OutOfMemory, { ended: health.out_of_memory });
+  if (health.at_once) return [ended, h(HealthAtOnce, null)];
   if (!health.samples) {
-    const atOnce = health.at_once ? h(HealthAtOnce, { sessions: health.at_once }) : null;
-    if (live) return [atOnce, h(LiveHealth, { id: trace.id, points, tail })];
-    return (
-      atOnce ??
-      h(Empty, {
-        text: "no health recorded",
-        hint: "memory, CPU and processes are recorded with CLAUDE_AIRLOCK_PROC_LOG=1",
-      })
-    );
+    return [
+      ended,
+      live
+        ? h(LiveHealth, { id: trace.id, points, tail })
+        : h(Empty, {
+            text: "no health recorded",
+            hint: "memory, CPU and processes are recorded with CLAUDE_AIRLOCK_PROC_LOG=1",
+          }),
+    ];
   }
   const samples = samplesOf(health, points);
   const drawn = points.length < samples ? `, ${fmt.count(points.length)} drawn` : "";
   return [
-    health.out_of_memory
-      ? h(
-          "div",
-          { class: "alert alert--critical", role: "note" },
-          h(
-            "p",
-            { class: "alert__title" },
-            h("span", { "aria-hidden": "true" }, "! "),
-            `${fmt.plural(health.out_of_memory, "process", "processes")} ended for want of memory`,
-          ),
-        )
-      : null,
+    ended,
     h("p", { class: "text-quiet" }, `${fmt.plural(samples, "sample")}${drawn}`),
     h(TracedHealth, { slug, id, trace, tail, points }),
   ];
@@ -614,12 +625,14 @@ function LiveBar({ trace, problem, tagged, following, onFollow, onRefresh }) {
   const asItRuns = [
     ...(filtered ? ["requests through the egress proxy"] : []),
     ...(records(run, "processes") ? ["programs"] : []),
-    "health",
+    // Not that of sessions at once, see HealthAtOnce
+    ...(trace.tally.health.at_once ? [] : ["health"]),
   ];
   const later = filtered ? "the rest" : "its connections";
-  const shown = run
-    ? `the sandbox's ${fmt.listed(asItRuns)} ${asItRuns.length > 1 ? "show" : "shows"} as it runs, ${later} ${ONCE_OVER}`
-    : `the sandbox's connections, programs and health show ${ONCE_OVER}`;
+  const shown =
+    run && asItRuns.length
+      ? `the sandbox's ${fmt.listed(asItRuns)} ${asItRuns.length > 1 ? "show" : "shows"} as it runs, ${later} ${ONCE_OVER}`
+      : `the sandbox's connections, programs and health show ${ONCE_OVER}`;
   return h(
     "div",
     { class: "live-bar", role: "group", "aria-label": "Reading the trace again" },

@@ -12,7 +12,7 @@ import dataclasses
 import itertools
 import json
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
@@ -139,13 +139,15 @@ def view_of(events: list[Event], own: frozenset[str] | None) -> TraceView:
 
 
 def beside(
-    own: frozenset[str] | None = frozenset({OWN}), after: float = 0.0
+    own: frozenset[str] | None = frozenset({OWN}),
+    after: float = 0.0,
+    more: Sequence[Event] = (),
 ) -> TraceView:
     """The view of the conversation, its own session's record and the
     other's in its trace, the other's at the same time or so long
-    after."""
+    after, and more events with them."""
     theirs = recorded(OTHER, *THEIRS, after=after)
-    return view_of([*CONVERSATION, *recorded(OWN, *OURS), *theirs], own)
+    return view_of([*CONVERSATION, *recorded(OWN, *OURS), *theirs, *more], own)
 
 
 def marked(said: object, marks: tuple[str, int, int]) -> bool:
@@ -236,7 +238,7 @@ def test_what_its_own_session_did_is_said_whatever_the_other_did_after():
     ]
     health = tally["health"]
     assert [point["memory"] for point in health["points"]] == [OURS[2]] * 2
-    assert (health["samples"], health["at_once"]) == (2, 0)
+    assert (health["samples"], health["at_once"]) == (2, False)
     (turn,) = view.section(Section.TURNS)["turns"]
     hosts = ["ours.example", "ours-refused.example"]
     assert (turn["connections"], turn["hosts"], turn["wrong"]) == (2, hosts, 6)
@@ -349,24 +351,31 @@ def test_where_its_own_sessions_are_not_known_every_one_is_counted_and_said():
     }
 
 
+def reading(when: float, container: str, memory: int) -> Event:
+    """A reading of the health of the session of a container."""
+    values = {"container": container, "memory": {"used": memory, "limit": 4096 * MB}}
+    return Event(when, Who.SANDBOX, Kind.HEALTH, ["mem"], values)
+
+
 def test_the_health_of_sessions_that_ran_at_once_is_no_one_series():
     # Not known which is the conversation's own: a line through the
     # readings of both would be of neither
     health = beside(own=None).summary()["tally"]["health"]
-    assert health == {"points": [], "samples": 0, "out_of_memory": 0, "at_once": 2}
+    assert health == {"points": [], "samples": 0, "out_of_memory": 0, "at_once": True}
+    # Nor with a third that ran alone after them, and a process of one
+    # ended for want of memory is counted all the same
+    ended = Event(91.0, Who.SANDBOX, Kind.HEALTH, ["oom"], {"out_of_memory": 1})
+    later = [
+        reading(90.0, "claude-proj-3", 1),
+        reading(95.0, "claude-proj-3", 1),
+        ended,
+    ]
+    health = beside(own=None, more=later).summary()["tally"]["health"]
+    assert health == {"points": [], "samples": 0, "out_of_memory": 1, "at_once": True}
 
 
 def test_the_health_of_sessions_one_after_another_is_one_series():
-    later = [
-        Event(
-            when,
-            Who.SANDBOX,
-            Kind.HEALTH,
-            ["mem"],
-            {"container": OTHER, "memory": {"used": THEIRS[2], "limit": 4096 * MB}},
-        )
-        for when in (60.0, 90.0)
-    ]
+    later = [reading(when, OTHER, THEIRS[2]) for when in (60.0, 90.0)]
     view = view_of([*CONVERSATION, *recorded(OWN, *OURS), *later], None)
     health = view.summary()["tally"]["health"]
     assert [point["memory"] for point in health["points"]] == [
@@ -375,7 +384,7 @@ def test_the_health_of_sessions_one_after_another_is_one_series():
         THEIRS[2],
         THEIRS[2],
     ]
-    assert (health["samples"], health["at_once"]) == (4, 0)
+    assert (health["samples"], health["at_once"]) == (4, False)
 
 
 class NotedTest(LauncherTest):

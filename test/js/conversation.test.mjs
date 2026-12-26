@@ -12,6 +12,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { h, render } from "preact";
+import * as store from "/assets/js/store.js";
 import { HealthTab, OthersSaid, tokensDetail } from "/assets/js/views/conversation.js";
 import { healthOn, samplesOf } from "/assets/js/views/conversation/live.js";
 import { sectionsOf, tabOpened } from "/assets/js/views/conversation/outline.js";
@@ -283,23 +284,67 @@ test("where which session is its own is not known, the line says the tabs count 
   assert.equal(said([], 0), "");
 });
 
+const AT_ONCE =
+  "Sessions of the project ran at once in this conversation's time: their health is not drawn as one. Each reading is in the events, starting with its container.";
+
+/**
+ * What the health tab of conversation c draws and what its card says,
+ * of a trace that says this of its health, over or live with the points
+ * the page has of the stream
+ * @param {object} health
+ * @param {boolean} [live]
+ * @param {object[]} [points]
+ */
+function healthSaid(health, live = false, points = []) {
+  const trace = traceOfAgents([]);
+  trace.tally.health = { points: [], samples: 0, out_of_memory: 0, at_once: false, ...health };
+  const drawn = drawnText(h(HealthTab, { slug: "s", id: "c", trace, live, tail: live, points }));
+  return { drawn, card: tabCards(trace, live, points).health };
+}
+
 test("the health of sessions that ran at once is said not to be drawn, and why", () => {
-  /** @param {number} atOnce */
-  const tab = (atOnce) => {
-    const trace = traceOfAgents([]);
-    trace.tally.health = { points: [], samples: 0, out_of_memory: 0, at_once: atOnce };
-    const drawn = drawnText(
-      h(HealthTab, { slug: "s", id: "c", trace, live: false, tail: false, points: [] }),
-    );
-    return { drawn, card: tabCards(trace, false).health };
-  };
-  const both = tab(2);
-  assert.equal(
-    both.drawn,
-    "2 sessions of the project ran at once in this conversation's time, and which is its own is not known: their health is not drawn as one. Each reading is in the events, starting with its container.",
-  );
+  const both = healthSaid({ at_once: true });
+  assert.equal(both.drawn, AT_ONCE);
   assert.deepEqual(both.card, { detail: "not drawn" });
-  const none = tab(0);
+  const none = healthSaid({});
   assert.ok(none.drawn.startsWith("no health recorded"));
   assert.deepEqual(none.card, { detail: "none recorded" });
+});
+
+test("live, the health of sessions at once is not drawn from the stream either", () => {
+  // The stream gives the conversation a run, which may be the other
+  // session's: both are written in its time
+  const theirs = [point(10, 3500 * 2 ** 20)];
+  store.runs.value = /** @type {never} */ ({
+    runs: [
+      {
+        id: "r2",
+        container: "claude-proj-2",
+        status: "running",
+        conversation: { id: "c" },
+        started: { recorded: ["processes"] },
+        live: { health: theirs, latest: "" },
+      },
+    ],
+  });
+  try {
+    const both = healthSaid({ at_once: true }, true, theirs);
+    assert.equal(both.drawn, AT_ONCE);
+    assert.deepEqual(both.card, { count: null, detail: "not drawn" });
+    // Of one session alone that runs, the stream's, as its card says
+    const alone = healthSaid({}, true, theirs);
+    assert.ok(alone.drawn.startsWith("1 sample, the latest the dashboard followed"));
+    assert.deepEqual(alone.card, { count: null, detail: "live" });
+  } finally {
+    store.runs.value = null;
+  }
+});
+
+test("a process ended for want of memory is said first, whether or not the health is drawn", () => {
+  const ended = healthSaid({ out_of_memory: 3, at_once: true });
+  assert.equal(ended.drawn, `! 3 processes ended for want of memory${AT_ONCE}`);
+  assert.deepEqual(ended.card, { detail: "out of memory", tone: "critical" });
+  const unread = healthSaid({ out_of_memory: 1 });
+  assert.ok(unread.drawn.startsWith("! 1 process ended for want of memory"));
+  assert.deepEqual(unread.card, { detail: "out of memory", tone: "critical" });
 });
