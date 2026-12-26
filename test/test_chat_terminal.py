@@ -10,6 +10,7 @@ import os
 import re
 import sys
 import time
+from collections.abc import Iterator
 
 import pyte
 import pytest
@@ -787,7 +788,13 @@ class TerminalTest(LineModeTest):
 # once some of it is typed: the line and where the cursor is in it
 TYPING = r"""
 import threading, time
-from claude_airlock.chat.terminal import console, libraries
+from claude_airlock.chat.terminal import between_keys, console, libraries
+
+keys = between_keys.BetweenKeys()
+
+def had():
+    point = libraries.POINT() if libraries.POINT else None
+    return console.readline.get_line_buffer(), point
 
 def look():
     typed = ""
@@ -795,16 +802,15 @@ def look():
     # key of the next is typed
     while typed in ("", "abcdef\n"):
         time.sleep(0.05)
-        typed = console.readline.get_line_buffer()
+        typed, _ = keys.ask(had)
     # What is typed comes a key at a time
     time.sleep(0.3)
-    typed = console.readline.get_line_buffer()
-    point = libraries.POINT() if libraries.POINT else None
-    print(f"\nhad {(typed, point)!r} in all", flush=True)
+    print(f"\nhad {keys.ask(had)!r} in all", flush=True)
 
 input("first> ")
 threading.Thread(target=look, daemon=True).start()
-input("second> ")
+with keys.reading():
+    input("second> ")
 """
 # Reads lines at a terminal as a chat reads them, the signal of a resize
 # kept from it as a chat keeps it (see resizing.py), each after a prompt
@@ -853,6 +859,44 @@ chat.set_head(["status before"])
 threading.Thread(target=comes, daemon=True).start()
 chat.read(screen.as_prompt("> "), headed=True)
 """
+# Reads lines at a terminal with the console of a chat, while a thread asks
+# it for what is typed without a pause, as the one that listens does each
+# time it writes. Ctrl-C comes as a chat has it come
+ASKED_ALL_ALONG = r"""
+import signal, threading
+from claude_airlock.chat.terminal import console, screen
+from claude_airlock.report.layout import Shown
+
+chat = console.Console(".", columns=lambda: 100)
+typed = set()
+
+def ask():
+    while True:
+        had = chat.typed()
+        if had not in typed:
+            typed.add(had)
+            if had.endswith("?"):
+                chat.write([Shown(f"typed {had!r}")])
+
+def interrupted(_number, frame):
+    chat.signalled()
+    chat.interrupt(frame)
+
+signal.signal(signal.SIGINT, interrupted)
+threading.Thread(target=ask, daemon=True).start()
+number = 0
+while True:
+    try:
+        line = chat.read(screen.as_prompt(f"{number}> "))
+    except KeyboardInterrupt:
+        line = "Ctrl-C"
+    number += 1
+    chat.write([Shown(f"\nread {line!r}")])
+"""
+# How many lines are entered, and how many are left with Ctrl-C, while
+# what is typed is asked for
+ASKED_LINES = 40
+INTERRUPTED_LINES = 20
 # How many lines are entered while the window is dragged, each wider than
 # the narrowest of its sizes
 DRAGGED_LINES = 80
@@ -898,6 +942,60 @@ class ReadlineTest:
             for number in range(1, DRAGGED_LINES + 1):
                 window.type(WIDE + "\r")
                 place = window.dragged_until(f"{number}> ", place)
+
+    @contextlib.contextmanager
+    def asked_all_along(self) -> Iterator[Terminal]:
+        """A console at a terminal that is asked for what is typed all
+        along, see ASKED_ALL_ALONG."""
+        environment = {**os.environ, "TERM": "xterm", "PYTHONPATH": str(ROOT)}
+        command = [sys.executable, "-c", ASKED_ALL_ALONG]
+        with contextlib.closing(Terminal(command, environment, PATIENCE)) as reader:
+            yield reader
+
+    def test_what_is_typed_is_asked_for_as_keys_come(self):
+        # Asked of the library by another thread while a key was taken,
+        # the line grew as it was decoded, and the interpreter was ended
+        # for it within the first few lines
+        with self.asked_all_along() as reader:
+            place = 0
+            for number in range(ASKED_LINES):
+                place = reader.read_until(f"{number}> ", place)
+                line = f"{number:02}" + "abcdefghij" * 6
+                reader.type(line + "\r")
+                place = reader.read_until(f"read {line!r}", place)
+            # And it is what was typed, with nothing entered
+            reader.read_until(f"{ASKED_LINES}> ", place)
+            reader.type("été?")
+            reader.read_until("typed 'été?'", place)
+
+    def test_ctrl_c_ends_a_line_as_what_is_typed_is_asked_for(self):
+        # Both come to the thread that reads, and at once here
+        with self.asked_all_along() as reader:
+            place = 0
+            for number in range(INTERRUPTED_LINES):
+                place = reader.read_until(f"{number}> ", place)
+                reader.type("abc")
+                place = reader.read_until("abc", place)
+                reader.type("\x03")
+                place = reader.read_until("read 'Ctrl-C'", place)
+
+    def test_a_search_of_the_lines_typed_goes_on_as_what_is_typed_is_asked_for(self):
+        # Editline waits for all of a search within the key that starts
+        # it: it is not to take what asks for the end of the input
+        with self.asked_all_along() as reader:
+            place = reader.read_until("0> ")
+            reader.type("alpha one\r")
+            place = reader.read_until("1> ", place)
+            reader.type("\x12")
+            place = reader.read_until("bck:" if EDITLINE else "search)", place)
+            # For it to be asked for within the search
+            reader.read_for(0.2)
+            reader.type("alp")
+            place = reader.read_until("one", place)
+            # Ctrl-E ends it, with the line it found to be typed on.
+            # Editline keeps an Enter that does for the next key
+            reader.type("\x05?")
+            reader.read_until("typed 'alpha one?'", place)
 
     @pytest.mark.parametrize(
         ("comes", "shown"),

@@ -9,7 +9,8 @@ lines are written in its place, and the prompt and what was typed are
 written again under them. That one line is the only thing a chat ever
 writes twice. What was typed is put back as a whole, with the cursor
 where it was in it, as far as readline says where that is (see
-_before_cursor): else at its end.
+Library.before_cursor): else at its end. What that is, the thread that
+reads says, see between_keys.py.
 
 Anywhere else, a shell buffer of Emacs or a pipe, nothing can be erased
 and nothing has to be: what is being typed is not on the screen as far as
@@ -78,6 +79,7 @@ from typing import Concatenate, TextIO
 from ...events import clean
 from ...notice import said
 from ...report.layout import PLAIN, Shown, Style, painted, terminal_size
+from .between_keys import BetweenKeys
 from .libraries import Library, this_library
 from .marks import NO_MARKS, marks_for
 from .resizing import taken_while_reading
@@ -284,6 +286,15 @@ class Question:
     since: float | None = field(default=None, compare=False)
 
 
+@dataclass(frozen=True)
+class Typed:
+    """What is typed of the line being read, as it is on the screen, and
+    how much of it is before the cursor."""
+
+    line: str = ""
+    before: str = ""
+
+
 class Console:
     """Where a chat reads its lines and writes its own: to out, the
     standard output unless given, as wide as columns says, the terminal
@@ -327,6 +338,10 @@ class Console:
         # What the line being read starts with that readline does not
         # have, see _prompt_set: editline cannot be given the start of one
         self._begun = ""
+        # What looks at what is typed of it, and what was typed when that
+        # was last seen, see _seen
+        self._between_keys = BetweenKeys()
+        self._typed_last = Typed()
         # The lines above the prompt, and above those the ones that say
         # what runs now, see set_working. Whether the line being read
         # has them, and what is on the screen of it, head and prompt: at
@@ -654,21 +669,24 @@ class Console:
         KeyboardInterrupt, see interrupt. A line readline ended for one
         (see _end_for_interrupt) is no line: dropped, as one that Ctrl-C
         ends while it waits. A resize of the terminal is taken here
-        alone, by a readline that can, see resizing.py."""
-        try:
-            self._waiting = True
-            if self._interrupted:
-                raise KeyboardInterrupt
-            with taken_while_reading(self._library):
-                line = input(prompt)
-            if self._ended_for_interrupt:
-                self._forget(line)
-                raise KeyboardInterrupt
-            return line
-        finally:
-            self._waiting = False
-            self._ended_for_interrupt = False
-            self._cooked_again()
+        alone, by a readline that can, see resizing.py, and what is typed
+        is looked at for the threads that write, see between_keys.py."""
+        self._typed_last = Typed(self._begun, self._begun)
+        with self._between_keys.reading():
+            try:
+                self._waiting = True
+                if self._interrupted:
+                    raise KeyboardInterrupt
+                with taken_while_reading(self._library):
+                    line = input(prompt)
+                if self._ended_for_interrupt:
+                    self._forget(line)
+                    raise KeyboardInterrupt
+                return line
+            finally:
+                self._waiting = False
+                self._ended_for_interrupt = False
+                self._cooked_again()
 
     def _with_paste(self, line: str, prompt: str, headed: bool) -> str:
         """A line with what came with it: what was pasted without the
@@ -1041,7 +1059,7 @@ class Console:
         with self._lock:
             if self._reading is None or not self._redrawn:
                 return ""
-            return self._buffer()
+            return self._seen().line
 
     def write(self, lines: list[Shown]) -> None:
         """Write lines, above the line being typed when one is. Lines
@@ -1111,9 +1129,8 @@ class Console:
         if was is None:
             out = text
         elif self._redrawn:
-            raw = self._buffer()
-            before_cursor = self._library.before_cursor(raw)
-            typed, before = shown_typed(raw), shown_typed(before_cursor)
+            seen = self._seen()
+            typed, before = shown_typed(seen.line), shown_typed(seen.before)
             shown = above + (prompt or "")
             columns = self.columns()
             # Erased from where the cursor is, and the cursor put back
@@ -1143,17 +1160,22 @@ class Console:
             self._reading = prompt
         self._say(out)
 
-    def _buffer(self) -> str:
-        """What is typed of the line being read, as it is on the screen:
-        what it was begun with, see _prompt_set, and what readline has of
-        it, see Library.shown_buffer.
+    def _seen(self) -> Typed:
+        """What is typed of the line being read, looked at by the thread
+        that reads it, see between_keys.py: as it was last where that is
+        within a key that is not done. Called with the lock held, which
+        that thread does not wait for while a line is typed."""
+        seen = self._between_keys.ask(self._look)
+        if seen is not None:
+            self._typed_last = seen
+        return self._typed_last
 
-        Read on the threads that write, while the reading thread can be
-        in readline, which runs without the GIL: a key typed as the
-        buffer is read changes it in C under the read. Never seen, and
-        no way around it short of redrawing from the reading thread,
-        which Python's readline gives no hook for."""
-        return self._begun + self._library.shown_buffer(readline.get_line_buffer())
+    def _look(self) -> Typed:
+        """What is typed of the line being read: what it was begun with,
+        see _prompt_set, and what readline has of it, see
+        Library.shown_buffer."""
+        line = self._begun + self._library.shown_buffer(readline.get_line_buffer())
+        return Typed(line, self._library.before_cursor(line))
 
     def _erased(self, prompt: str, typed: str) -> str:
         """The escapes that erase a prompt and what is typed after it, at
