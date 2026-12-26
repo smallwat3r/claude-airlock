@@ -3333,6 +3333,35 @@ class CaptureSessionTest(LauncherTest):
         longest = len(place("n" * model_api.LONGEST_HOST))
         assert len(logged(f"http://{'n' * 20_000}.test:443/") or "") == longest
 
+    def test_a_place_reached_through_the_proxy_and_straight_is_new_where_first(self):
+        # A session behind the filter reaches what is on its own network
+        # straight, and can ask the proxy for it too: its trace knows
+        # what a connection asked the proxy for as the place it is, and
+        # says it new on the first line that reached it
+        proxy = "172.20.0.2"
+        ask = f"CONNECT {proxy}:{UNNAMED} HTTP/1.1\r\n\r\n".encode()
+        through = [
+            (self.now + 1, tcp(proxy, settings.EGRESS_PORT, sequence=1000), True),
+            (
+                self.now + 1.2,
+                tcp(proxy, settings.EGRESS_PORT, 0x18, ask, 1001, 5001),
+                True,
+            ),
+        ]
+        straight = (self.now + 2, tcp(proxy, UNNAMED), True)
+        self.capture_file.write_bytes(pcap_file([*through, straight]))
+        # Not the first session of the project, whose places are all new
+        reached = Path(self.host.state.destinations.path)
+        reached.parent.mkdir(parents=True, exist_ok=True)
+        reached.write_text(json.dumps({"tcp usual.test 443": 1}))
+        self.captured(CLAUDE_AIRLOCK_NET_FILTER="1", FAKE_IP="172.20.0.5")
+        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
+        events = map(json.loads, self.launch("--trace", "--json").stdout.splitlines())
+        new = [
+            (event.get("asked"), event["port"]) for event in events if "new" in event
+        ]
+        assert new == [(f"{proxy}:{UNNAMED}", settings.EGRESS_PORT)]
+
     def trace(self, *args: str) -> str:
         self.captured()
         self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))

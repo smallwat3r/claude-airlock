@@ -58,7 +58,7 @@ from claude_airlock.report.records import net_events, noted
 from claude_airlock.report.transcripts import transcript
 from claude_airlock.report.transcripts.transcript import Renewed, WalkOptions
 from claude_airlock.sandbox.runtime import DOCKERS_OWN
-from claude_airlock.settings import Settings
+from claude_airlock.settings import EGRESS_PORT, Settings
 
 # Marks the last thing a test wrote: what came before it has been shown
 # once this is
@@ -1156,6 +1156,54 @@ class FollowNetworkTest(LauncherTest):
             )
         assert "198.51.100.7:443" in following.until("198.51.100.7")
 
+    def test_a_host_new_behind_the_filter_is_said_once_of_capture_and_log(self):
+        # The capture has a connection ask the proxy for a host as it is
+        # made, the proxy's log has the request once its tunnel is over:
+        # the two are one reach of the host, new on the first of them
+        mine, proxy = "172.20.0.5", "172.20.0.2"
+        self.state.mkdir(parents=True)
+        session = {"name": "claude-proj", "project": str(self.project), "ip": mine}
+        (self.state / "net-sessions.jsonl").write_text(
+            json.dumps({**session, "start": self.now}) + "\n"
+        )
+        filtered = Start.of(
+            Settings(net_filter=True), DOCKERS_OWN, "", [], ssh_agent=False
+        )
+        note_start(self.host, "claude-proj", filtered)
+        # Not the first session of the project, whose places are all new
+        reached = Path(self.host.state.destinations.path)
+        reached.parent.mkdir(parents=True, exist_ok=True)
+        reached.write_text(json.dumps({"tcp usual.test 443": 1}))
+        log = self.work / "access.log"
+        log.touch()
+        captured = self.work / "capture.pcap"
+        captured.write_bytes(pcap_file([]))
+        following = Following(
+            self,
+            FAKE_PS=f"{self.ps}\nclaude-proj\nclaude-egress-proxy",
+            FAKE_CAPTURE=str(captured),
+            FAKE_ACCESS_LOG=str(log),
+        )
+        shown = following.until("long ago")
+        ask = b"CONNECT paste.test:443 HTTP/1.1\r\n\r\n"
+        made = time.time()
+        tunnel = [
+            (made, tcp(proxy, EGRESS_PORT, sequence=100), True),
+            (made, answer(proxy, EGRESS_PORT, sequence=500), False),
+            (made + 0.01, tcp(proxy, EGRESS_PORT, 0x18, ask, sequence=101), True),
+        ]
+        with open(captured, "ab") as growing:
+            growing.write(pcap_file(tunnel)[24:])
+        shown += following.until("asked for paste.test:443")
+        with open(log, "a") as logged:
+            logged.write(
+                f"{made + 1:.3f} 0 {mine} TCP_TUNNEL/200 50 CONNECT paste.test:443 - -\n"
+            )
+        shown += following.until("CONNECT paste.test:443")
+        new = [line for line in shown.splitlines() if net_events.NEW in line]
+        assert len(new) == 1
+        assert "asked for paste.test:443" in new[0]
+
     def test_a_capture_is_told_where_the_model_is_by_its_session_s_start(self):
         gateway = "llm-gw.corp.test"
         start = Start.of(Settings(), DOCKERS_OWN, "", [], ssh_agent=False)
@@ -1211,6 +1259,34 @@ class FollowNetworkTest(LauncherTest):
         note_start(self.host, "claude-new", filtered)
         network.poll_notes(follow.Round())
         assert behind() == {"claude-proj": True, "claude-new": True}
+
+    def test_a_start_noted_is_told_to_its_capture_ahead_of_the_read(self):
+        # A start is noted once the capture of its session is started, and
+        # before anything of the session is in it: the capture is told of
+        # it ahead of the read that shows what it took
+        network = follow.Follower(self.host, verbose=False).network
+        # A note is of the thousandth of a second it was added in
+        time.sleep(0.002)
+        sidecar = (capture_module.CaptureSidecar.name_for("claude-new"), self.now)
+        network._follow_captures([sidecar], follow.Round())
+        (tail,) = network._captures.values()
+        assert not tail.filtered
+        filtered = Start.of(
+            Settings(net_filter=True), DOCKERS_OWN, "", [], ssh_agent=False
+        )
+        note_start(self.host, "claude-new", filtered)
+        told: list[bool] = []
+
+        def read(found: follow.Round, read: bool = True) -> bool:
+            told.append(tail.filtered)
+            return False
+
+        with (
+            mock.patch.object(network, "poll", side_effect=read),
+            mock.patch.object(network, "look"),
+        ):
+            network.paced(follow.Round(), first=False, stirred=True)
+        assert told == [True]
 
     def watched(self, *lines: dict) -> str:
         """The watcher of the session next to its capture, which says
