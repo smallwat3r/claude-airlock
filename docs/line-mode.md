@@ -357,7 +357,8 @@ allow this call of bash? [y/a/N]
   waits goes above them.
 - What `a` allows is the rule Claude Code suggests for the call, when
   that is short enough to read (three rows or 500 characters), and
-  otherwise every call of the tool, which the line says.
+  otherwise every call of the tool, which the line says. An `rm` Claude
+  Code finds dangerous is asked about each time, without an `a`.
 - A plan claude asks to go ahead with is shown as a reply, with the
   permissions it asks for under it.
 - Calls are asked about one at a time. When more wait, including those

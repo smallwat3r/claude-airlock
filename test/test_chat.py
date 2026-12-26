@@ -166,6 +166,16 @@ class ChatTest(LineModeTest):
         done = self.chat("run the tests\ny\n")
         assert "was told: allow" in done.stdout
 
+    def test_a_dangerous_removal_is_asked_about_by_the_setting_alone(self):
+        # From the environment of a launch to who asks, end to end
+        done = self.chat("remove it all\n\n", CLAUDE_AIRLOCK_ASK="rm")
+        assert "| $ rm -rf ./*\n" in done.stdout
+        assert "allow this call of bash? [y/N]" in done.stdout
+        assert "was told: deny" in done.stdout
+        done = self.chat("remove it all\n")
+        assert "allow this call" not in done.stdout
+        assert "was told: allow" in done.stdout
+
     def test_a_tool_allowed_for_the_session_is_not_asked_about_again(self):
         done = self.chat("run the tests\na\nrun them again\nrun once more\n")
         assert done.stdout.count("allow this call of bash?") == 1

@@ -182,13 +182,13 @@ def thought(display):
         record("assistant", [block])
         say({"type": "assistant", "message": {"id": of, "content": [block]}, **shown})
 
-def allowed():
+def allowed(command="make test", **asks):
     call = {"type": "tool_use", "id": "t1", "name": "Bash"}
-    call["input"] = {"command": "make test"}
+    call["input"] = {"command": command}
     record("assistant", [call])
     say({"type": "assistant", "message": {"content": [call]}})
     ask = {"subtype": "can_use_tool", "tool_name": "Bash", "input": call["input"]}
-    say({"type": "control_request", "request_id": "r1", "request": ask})
+    say({"type": "control_request", "request_id": "r1", "request": {**ask, **asks}})
     held = []
     while True:
         answer = told()
@@ -198,6 +198,13 @@ def allowed():
         held.append(answer)
     waiting.extend(held)
     return answer["response"]["response"]["behavior"] if answer else "nothing"
+
+def removed():
+    # As Claude Code asks about a removal it takes for dangerous, in the
+    # mode a session is started in where it asks about no tool
+    say({"type": "system", "subtype": "status", "permissionMode": "bypassPermissions"})
+    checked = {"classifier_approvable": False, "suppress_always_allow_rule": True}
+    return allowed("rm -rf ./*", decision_reason_type="safetyCheck", **checked)
 
 def edited():
     call = {"type": "tool_use", "id": "t5", "name": "Edit"}
@@ -384,6 +391,8 @@ while True:
         break
     if asked.startswith(("run", "later")):
         reply("was told: " + allowed())
+    elif asked.startswith("remove"):
+        reply("was told: " + removed())
     elif asked.startswith("twice"):
         reply("was told: " + allowed() + ", " + allowed())
     elif asked.startswith("fetch"):

@@ -610,7 +610,19 @@ class AskingTest:
         assert asker.puts(REMOVAL)
         with written():
             assert asker.decide(REMOVAL)["behavior"] == "deny"
-        assert self.asked == ["allow this call of bash? [y/a/N] "]
+        assert self.asked == ["allow this call of bash? [y/N] "]
+
+    def test_a_dangerous_removal_is_asked_about_each_time(self):
+        # As Claude Code has it: an always for one would let the next run,
+        # and what a rule or a hook of the user's asks about, unasked
+        asker = self.asker(["a", "always", "y", "a", None])
+        with written():
+            decisions = [asker.decide(REMOVAL)["behavior"] for _ in range(3)]
+            assert decisions == ["deny", "deny", "allow"]
+            assert self.about == [["# bash        $ cd build && rm -f ./*"]] * 3
+            # Nor is the rest of the tool allowed with it, or by it
+            assert asker.decide(self.request())["behavior"] == "allow"
+        assert self.asked[-1] == "allow this call of bash? [y/a/N] "
 
     def test_nothing_but_the_check_of_removals_is_let_run_with_them(self):
         rule = {"source": "userSettings", "tool_name": "Bash", "rule_content": "rm *"}

@@ -215,7 +215,7 @@ NOT_SINCE = (
 )
 # The prompt of each question the chat puts for claude, which names
 # nothing claude chose but the tool, see asked_name
-CALL_PROMPT = "allow this call of {name}{flag}? [y/a/N] "
+CALL_PROMPT = "allow this call of {name}{flag}? [{answers}] "
 
 
 class Question:
@@ -773,7 +773,10 @@ class Asker:
             return self._unasked(tool, tool_input)
         if self._let_run(request):
             return self._unasked(tool, tool_input, BY_SETTINGS)
-        return self._permission(tool, tool_input, _suggested_rule(request))
+        # Claude Code says of a removal it takes for dangerous that it is
+        # to be asked about each time
+        each = bool(request.get("suppress_always_allow_rule"))
+        return self._permission(tool, tool_input, _suggested_rule(request), each)
 
     def _reviewed(self, tool: str, tool_input: dict) -> list[str] | None:
         """Show the call that is asked about, whole, on the rows above the
@@ -915,12 +918,18 @@ class Asker:
         return {"behavior": "allow", "updatedInput": tool_input, **(by or {})}
 
     def _permission(
-        self, tool: str, tool_input: dict, rule: tuple[str, dict] | None
+        self,
+        tool: str,
+        tool_input: dict,
+        rule: tuple[str, dict] | None,
+        each: bool,
     ) -> dict:
         """Ask whether a tool may be used as claude wants to. Anything
         but a yes or an always refuses, no answer too. Always takes the
         rule claude suggests, for this session, or without one the whole
-        tool, which the chat then remembers itself. The question names
+        tool, which the chat then remembers itself. Not of a call that is
+        to be asked about each time: always is no answer to it, one like
+        it would run unasked from then on. The question names
         the tool alone (see asked_name), and that a file it writes is
         outside the project, which the launcher says: the call is above
         it (see _reviewed), its first line and what always allows, in
@@ -931,12 +940,13 @@ class Asker:
         called = self._reviewed(tool, tool_input)
         if called is None:
             return TOO_LONG_REFUSED
-        always, rule = self._always(tool, rule)
+        always, rule = ([], None) if each else self._always(tool, rule)
         path = file_path(tool_input)
         flag = ""
         if tool in FILE_TOOLS and path is not None:
             flag = outside_flag(path, self._project_dir, None)
-        prompt = CALL_PROMPT.format(name=asked_name(tool), flag=flag)
+        answers = "y/N" if each else "y/a/N"
+        prompt = CALL_PROMPT.format(name=asked_name(tool), flag=flag, answers=answers)
         rows = [*called, *always]
         typed = self.ask(
             prompt,
@@ -946,7 +956,7 @@ class Asker:
         answer = typed.strip().lower() if typed is not None else ""
         if answer in ALWAYS and rule:
             return {**allowed, "updatedPermissions": [rule[1]]}
-        if answer in ALWAYS:
+        if answer in ALWAYS and not each:
             self._allowed.add(tool)
             return allowed
         return allowed if said_yes(typed) else REFUSED
