@@ -132,6 +132,32 @@ def swapped_once_unlinked(into: Path) -> Iterator[None]:
     assert done, "the launcher never found a directory to remove"
 
 
+@contextlib.contextmanager
+def put_back_once_made(name: str, into: Path, times: int) -> Iterator[None]:
+    """A session that runs meanwhile, with the base to write: each time
+    the launcher has made a directory or a file by a name in an open
+    directory (name), that many times, it is removed and a link to what
+    is the user's (into) put in its place."""
+    real = {call: getattr(os, call) for call in ("mkdir", "open")}
+    done: list[str] = []
+
+    def made(call: str, target, *args, **kwargs):
+        result = real[call](target, *args, **kwargs)
+        directory = kwargs.get("dir_fd")
+        making = call == "mkdir" or args[0] & os.O_CREAT
+        if target == name and directory is not None and making and len(done) < times:
+            done.append(call)
+            (os.rmdir if call == "mkdir" else os.unlink)(name, dir_fd=directory)
+            os.symlink(into, name, dir_fd=directory)
+        return result
+
+    with contextlib.ExitStack() as patched:
+        for call in real:
+            patched.enter_context(mock.patch.object(os, call, partial(made, call)))
+        yield
+    assert len(done) == times, f"the launcher made {name} {len(done)} times"
+
+
 def closed_deep(place: Path) -> None:
     """A directory with a closed one in it that holds a file, further
     down than a launcher opens directories up."""
@@ -1779,6 +1805,16 @@ ODD_NAMES = {
 ANOTHER_CASE = ("LINE.SH/x.md", "CLAUDE.MD/x.md", "Settings.JSON/x.md", "Rules/x.md")
 
 
+# What a session that runs meanwhile keeps putting a link back at: the
+# import, the name of its path in the base where that is done, and what of
+# the user's the link leads to
+CHANGING = {
+    "a directory above the place": ("z/x.md", "z", "x.md"),
+    "the place": ("z/x.md", "z/x.md", "precious"),
+    "a place at the top": ("top.md", "top.md", "precious"),
+}
+
+
 class Imports(NamedTuple):
     """What a launch planned of what a CLAUDE.md imports, each by its name
     in a session's ~/.claude: what is mounted of the host, what has an
@@ -2033,6 +2069,58 @@ class ImportNamesTest(LauncherTest):
         assert self.planned("@~/.claude/top.md\n", meanwhile).stand_ins == ["top.md"]
         assert stat.S_ISREG(place.lstat().st_mode)
         assert kept_in(theirs) == before
+
+    @pytest.mark.parametrize(
+        ("name", "changing", "into"), CHANGING.values(), ids=list(CHANGING)
+    )
+    def test_a_place_that_keeps_changing_ends_the_launch_at_the_second_time(
+        self, name: str, changing: str, into: str
+    ):
+        # A link put back each time the place, or a directory above it,
+        # was made anew: twice, no more is tried, and nothing is done
+        # where the link leads
+        theirs = theirs_in(self.home)
+        before = kept_in(theirs)
+        home.prepare_home(self.host)
+        meanwhile = put_back_once_made(Path(changing).name, theirs / into, 2)
+        with pytest.raises(errors.Fatal) as refused:
+            self.planned(f"@~/.claude/{name}\n", meanwhile)
+        assert str(refused.value) == (
+            f"cannot prepare {self.base / changing} for a session: what is there"
+            " keeps changing, a session that runs meanwhile may have made it so."
+            " Launch again"
+        )
+        assert kept_in(theirs) == before
+
+    @pytest.mark.parametrize(
+        ("name", "changing", "into"), CHANGING.values(), ids=list(CHANGING)
+    )
+    def test_a_place_that_changed_once_is_made_all_the_same(
+        self, name: str, changing: str, into: str, capsys
+    ):
+        theirs = theirs_in(self.home)
+        before = kept_in(theirs)
+        home.prepare_home(self.host)
+        meanwhile = put_back_once_made(Path(changing).name, theirs / into, 1)
+        assert self.planned(f"@~/.claude/{name}\n", meanwhile).stand_ins == [name]
+        assert stat.S_ISREG((self.base / name).lstat().st_mode)
+        assert kept_in(theirs) == before
+        assert f"{self.base / changing} was a link, where" in capsys.readouterr().err
+
+    def test_what_cannot_be_made_of_a_place_is_said_by_its_path(self):
+        # By where it is in the base, not by its name in the directory
+        # the launcher has open. A name longer than a file system takes,
+        # which no caller has, see base_takes
+        home.prepare_home(self.host)
+        place = self.base / "z" / ("n" * 300)
+        with pytest.raises(errors.Fatal) as refused:
+            home.place_anew_in_base(self.host, str(place.relative_to(self.base)))
+        assert str(refused.value) == (
+            f"cannot prepare {place} for a session"
+            f" ({os.strerror(errno.ENAMETOOLONG)}), a session may have made it so:"
+            f" make {self.base} yours to use again (chmod u+rwx {self.base}) for a"
+            " session to start"
+        )
 
     def test_a_name_under_a_file_of_the_users_does_not_take_its_place(self):
         # Named first, by a file of the project a session can write, and

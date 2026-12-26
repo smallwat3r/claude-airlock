@@ -71,7 +71,7 @@ from ..login import LOGIN
 from .folding import folds_case
 from .hidden import empty_dir
 from .history import PER_PROJECT_DIRS, PROMPT_HISTORY, TRANSCRIPTS
-from .withheld import HostMounts, Kind, moved
+from .withheld import HostMounts, Kind
 
 CONFIG = ".claude.json"
 # What the agents remember for every project (their memory of the user's
@@ -422,13 +422,25 @@ _MADE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
 PLACE_TRIES = 2
 
 
+def _keeps_changing(path: str) -> Fatal:
+    """What is said of a name in the base that had something else in its
+    way again each time it was made anew, PLACE_TRIES times. A session
+    that runs meanwhile does that: there is nothing for the user to put
+    right, and no mount that is refused."""
+    return Fatal(
+        f"cannot prepare {flat(path)} for a session: what is there keeps"
+        " changing, a session that runs meanwhile may have made it so. Launch"
+        " again"
+    )
+
+
 def _directory_in(directory: int, name: str, path: str, anew: bool) -> int | None:
     """A directory by a name in an open one of the base, made where
     nothing is, and opened to be gone into, never through a link (see
     opened_in of files.py): a descriptor for the caller to close. None
     where something else has the name. With anew, that is removed first,
     and said, see _put_right: PLACE_TRIES times, then the launch ends,
-    see moved of withheld.py."""
+    see _keeps_changing."""
     for _ in range(PLACE_TRIES if anew else 1):
         if anew:
             _put_right(directory, name, Kind.DIRECTORY, path)
@@ -439,7 +451,7 @@ def _directory_in(directory: int, name: str, path: str, anew: bool) -> int | Non
         if not isinstance(opened, Unopened):
             return opened
     if anew:
-        raise moved(path, "what is there keeps changing")
+        raise _keeps_changing(path)
     return None
 
 
@@ -447,8 +459,8 @@ def _file_in(directory: int, name: str, path: str, anew: bool) -> bool:
     """Whether a plain file is by a name in an open directory of the base,
     made empty where nothing is, for the user alone. Not where something
     else has the name. With anew, that is removed first, and said, see
-    _put_right: PLACE_TRIES times, then the launch ends, see moved of
-    withheld.py."""
+    _put_right: PLACE_TRIES times, then the launch ends, see
+    _keeps_changing."""
     for _ in range(PLACE_TRIES if anew else 1):
         if anew:
             _put_right(directory, name, Kind.FILE, path)
@@ -459,7 +471,7 @@ def _file_in(directory: int, name: str, path: str, anew: bool) -> bool:
             if stat.S_ISREG(found.st_mode):
                 return True
     if anew:
-        raise moved(path, "what is there keeps changing")
+        raise _keeps_changing(path)
     return False
 
 
