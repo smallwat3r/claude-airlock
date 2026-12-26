@@ -29,7 +29,7 @@ from unittest import mock
 import pytest
 from harness import CHOSEN, ROOT, LauncherTest, made_for, mounted_copy, networks_env
 
-from claude_airlock import docker, errors, launcher, paths, settings
+from claude_airlock import docker, errors, files, launcher, paths, settings
 from claude_airlock.recording import sidecar
 from claude_airlock.recording.net import capture
 from claude_airlock.sandbox import session
@@ -105,6 +105,47 @@ def swapped_once_seen(
             patched.enter_context(mock.patch.object(os, call, partial(looked, call)))
         yield
     assert done, f"the launcher never came by {seen}"
+
+
+@contextlib.contextmanager
+def swapped_once_unlinked(into: Path) -> Iterator[None]:
+    """A session that runs meanwhile, with the base to write: the moment
+    the launcher's unlink of a name in an open directory says that it is
+    a directory, the name is moved aside and a link to what is the
+    user's (into) put in its place."""
+    real = os.unlink
+    done: list[str] = []
+
+    def unlink(name, *args, dir_fd=None, **kwargs):
+        try:
+            real(name, *args, dir_fd=dir_fd, **kwargs)
+        except OSError:
+            if dir_fd is not None and not done:
+                done.append(name)
+                aside = f"{name}.aside"
+                os.rename(name, aside, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+                os.symlink(into, name, dir_fd=dir_fd)
+            raise
+
+    with mock.patch.object(os, "unlink", unlink):
+        yield
+    assert done, "the launcher never found a directory to remove"
+
+
+def closed_deep(place: Path) -> None:
+    """A directory with a closed one in it that holds a file, further
+    down than a launcher opens directories up."""
+    deep = place.joinpath(*["d"] * (files.MOST_DEEP_OPENED + 2))
+    deep.mkdir(parents=True)
+    (deep / "file").touch()
+    deep.chmod(0)
+
+
+def closed_many(place: Path) -> None:
+    """A directory with six closed ones in it, each with one of its own."""
+    for number in range(6):
+        (place / f"closed{number}" / "held").mkdir(parents=True)
+        (place / f"closed{number}").chmod(0)
 
 
 class SessionUserTest(LauncherTest):
@@ -900,13 +941,35 @@ class HomeTest(LauncherTest):
         for name in ("hooks", "sessions"):
             assert stat.S_ISDIR((self.base / name).lstat().st_mode), name
             assert list((self.base / name).iterdir()) == []
-        assert f"{settings_json} was a link, where Claude Code keeps its" in (
-            result.stderr
-        )
+        assert f"{settings_json} was a link, where a file is to be" in result.stderr
         assert f"{hooks} was of another kind" in result.stderr
         # What the link led to is left as it was
         assert (self.home / ".claude" / "settings.json").read_text() == "{}\n"
         assert (self.home / "proj").is_dir()
+
+    @closed_to_its_owner
+    def test_what_cannot_be_looked_at_in_the_base_is_said_by_its_path(self):
+        # The base is every session's to close, also once a launch has
+        # found it open: the moment it looks at the first name in it
+        real = os.stat
+
+        def looked(name, *args, **kwargs):
+            if kwargs.get("dir_fd") is not None:
+                self.base.chmod(0)
+            return real(name, *args, **kwargs)
+
+        with (
+            mock.patch.object(os, "stat", looked),
+            pytest.raises(errors.Fatal) as refused,
+        ):
+            home.prepare_home(self.host)
+        self.base.chmod(0o700)
+        assert str(refused.value) == (
+            f"cannot prepare {self.base / home.MOUNTED_TREES[0]} for a session"
+            f" ({os.strerror(errno.EACCES)}), a session may have made it so: make"
+            f" {self.base} yours to use again (chmod u+rwx {self.base}) for a"
+            " session to start"
+        )
 
     def test_a_link_of_the_users_own_in_the_hosts_claude_is_theirs(self):
         # The user's kit of skills kept elsewhere, as it is
@@ -1848,6 +1911,55 @@ class ImportNamesTest(LauncherTest):
         assert self.imported(name).stand_ins == [name]
         assert stat.S_ISREG((self.base / name).lstat().st_mode)
         assert f"{self.base / name} was of another kind" in capsys.readouterr().err
+
+    @closed_to_its_owner
+    @pytest.mark.parametrize(
+        ("left", "opened_up"),
+        [(closed_deep, home.MOST_OPENED_UP), (closed_many, 3)],
+        ids=["closed further down than is opened up", "more closed than are opened up"],
+    )
+    def test_what_cannot_be_emptied_in_its_place_is_put_aside_and_said(
+        self, left: Callable[[Path], None], opened_up: int, capsys
+    ):
+        # Each ended every later launch of every project, with the word
+        # to remove what rm did not remove either
+        home.prepare_home(self.host)
+        place = self.base / "top.md"
+        left(place)
+        with mock.patch.object(home, "MOST_OPENED_UP", opened_up):
+            assert self.imported("top.md").stand_ins == ["top.md"]
+        assert stat.S_ISREG(place.lstat().st_mode)
+        [aside] = self.base.glob(f"top.md.*{home.ASIDE_SUFFIX}")
+        assert capsys.readouterr().err == (
+            f"claude-airlock: {place} was of another kind, where a file is to be,"
+            " a session may have left it: it is made anew, empty\n"
+            f"claude-airlock: what a session left in {aside} cannot be removed,"
+            " it is yours to\n"
+        )
+        # In no later launch's way, which has nothing to say of it
+        assert self.imported("top.md").stand_ins == ["top.md"]
+        assert capsys.readouterr().err == ""
+        assert aside.is_dir()
+
+    def test_a_directory_in_the_way_swapped_for_a_link_as_it_goes_ends_no_launch(
+        self, capsys
+    ):
+        # Once the launcher has found it a directory, before it is
+        # emptied: the launch ended on it, with words of no use, to
+        # remove what the next launch removed itself
+        theirs = theirs_in(self.home)
+        before = kept_in(theirs)
+        home.prepare_home(self.host)
+        (self.base / "top.md").mkdir()
+        meanwhile = swapped_once_unlinked(theirs / "x.md")
+        assert self.planned("@~/.claude/top.md\n", meanwhile).stand_ins == ["top.md"]
+        assert stat.S_ISREG((self.base / "top.md").lstat().st_mode)
+        assert kept_in(theirs) == before
+        # The link is what is left, by another name, and said
+        [aside] = self.base.glob(f"top.md.*{home.ASIDE_SUFFIX}")
+        assert aside.is_symlink()
+        said = f"what a session left in {aside} cannot be removed, it is yours to\n"
+        assert capsys.readouterr().err.endswith(said)
 
     @pytest.mark.parametrize(
         ("name", "left", "seen", "swapped", "into"),

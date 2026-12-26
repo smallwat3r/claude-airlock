@@ -40,6 +40,7 @@ import os
 import shlex
 import shutil
 import stat
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -215,36 +216,61 @@ def _make_missing(
 # it to be removed than this, see _removed: a session can make any number
 # of them
 MOST_OPENED_UP = 10_000
+# What the name of something that was in the way of a mount ends with
+# once it is put aside, after the time it was, see _removed
+ASIDE_SUFFIX = ".left"
 # How the base, or a directory of the launcher's own, is opened for what
 # is in it to be looked at, made and removed by a name in it
 _OPENED = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+# How what belongs at a name of the base is told by its mode
+_IS = {Kind.DIRECTORY: stat.S_ISDIR, Kind.FILE: stat.S_ISREG}
 
 
-def _removed(directory: int, name: str) -> None:
+def _by_path(problem: OSError, path: str) -> OSError:
+    """An error of a name in an open directory, by the path of what could
+    not be looked at or made: the error has the name alone, which says
+    nothing of where it is."""
+    return OSError(problem.errno, problem.strerror, path)
+
+
+def _removed(directory: int, name: str) -> str:
     """Remove what is by a name in an open directory of the base, whatever
-    it is by now: the name itself, never what a link there leads to. A
-    directory goes with all a session left in it, opened up first (see
-    open_up of files.py, no more of its directories than MOST_OPENED_UP):
-    a session can take the rights to empty it away. rmtree is given the
-    directory it is in, and follows no link there either: it holds what
-    it opens against what it looked at before it removes anything
+    it is by now: the name itself, never what a link there leads to. The
+    name what could not be removed of it is left by, in that directory,
+    empty when nothing is.
+
+    It is put aside first, under a name no session has (the time, and
+    ASIDE_SUFFIX): one call, which nothing a session left there fails,
+    however deep, however many or however closed, and the name is free
+    for what belongs there. OSError when that cannot be done. What
+    follows goes as far as it goes. A directory goes with what a session
+    left in it, opened up first (see open_up of files.py, no more of its
+    directories than MOST_OPENED_UP, nor any deeper than that goes): a
+    session can take the rights to empty it away. rmtree is given the
+    directory it is in, and holds a descriptor for each directory it is
+    in the middle of, as many as the system lets it. It opens what it
+    finds by a name before it holds that against what it looked at:
+    where a session puts a link there between the two, what the link
+    leads to is opened and closed again, nothing of it listed or removed
     (shutil.rmtree.avoids_symlink_attacks)."""
+    aside = f"{name}.{time.time_ns()}{ASIDE_SUFFIX}"
+    os.rename(name, aside, src_dir_fd=directory, dst_dir_fd=directory)
     try:
-        os.unlink(name, dir_fd=directory)
-    except OSError as problem:
-        # A directory, as Linux says it and as macOS does
-        if problem.errno not in (errno.EISDIR, errno.EPERM):
-            raise
-        open_up(name, MOST_OPENED_UP, directory)
-        shutil.rmtree(name, dir_fd=directory)
+        os.unlink(aside, dir_fd=directory)
+    except OSError:
+        open_up(aside, MOST_OPENED_UP, directory)
+        shutil.rmtree(aside, dir_fd=directory, ignore_errors=True)
+    try:
+        os.stat(aside, dir_fd=directory, follow_symlinks=False)
+    except OSError:
+        return ""
+    return aside
 
 
-def _put_right(
-    directory: int, name: str, kind: Callable[[int], bool], path: str
-) -> None:
+def _put_right(directory: int, name: str, takes: Kind, path: str) -> None:
     """Remove what is by a name in an open directory of the base, where a
     mount goes or a directory above one is, and is not what belongs
-    there, a directory or a plain file (kind): for it to be made anew.
+    there, a directory or a plain file (takes): for it to be made anew.
     The base is every sandboxed session's to write. A link there would
     have the mount land where it leads, settings.json as a link into
     plugins for one: the host's, read-only, would go under the plugins
@@ -252,7 +278,9 @@ def _put_right(
     read what a session wrote in its place. Anything else would leave
     docker nothing to mount over. Said when it is done, by where it is
     (path), by the launcher that does it: what another one removed first
-    is left to it.
+    is left to it. So is what could not be removed of it, by where it
+    was put aside: it is the user's to remove, and in no launch's way,
+    see _removed.
 
     A session owns what it makes there as the user does, and can take
     the rights to it away. So a directory that stays is the user's to go
@@ -264,30 +292,51 @@ def _put_right(
     was, between a look and what follows it, and what is then done by a
     path is done where the link leads, to a file of the host's. By a
     name, the worst it finds there is another thing of the base's own
-    than was looked at, see _removed."""
+    than was looked at, see _removed. Fatal for what cannot be put
+    aside."""
     try:
         mode = os.stat(name, dir_fd=directory, follow_symlinks=False).st_mode
     except FileNotFoundError:
         return
-    if kind(mode):
+    if _IS[takes](mode):
         if stat.S_ISDIR(mode) and mode & stat.S_IRWXU != stat.S_IRWXU:
             given_back(name, directory, stat.S_IRWXU)
         return
     try:
-        _removed(directory, name)
+        left = _removed(directory, name)
     except FileNotFoundError:
         return
     except OSError as problem:
         raise Fatal(
-            f"{path} is not what Claude Code keeps there, and cannot be"
-            f" removed ({problem.strerror or problem}): remove it for a session"
-            " to start"
+            f"{path} is not {takes.value}, where one is to be, and cannot be"
+            f" removed ({problem.strerror}): remove it for a session to start"
         ) from None
     what = "a link" if stat.S_ISLNK(mode) else "of another kind"
     warn(
-        f"{path} was {what}, where Claude Code keeps its {name}, a session"
-        " may have left it: it is made anew, empty"
+        f"{path} was {what}, where {takes.value} is to be, a session may have"
+        " left it: it is made anew, empty"
     )
+    if left:
+        aside = os.path.join(os.path.dirname(path), left)
+        warn(f"what a session left in {aside} cannot be removed, it is yours to")
+
+
+def _put_own_right(base: str) -> None:
+    """Have what each mount goes over in the base be what belongs there,
+    or nothing, see _put_right. OSError by the path for what cannot be
+    looked at."""
+    kinds = ((Kind.DIRECTORY, MOUNTED_TREES), (Kind.FILE, MOUNTED_FILES))
+    directory = os.open(base, _OPENED)
+    path = base
+    try:
+        for takes, names in kinds:
+            for name in names:
+                path = os.path.join(base, name)
+                _put_right(directory, name, takes, path)
+    except OSError as problem:
+        raise _by_path(problem, path) from None
+    finally:
+        os.close(directory)
 
 
 def prepare_home(host: Host) -> None:
@@ -312,14 +361,7 @@ def prepare_home(host: Host) -> None:
         private_dir(base)
         if not os.access(base, os.R_OK | os.W_OK | os.X_OK):
             raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), base)
-        directory = os.open(base, _OPENED)
-        try:
-            for name in MOUNTED_TREES:
-                _put_right(directory, name, stat.S_ISDIR, os.path.join(base, name))
-            for name in MOUNTED_FILES:
-                _put_right(directory, name, stat.S_ISREG, os.path.join(base, name))
-        finally:
-            os.close(directory)
+        _put_own_right(base)
         _make_missing(base, MOUNTED_TREES, MOUNTED_FILES)
         _seed_config(host)
     except OSError as problem:
@@ -389,7 +431,7 @@ def _directory_in(directory: int, name: str, path: str, anew: bool) -> int | Non
     see moved of withheld.py."""
     for _ in range(PLACE_TRIES if anew else 1):
         if anew:
-            _put_right(directory, name, stat.S_ISDIR, path)
+            _put_right(directory, name, Kind.DIRECTORY, path)
         # Gone is the open directory itself, removed meanwhile
         with contextlib.suppress(FileExistsError, FileNotFoundError):
             os.mkdir(name, 0o700, dir_fd=directory)
@@ -409,7 +451,7 @@ def _file_in(directory: int, name: str, path: str, anew: bool) -> bool:
     withheld.py."""
     for _ in range(PLACE_TRIES if anew else 1):
         if anew:
-            _put_right(directory, name, stat.S_ISREG, path)
+            _put_right(directory, name, Kind.FILE, path)
         with contextlib.suppress(FileExistsError, FileNotFoundError):
             os.close(os.open(name, _MADE, 0o600, dir_fd=directory))
         with contextlib.suppress(FileNotFoundError):
@@ -452,7 +494,7 @@ def _placed(host: Host, inner: str, *, anew: bool) -> bool:
         path = os.path.join(path, name)
         return _file_in(current, name, path, anew)
     except OSError as problem:
-        raise OSError(problem.errno, problem.strerror, path) from None
+        raise _by_path(problem, path) from None
     finally:
         os.close(current)
 
