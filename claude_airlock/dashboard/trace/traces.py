@@ -13,15 +13,18 @@ of session_trace.py), for its view of it (see views.py):
     secrets its processes opened that were not theirs to, its uses of
     the doors, those only counted too, and those refused, see
     RecordTally of tally.py), and how it used its memory and CPU (see
-    Tally).
+    Tally). Of the record of its own sessions alone: what another
+    session of its time did is among its events, and counted here in
+    nothing else (see of_another of ties.py).
   - The figures of its transcripts and what of them was flagged, as its
     header says them, each count with the events it counts flagged for
     it (see Flagging of summary.py), which a choice tells them by."""
 
 from __future__ import annotations
 
+import itertools
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -36,6 +39,7 @@ from ...report.unicode_known import known_lower
 from .alerts import listable_host
 from .destinations import Destination, add_told
 from .lists import counted_of, cut, largest, most_of, outside_first
+from .ties import container_of
 
 # Of each event, the lines kept and how long each is kept, as --trace
 # cuts one without --verbose
@@ -232,6 +236,18 @@ def thinned[Point](points: Sequence[Point], most: int = MOST_POINTS) -> list[Poi
     return [*kept, points[-1]]
 
 
+def _in_turn(sessions: Iterable[list[dict]]) -> list[dict] | None:
+    """The points of several sessions' health as one series, each
+    session's after those of the one before it. None where two of them
+    ran at the same time: a line through the points of both would be of
+    neither."""
+    ordered = sorted(sessions, key=lambda points: points[0]["t"])
+    for before, after in itertools.pairwise(ordered):
+        if after[0]["t"] < before[-1]["t"]:
+            return None
+    return [point for points in ordered for point in points]
+
+
 def _kinds(whats: Counter[str], kinds: Counter[Kind]) -> dict[str, int]:
     """How many events there are by what they are, of the MOST_LISTED
     there are most of, a call by the name of its tool: a session names as
@@ -281,7 +297,10 @@ class Tally:
     out through the egress proxy, see proxied_containers, whose
     connections to it are counted by what they asked it for. What the
     rest of the launcher's record comes to is counted as --trace stats
-    counts it, see RecordTally, and said here."""
+    counts it, see RecordTally, and said here. Its health is one series,
+    of a session at a time (see _health_said): two that ran at once are
+    both counted here only where which is the conversation's own is not
+    known."""
 
     proxied: AbstractSet[object] = frozenset()
     # The events by what they are, a call by the name of its tool, and by
@@ -297,12 +316,17 @@ class Tally:
     allowable: dict[str, None] = field(default_factory=dict)
     unlistable: int = 0
     record: RecordTally = field(default_factory=RecordTally)
-    health: list[dict] = field(default_factory=list)
+    # The points of each session's health, by its container
+    health: dict[str, list[dict]] = field(default_factory=dict)
     out_of_memory: int = 0
     first: float | None = None
     last: float | None = None
 
-    def add(self, event: Event) -> None:
+    def add(self, event: Event, another: bool = False) -> None:
+        """One of the trace's events. another: of another session than
+        the conversation's own (see of_another of ties.py), which is
+        counted among the events, where it is listed, and in nothing the
+        record comes to."""
         self.whats[event.what] += 1
         kind = event.kind
         if kind is not None:
@@ -311,7 +335,7 @@ class Tally:
         self.wrong += event.wrong > Wrong.NO
         self.first = min(self.first or event.when, event.when)
         self.last = max(self.last or event.when, event.when)
-        if event.who is Who.SANDBOX:
+        if event.who is Who.SANDBOX and not another:
             self._add_recorded(event)
 
     def _add_recorded(self, event: Event) -> None:
@@ -339,7 +363,7 @@ class Tally:
     def _add_health(self, event: Event) -> None:
         point = health_point(event)
         if point is not None:
-            self.health.append(point)
+            self.health.setdefault(container_of(event), []).append(point)
         if event.fields.get("out_of_memory") or event.fields.get("gone"):
             self.out_of_memory += 1
 
@@ -409,11 +433,21 @@ class Tally:
                 "listening": self._listening_counted(),
             },
             "doors": {"uses": dict(record.doors), "denied": record.refused.total()},
-            "health": {
-                "points": thinned(self.health),
-                "samples": len(self.health),
-                "out_of_memory": self.out_of_memory,
-            },
+            "health": self._health_said(),
+        }
+
+    def _health_said(self) -> dict:
+        """Its health: the points of its sessions one after another (see
+        _in_turn), no more than MOST_POINTS of them, how many there were,
+        and how many processes ended for want of memory. Of sessions that
+        ran at once, no point, and how many sessions they were."""
+        series = _in_turn(self.health.values())
+        points = [] if series is None else series
+        return {
+            "points": thinned(points),
+            "samples": len(points),
+            "out_of_memory": self.out_of_memory,
+            "at_once": len(self.health) if series is None else 0,
         }
 
 

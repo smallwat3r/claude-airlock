@@ -31,7 +31,8 @@ its time, each event of them naming the container it ran in, and two
 sessions side by side each number their processes from 1: a process is
 told by its container and its pid. Where the conversation's own
 containers are known (see tied), what ran in another is tied to none of
-its calls, nor is a connection made there."""
+its calls, nor is a connection made there. Every part of a view tells
+what is another session's by of_another."""
 
 from __future__ import annotations
 
@@ -218,11 +219,6 @@ class Tied:
     counted: Counter[str] = field(default_factory=Counter)
     own: frozenset[str] | None = None
 
-    def owns(self, container: str) -> bool:
-        """Whether what ran in a container may be of the conversation's
-        calls: one of its own, or any where those are not known."""
-        return self.own is None or container in self.own
-
     def followed(self, place: int) -> str:
         """What a page follows an event by, none where nothing ties it to
         another event."""
@@ -290,12 +286,12 @@ class _Tying:
     def _started(self, place: int, event: Event) -> tuple[str, ...]:
         """A program runs under what the process that started it runs
         under, and one started by a process that runs under none under
-        the calls running then, where its container is one of the
-        conversation's own."""
+        the calls running then, unless it is another session's (see
+        of_another)."""
         values = event.fields
         container = container_of(event)
         under = self.of_process.get((container, _pid(values.get("ppid"))), ())
-        if not under and self.tied.owns(container):
+        if not under and not of_another(event, self.tied.own):
             under = self.running.at(event.when)
         self.of_process[container, _pid(values.get("pid"))] = under
         self.tied.under[place] = under
@@ -304,14 +300,12 @@ class _Tying:
     def _connected(self, event: Event) -> tuple[str, ...]:
         """A connection, as all that is told of it is tied, and the calls
         it was opened during, as the trace says (see Timeline of
-        stream.py), the one started last first: none of them for one made
-        in a container that is not the conversation's own (see
-        Tied.owns)."""
+        stream.py), the one started last first: none of them for one
+        another session made (see of_another)."""
         number = connection_number(event.link.partition(".")[0])
         own = () if number is None else (event.link.partition(".")[0],)
-        said = (
-            event.fields.get("during") if self.tied.owns(container_of(event)) else None
-        )
+        theirs = of_another(event, self.tied.own)
+        said = None if theirs else event.fields.get("during")
         during = tuple(
             self.values.get(one) or call_value(one)
             for one in (said if isinstance(said, list) else ())
@@ -341,6 +335,22 @@ def container_of(event: Event) -> str:
     it, empty where it names none."""
     named = event.fields.get("container")
     return named if isinstance(named, str) else ""
+
+
+def of_another(event: Event, own: frozenset[str] | None) -> bool:
+    """Whether an event is of another session than the conversation's
+    own: one the launcher recorded in a container it names, which is none
+    of own (see own_containers of report/records/owners.py). Never where
+    own is not known, which takes every container's for its own, nor of
+    an event that names no container: what a transcript holds is the
+    conversation's, the lines of it the launcher could not read too."""
+    container = container_of(event)
+    return (
+        own is not None
+        and event.who is Who.SANDBOX
+        and container != ""
+        and container not in own
+    )
 
 
 def tied(events: Sequence[Event], own: frozenset[str] | None = None) -> Tied:

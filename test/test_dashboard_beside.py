@@ -1,0 +1,285 @@
+"""Two sessions of one project side by side: the trace of a conversation
+holds the record of both, and its view says nothing of the other's as
+the conversation's own (see of_another of dashboard/trace/ties.py and
+made_view of views.py). Every section of a view and every part of its
+summary is asked, by its name: one added later is asked too. And the
+health of sessions that ran at once, where which is the conversation's
+own is not known, is no one series (see Tally of traces.py)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from claude_airlock.dashboard.trace import views
+from claude_airlock.dashboard.trace.sections.commands import CommandQuery
+from claude_airlock.dashboard.trace.traces import Choice
+from claude_airlock.dashboard.trace.views import Section, TraceView
+from claude_airlock.events import Event, Kind, Who, Wrong
+from claude_airlock.recording.doors import Door
+from claude_airlock.recording.net.connection import Went
+from claude_airlock.recording.net.egress_log import ProxyRequest
+from claude_airlock.report.records.net_events import name_container, proxy_event
+from claude_airlock.report.session_trace import SessionTrace
+from claude_airlock.report.transcripts.summary import Flagged, session_figures
+
+OWN, OTHER = "claude-proj", "claude-proj-2"
+MB = 1 << 20
+# What the record of a session holds that no other's does: a word in each
+# name of it, the port it listened on and the memory it used
+OURS = ("ours", 38088, 300 * MB + 1)
+THEIRS = ("theirs", 39099, 3500 * MB + 1)
+
+
+def recorded(container: str, mark: str, port: int, memory: int) -> list[Event]:
+    """What the launcher recorded of the session of a container, an event
+    of each kind, some of them gone wrong, each naming its container and
+    tagged with it, as those of a trace of several sessions are."""
+
+    def of(when: float, kind: str, line: str, values: dict, bad: bool = False) -> Event:
+        wrong = Wrong.THROUGHOUT if bad else Wrong.NO
+        return Event(when, Who.SANDBOX, kind, [line], values, wrong=wrong)
+
+    # A connection made while the conversation's call ran, as the trace
+    # says of one of any container, and one refused then
+    place = {"transport": "tcp", "address": "203.0.113.9", "port": 443}
+    made = {**place, "name": f"{mark}.example", "during": ["t1"]}
+    refused = {**made, "name": f"{mark}-refused.example", "outcome": Went.REFUSED}
+    lost = {"name": f"{mark}-lost.example", "error": "NXDOMAIN"}
+    denied = ProxyRequest(
+        16.0, 0.1, "172.30.0.2", True, "CONNECT", f"{mark}-denied.example:443", 0
+    )
+    build = {"pid": 30, "ppid": 7, "exe": f"/usr/bin/{mark}-build"}
+    opened = {"path": f"/w/.aws/{mark}", "secret": "aws", "said": "secrets (aws)"}
+    used = {"memory": {"used": memory, "limit": 4096 * MB}, "cpu": 10.0}
+    events = [
+        of(11.0, Kind.EXEC, "claude", {"pid": 7, "ppid": 1, "exe": "/usr/bin/claude"}),
+        of(12.0, Kind.EXEC, f"{mark}-build all", build),
+        of(13.0, Kind.NET, f"tcp {made['name']}:443", made),
+        of(14.0, Kind.NET, f"tcp {refused['name']}:443 refused", refused, bad=True),
+        of(15.0, Kind.DNS, lost["name"], lost, bad=True),
+        proxy_event(denied),
+        of(17.0, Kind.LISTEN, "listen", {"address": "0.0.0.0", "port": port}),
+        of(18.0, Kind.SECRET, f"{opened['path']}, OPENED", opened, bad=True),
+        of(19.0, Door.SSH_AGENT.value, f"asked for {mark}-key", {}, bad=True),
+        of(20.0, Kind.HEALTH, "mem", dict(used)),
+        of(50.0, Kind.HEALTH, "mem", dict(used)),
+    ]
+    name_container(events, container, True)
+    return events
+
+
+# The conversation: a prompt, a call that ran while both sessions did the
+# same things, and a reply
+CONVERSATION = (
+    Event(1.0, Who.USER, Kind.PROMPT, ["build it"], {}),
+    Event(
+        10.0,
+        Who.CLAUDE,
+        "bash",
+        ["$ make"],
+        {
+            "tool": "Bash",
+            "id": "t1",
+            "input": {"command": "make", "description": "build it all"},
+            "failed": False,
+            "seconds": 30.0,
+        },
+        "1",
+        call=True,
+    ),
+    Event(45.0, Who.CLAUDE, Kind.REPLY, ["built"], {"text": "built"}),
+)
+
+
+def view_of(events: list[Event], own: frozenset[str] | None) -> TraceView:
+    """The view of a trace of those events, in the order they happened, of
+    a conversation whose own sessions ran in those containers."""
+    events = sorted(events, key=lambda event: event.when)
+    trace = SessionTrace([], events, session_figures([], "/project"), "", 0, Flagged())
+    return views.made_view(Path("c.jsonl"), trace, 9.0, own=own)
+
+
+def beside(own: frozenset[str] | None = frozenset({OWN})) -> TraceView:
+    """The view of the conversation, its own session's record and the
+    other's in its trace."""
+    return view_of(
+        [*CONVERSATION, *recorded(OWN, *OURS), *recorded(OTHER, *THEIRS)], own
+    )
+
+
+def marked(said: object, marks: tuple[str, int, int]) -> bool:
+    """Whether something a view says holds anything of a session's
+    record, by what that alone holds."""
+    written = json.dumps(said)
+    return any(str(mark) in written for mark in marks)
+
+
+# Every part of what a view says: its sections, and what its summary holds
+PARTS = [
+    *(("section", name.value) for name in Section),
+    *(("summary", name) for name in sorted(beside().summary())),
+]
+
+
+@pytest.mark.parametrize(("where", "name"), PARTS)
+def test_no_part_of_a_view_says_another_sessions_record_as_its_own(
+    where: str, name: str
+):
+    view = beside()
+    said = view.section(Section(name)) if where == "section" else view.summary()[name]
+    if (where, name) == ("section", Section.PROCESSES):
+        # The programs of both are drawn, the other's named with its
+        # container and under no call of the conversation's
+        theirs = [one for one in said["programs"] if one["container"]]
+        assert [(one["container"], one["call"]) for one in theirs] == [(OTHER, "")] * 2
+        own = [one for one in said["programs"] if not one["container"]]
+        said = {**said, "programs": own}
+    assert not marked(said, THEIRS)
+
+
+def test_what_its_own_session_did_is_said_as_of_a_conversation_alone_in_its_time():
+    view = beside()
+    tally = view.summary()["tally"]
+    assert sorted(one["name"] for one in tally["network"]["listed"]) == [
+        "ours-denied.example",
+        "ours-refused.example",
+        "ours.example",
+    ]
+    assert (tally["network"]["denied"], tally["dns"]["failed"]) == (1, 1)
+    assert tally["secrets"] == [{"name": "/w/.aws/ours (aws)", "count": 1}]
+    assert [at["most"] for at in tally["listening"]] == [
+        [{"name": str(OURS[1]), "count": 1}]
+    ]
+    assert tally["doors"] == {"uses": {Door.SSH_AGENT.value: 1}, "denied": 1}
+    assert tally["programs"] == [
+        {"name": "claude", "count": 1},
+        {"name": "ours-build", "count": 1},
+    ]
+    health = tally["health"]
+    assert [point["memory"] for point in health["points"]] == [OURS[2]] * 2
+    assert (health["samples"], health["at_once"]) == (2, 0)
+    (turn,) = view.section(Section.TURNS)["turns"]
+    hosts = ["ours.example", "ours-refused.example"]
+    assert (turn["connections"], turn["hosts"], turn["wrong"]) == (2, hosts, 5)
+    timeline = view.section(Section.TIMELINE)
+    assert [one["host"] for one in timeline["net"]] == [*hosts, "ours-denied.example"]
+    # No later than its own last event, whatever the other did after
+    assert timeline["end"] == 50.0
+    troubles = view.section(Section.TROUBLES)["troubles"]
+    assert len(troubles) == view.summary()["troubles"]["events"] == 5
+    assert all(marked(one, OURS) for one in troubles)
+
+
+def test_the_other_session_is_named_with_how_much_of_it_was_left_out():
+    theirs = recorded(OTHER, *THEIRS)
+    said = beside().summary()["others"]
+    assert said == {
+        "sessions": [OTHER],
+        "counted": {"all": 1, "count": len(theirs)},
+    }
+    # None of a conversation alone in its time
+    alone = view_of([*CONVERSATION, *recorded(OWN, *OURS)], frozenset({OWN}))
+    assert alone.summary()["others"] == {
+        "sessions": [],
+        "counted": {"all": 0, "count": 0},
+    }
+
+
+def test_the_other_sessions_past_the_most_named_are_counted():
+    # A conversation carried on for days: every session of the project
+    # meanwhile is in its trace
+    many = [
+        Event(20.0, Who.SANDBOX, Kind.HEALTH, ["mem"], {"container": f"claude-{at}"})
+        for at in range(views.MOST_OTHERS + 3)
+        for _ in range(at + 1)
+    ]
+    said = view_of([*CONVERSATION, *many], frozenset({OWN})).summary()["others"]
+    assert len(said["sessions"]) == views.MOST_OTHERS
+    # Those of the most events first
+    assert said["sessions"][0] == f"claude-{views.MOST_OTHERS + 2}"
+    assert said["counted"] == {"all": views.MOST_OTHERS + 3, "count": len(many)}
+
+
+def test_the_events_and_the_commands_list_what_both_did():
+    view = beside()
+    events = [*CONVERSATION, *recorded(OWN, *OURS), *recorded(OTHER, *THEIRS)]
+    total, listed = view.events(Choice(), 0, 100)
+    assert total == len(events)
+    # Each of the other's starting with its container, as its trace has it
+    theirs = [one for one in listed if one["lines"][0].startswith(f"[{OTHER}] ")]
+    assert len(theirs) == len(recorded(OTHER, *THEIRS))
+    assert view.summary()["tally"]["wrong"] == 10
+    _, commands = view.commands(CommandQuery(), 0, 100)
+    assert [one["container"] for one in commands] == ["", OTHER, "", OTHER]
+
+
+def test_what_a_transcript_holds_is_the_conversations_whatever_it_names():
+    # A call whose values name the other session's container, as a tool
+    # of the session's naming may: no event of the launcher's
+    forged = Event(
+        30.0,
+        Who.CLAUDE,
+        "mcp__x__run",
+        ["run"],
+        {"tool": "mcp__x__run", "id": "t2", "container": OTHER, "failed": True},
+        "2",
+        call=True,
+        wrong=Wrong.THROUGHOUT,
+    )
+    # And a line of it the launcher could not read, which names none
+    unreadable = Event(
+        31.0,
+        Who.SANDBOX,
+        Kind.TRANSCRIPT,
+        ["UNREADABLE line of the transcript: {"],
+        {"unreadable_line": True, "text": "{"},
+        wrong=Wrong.THROUGHOUT,
+    )
+    view = view_of([*CONVERSATION, forged, unreadable], frozenset({OWN}))
+    assert view.summary()["others"]["counted"] == {"all": 0, "count": 0}
+    (turn,) = view.section(Section.TURNS)["turns"]
+    assert (turn["calls"], turn["failed"], turn["wrong"]) == (2, 1, 2)
+    assert [one["what"] for one in view.section(Section.TROUBLES)["troubles"]] == [
+        "mcp__x__run",
+        "transcript",
+    ]
+
+
+def test_where_its_own_sessions_are_not_known_every_session_is_taken_for_one():
+    view = beside(own=None)
+    assert view.summary()["others"]["counted"] == {"all": 0, "count": 0}
+    (turn,) = view.section(Section.TURNS)["turns"]
+    assert turn["connections"] == 4
+    assert marked(view.summary()["tally"]["network"], THEIRS)
+
+
+def test_the_health_of_sessions_that_ran_at_once_is_no_one_series():
+    # Not known which is the conversation's own: a line through the
+    # readings of both would be of neither
+    health = beside(own=None).summary()["tally"]["health"]
+    assert health == {"points": [], "samples": 0, "out_of_memory": 0, "at_once": 2}
+
+
+def test_the_health_of_sessions_one_after_another_is_one_series():
+    later = [
+        Event(
+            when,
+            Who.SANDBOX,
+            Kind.HEALTH,
+            ["mem"],
+            {"container": OTHER, "memory": {"used": THEIRS[2], "limit": 4096 * MB}},
+        )
+        for when in (60.0, 90.0)
+    ]
+    view = view_of([*CONVERSATION, *recorded(OWN, *OURS), *later], None)
+    health = view.summary()["tally"]["health"]
+    assert [point["memory"] for point in health["points"]] == [
+        OURS[2],
+        OURS[2],
+        THEIRS[2],
+        THEIRS[2],
+    ]
+    assert (health["samples"], health["at_once"]) == (4, 0)

@@ -663,7 +663,11 @@ export interface NetworkTally {
   unlistable: number;
 }
 
-/** What the events of a trace come to. */
+/**
+ * What the events of a trace come to: kinds, who, wrong, first and last of
+ * all of them, as its events list them, the rest of the record of the
+ * conversation's own sessions alone (see OtherSessions).
+ */
 export interface Tally {
   /** Events by what, the most first: the 200 largest, a call by its tool's name, and each kind with its events alone, never a call named as it. */
   kinds: Counts;
@@ -697,7 +701,17 @@ export interface Tally {
     /** How many points there were in all. */
     samples: number;
     out_of_memory: number;
+    /** How many sessions ran at once, none of them known for its own: their points are in none of the above, 0 otherwise. */
+    at_once: number;
   };
+}
+
+/** The sessions of its project that ran in a conversation's time and are not its own: their record is in its events and commands alone. */
+export interface OtherSessions {
+  /** Their containers, those of the most events first, no more than a few. */
+  sessions: string[];
+  /** How many sessions, and how many events of them all. */
+  counted: Counted;
 }
 
 /** What the commands of a trace come to. */
@@ -816,9 +830,12 @@ export interface TraceRead {
   agents: TraceAgent[];
   turns: TurnsCounted;
   changes: ChangesCounted;
+  /** How many of its events went wrong, those of its own sessions and its transcripts. */
+  troubles: { events: number };
   commands: CommandCounts;
   told: Told;
   timed: TraceTimed;
+  others: OtherSessions;
   why: "";
 }
 

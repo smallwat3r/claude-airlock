@@ -303,19 +303,36 @@ function TracedHealth({ slug, id, trace, tail, points }) {
 }
 
 /**
+ * What the health tab says in place of the readings of sessions that ran
+ * at once, none of them known for the conversation's own: a line through
+ * those of both would be of neither
+ * @param {{ sessions: number }} props
+ */
+function HealthAtOnce({ sessions }) {
+  return h(
+    "p",
+    { class: "unlisted" },
+    `${fmt.count(sessions)} sessions of the project ran at once in this conversation's time, and which is its own is not known: their health is not drawn as one. Each reading is in the events, starting with its container.`,
+  );
+}
+
+/**
  * The health of a conversation's session. points: as the page shows them,
  * see useHealth, their time running on to now while it is followed (tail)
  * @param {{ slug: string, id: string, trace: TraceRead, live: boolean, tail: boolean, points: readonly HealthPoint[] }} props
  */
-function HealthTab({ slug, id, trace, live, tail, points }) {
+export function HealthTab({ slug, id, trace, live, tail, points }) {
   const health = trace.tally.health;
   if (!health.samples) {
-    return live
-      ? h(LiveHealth, { id: trace.id, points, tail })
-      : h(Empty, {
-          text: "no health recorded",
-          hint: "memory, CPU and processes are recorded with CLAUDE_AIRLOCK_PROC_LOG=1",
-        });
+    const atOnce = health.at_once ? h(HealthAtOnce, { sessions: health.at_once }) : null;
+    if (live) return [atOnce, h(LiveHealth, { id: trace.id, points, tail })];
+    return (
+      atOnce ??
+      h(Empty, {
+        text: "no health recorded",
+        hint: "memory, CPU and processes are recorded with CLAUDE_AIRLOCK_PROC_LOG=1",
+      })
+    );
   }
   const samples = samplesOf(health, points);
   const drawn = points.length < samples ? `, ${fmt.count(points.length)} drawn` : "";
@@ -556,6 +573,29 @@ function TraceReading({ brief, embedded, tab, q, onSelect }) {
 }
 
 /**
+ * What a conversation's tabs leave out, said once over them: the record
+ * of the other sessions of its project that ran in its time, which its
+ * events and its commands alone list, each line starting with its
+ * container. Nothing of a conversation alone in its time.
+ * @param {{ others: TraceRead["others"] }} props
+ */
+export function OthersLeftOut({ others }) {
+  const { sessions, counted } = others;
+  if (!counted.all) return null;
+  const unnamed = counted.all - sessions.length;
+  const named = fmt.listed([...sessions, ...(unnamed > 0 ? [`${fmt.count(unnamed)} more`] : [])]);
+  const [who, did] =
+    counted.all > 1
+      ? ["other sessions of the project", "What they did"]
+      : ["another session of the project", "What it did"];
+  return h(
+    "p",
+    { class: "unlisted" },
+    `${named}, ${who}, ran in this conversation's time. ${did}, ${fmt.plural(counted.count, "event")}, is in the events and the commands, each starting with its container, and in no other tab.`,
+  );
+}
+
+/**
  * What a live conversation says over its tabs: when its trace was read,
  * or that reading it again failed, a button that reads it again, and a
  * box that does as its session writes. tagged: whether it says live,
@@ -716,7 +756,7 @@ function TraceShown({ slug, id, answer, reading, embedded, q, tab }) {
     {
       cards: tabCards(trace, live, health),
       has: {
-        wrong: trace.tally.wrong > 0,
+        wrong: trace.troubles.events > 0,
         turns: trace.turns.all > 0,
         agents: trace.agents.length > 0,
       },
@@ -729,6 +769,7 @@ function TraceShown({ slug, id, answer, reading, embedded, q, tab }) {
       onSelect: keepTab,
     },
     h(FigureStats, { slug, id, trace, embedded }),
+    h(OthersLeftOut, { others: trace.others }),
     live
       ? h(LiveBar, {
           trace,

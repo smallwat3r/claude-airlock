@@ -8,8 +8,9 @@ database that a page asks a part of at a time.
             timeline, files changed, what it was told and what went wrong
             (see Section), the tree of its programs (see Commands.tree),
             what each tool took (see timeline.py), what its commands do,
-            when it was made, and what whoever saves it notes of it (see
-            TraceView.save)
+            the other sessions whose record those leave out (see
+            made_view), when it was made, and what whoever saves it notes
+            of it (see TraceView.save)
   events    each event, in the order they happened: what a list gives
             of it (see Shown.listed), the lines kept of it, its values as
             --trace --json writes them (none past MOST_KEPT_BYTES), and
@@ -46,6 +47,7 @@ import threading
 import time
 import urllib.parse
 import zlib
+from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import closing, nullcontext, suppress
 from dataclasses import dataclass, field
@@ -69,6 +71,7 @@ from ...report.transcripts.summary import Flag
 from ...report.unicode_known import known_lower
 from ...report.worked import Worked
 from ...settings import Host
+from .lists import counted_of, cut
 from .sections.agents import Agents
 from .sections.changes import Changes
 from .sections.commands import (
@@ -84,7 +87,7 @@ from .sections.timeline import Timeline
 from .sections.told import Told
 from .sections.troubles import Troubles
 from .sections.turns import Turns
-from .ties import Tied, tied
+from .ties import Tied, container_of, of_another, tied
 from .traces import Choice, Shown, Tally, figures_said, flagged_said, shown_of
 
 # What the transcripts of one conversation, then its captures, may take
@@ -135,6 +138,11 @@ WRONG_FROM = int(Wrong.NO)
 # Of the events around one, near:N, how many on each side of it: what led
 # to it and what came of it, a page of them
 NEAR_EVENTS = 50
+# Of the other sessions whose record a view leaves out of what it says of
+# its own (see made_view), the most named, those of the most events: a
+# conversation carried on for days has every session of its project
+# meanwhile in its trace
+MOST_OTHERS = 8
 # What of the about of a view is held as long as the view is, read once:
 # when it was made, how many events and commands it has, and what tells
 # whether to give it, a few bytes. The rest is read from its database as
@@ -600,9 +608,11 @@ class TraceView:
             "agents": self.section(Section.AGENTS),
             "turns": _turns_counted(self.section(Section.TURNS)),
             "changes": _changes_counted(self.section(Section.CHANGES)),
+            "troubles": _troubles_counted(self.section(Section.TROUBLES)),
             "commands": self._about.get("commands", {}),
             "told": self.section(Section.TOLD),
             "timed": self._part("timed") or Timeline().timed(),
+            "others": self._part("others") or {},
             "why": self.why,
         }
 
@@ -791,20 +801,33 @@ def made_view(
     deflated, the texts of its rows as they were deflated for the last
     view made with it, kept in it for the next. own: the containers of
     the sessions the conversation is the own of, none where that is not
-    known (see tied)."""
+    known (see tied).
+
+    A trace holds the record of every session of its project that ran in
+    its time. What another session than the conversation's own did (see
+    of_another of ties.py) is listed among its events and its commands,
+    each named with its container, and goes to no collector of a section
+    nor into what its record comes to: the view says which sessions those
+    were, by their containers, the MOST_OTHERS of the most events, and
+    how many events of how many sessions."""
     db = _new_database()
     session = path.stem
     tally = Tally(proxied_containers(traced.events))
     timeline = Timeline()
     sections = collectors(traced.figures.cost, timeline)
     ties = tied(traced.events, own)
+    others: Counter[str] = Counter()
     rows: list[tuple[object, ...]] = []
     kept = 0
     with nullcontext() if deflated is None else deflated.making():
         for place, event in enumerate(traced.events):
-            tally.add(event)
-            for collector in sections.values():
-                collector.add(place, event)
+            another = of_another(event, own)
+            tally.add(event, another)
+            if another:
+                others[container_of(event)] += 1
+            else:
+                for collector in sections.values():
+                    collector.add(place, event)
             whole = event_json(session, event) if kept < MOST_KEPT_BYTES else None
             kept += len(whole or "")
             flags = traced.flags(place)
@@ -836,6 +859,10 @@ def made_view(
         "timed": timeline.timed(),
         "commands": commands.said(),
         Section.PROCESSES.value: commands.tree(),
+        "others": {
+            "sessions": [cut(name) for name, _ in others.most_common(MOST_OTHERS)],
+            "counted": counted_of(others),
+        },
         "settled": traced.settled,
         "span": None if traced.span is None else list(traced.span),
         "spent": None if spent is None else spent.name,
@@ -854,6 +881,14 @@ def _changes_counted(changes: Mapping[str, Any]) -> dict[str, Any]:
             for key in ("unlisted", "changes", "added", "removed")
         },
     }
+
+
+def _troubles_counted(troubles: Mapping[str, Any]) -> dict[str, Any]:
+    """What a trace's summary says of what went wrong in it, which a page
+    asks for apart: how many events, those of the troubles not said among
+    them."""
+    said = sum(one["count"] for one in troubles.get("troubles", []))
+    return {"events": said + int(troubles.get("more", 0))}
 
 
 def _turns_counted(turns: Mapping[str, Any]) -> dict[str, Any]:

@@ -49,7 +49,7 @@ from ....report.records.predicates import opens_connection
 from ....report.records.reached import Place, Tells, told_of
 from ....report.unicode_known import known_lower
 from ..destinations import Destination, add_told
-from ..ties import Process, Tied, container_of, tied
+from ..ties import Process, Tied, container_of, of_another, tied
 from .git_ops import Flag, Flagged, GitOp, git_op, program_name
 
 # The most commands of a trace kept, the first ones: a build starts tens
@@ -392,7 +392,8 @@ class CommandQuery:
 class _Made:
     """A command as it is being made, see _Making: the command of the
     process that started it, by its place among those made, none where it
-    is not known, the container it ran in, as the record names it, where
+    is not known, the container it ran in, as the record names it, and
+    whether that is another session's (see of_another of ties.py), where
     it connected so far, and when its own process opened a connection and
     whether that went wrong, the first TREE.opened, with how many it
     opened in all."""
@@ -400,6 +401,7 @@ class _Made:
     command: Command
     parent: int | None
     container: str
+    another: bool
     reached: dict[Place, Destination] = field(default_factory=dict)
     opened: list[tuple[float, bool]] = field(default_factory=list)
     opens: int = 0
@@ -436,7 +438,8 @@ class _Making:
             self.of_process.pop(process, None)
             return
         self.of_process[process] = len(self.made)
-        self.made.append(_Made(command, parent, container))
+        another = of_another(event, self.tied.own)
+        self.made.append(_Made(command, parent, container, another))
 
     def connected(self, event: Event) -> None:
         """Put a connection with the command of the process that held it,
@@ -483,9 +486,8 @@ class _Making:
         """The container a command is said with, see the module: empty
         for one of the conversation's own, and for every one where the
         trace holds one container alone."""
-        if self.tied.own is not None:
-            return "" if made.container in self.tied.own else made.container
-        return made.container if len(self.containers) > 1 else ""
+        several = self.tied.own is None and len(self.containers) > 1
+        return made.container if made.another or several else ""
 
     def commands(self) -> Commands:
         programs = Counter(

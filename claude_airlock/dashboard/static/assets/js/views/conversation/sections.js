@@ -263,7 +263,7 @@ export function tabCards(trace, live, health = trace.tally.health.points) {
         }
       : { ...unknown, detail: filteredRun(trace.id, live) ? "live" : once },
     tools: { detail: topTools || "no call" },
-    wrong: { detail: fmt.plural(tally.wrong, "event"), tone: "critical" },
+    wrong: { detail: fmt.plural(trace.troubles.events, "event"), tone: "critical" },
     access: accessCard(trace),
     context: toldCard(trace.told),
     agents: agentsFailed
@@ -288,7 +288,10 @@ export function tabCards(trace, live, health = trace.tally.health.points) {
       ? tally.health.out_of_memory
         ? { detail: "out of memory", tone: "critical" }
         : { detail: `peak ${fmt.memory(peak)}` }
-      : { ...unknown, detail: live && runningOf(trace.id) ? "live" : once },
+      : {
+          ...unknown,
+          detail: live && runningOf(trace.id) ? "live" : tally.health.at_once ? "not drawn" : once,
+        },
     record: { detail: "where it is kept" },
   };
 }

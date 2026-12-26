@@ -5,14 +5,18 @@
 // the sections of its overview it has and the tab a link opens it on
 // (views/conversation/outline.js); the health of a session that runs, as
 // its trace and the stream have it (views/conversation/live.js), counted
-// and its peak said with what the stream said.
+// and its peak said with what the stream said; and what it says of the
+// other sessions of its project that ran in its time, whose record its
+// tabs leave out, drawn in node's stand-in for a page (drawing.mjs).
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { tokensDetail } from "/assets/js/views/conversation.js";
+import { h, render } from "preact";
+import { HealthTab, OthersLeftOut, tokensDetail } from "/assets/js/views/conversation.js";
 import { healthOn, samplesOf } from "/assets/js/views/conversation/live.js";
 import { sectionsOf, tabOpened } from "/assets/js/views/conversation/outline.js";
 import { briefCards, tabCards, timelineCard } from "/assets/js/views/conversation/sections.js";
+import { drawing } from "./drawing.mjs";
 
 const FIGURES = {
   prompts: 3,
@@ -124,6 +128,7 @@ const traceOfAgents = (agents) =>
     flagged: { secrets: 0, outside_sandbox: 0 },
     commands: { all: 0, flagged: 0, git: 0 },
     changes: { changes: 0 },
+    troubles: { events: 0 },
     turns: { all: 1, interrupted: 0, longest: 1 },
     told: { planted: [], hooks: [], counted: {} },
     timed: { slowest: [] },
@@ -217,4 +222,68 @@ test("the card of the health says its peak with what the stream said since", () 
   assert.deepEqual(tabCards(trace, true).health, { detail: "peak 1.0G" });
   const shown = healthOn(trace.tally.health.points, [point(20, 3 * 2 ** 30)]);
   assert.deepEqual(tabCards(trace, true, shown).health, { detail: "peak 3.0G" });
+});
+
+test("the card of what went wrong counts the conversation's own, not all its events list", () => {
+  const trace = traceOfAgents([]);
+  // Three of another session's among its events, tagged there
+  trace.tally.wrong = 5;
+  trace.troubles = { events: 2 };
+  assert.deepEqual(tabCards(trace, false).wrong, { detail: "2 events", tone: "critical" });
+});
+
+/**
+ * What a component says, drawn alone on a page
+ * @param {import("preact").ComponentChild} component
+ */
+function drawnText(component) {
+  const page = drawing();
+  render(component, page.root);
+  const text = page.root.textContent;
+  render(null, page.root);
+  page.end();
+  return text;
+}
+
+test("the other sessions of its time are named once, with what of them the tabs leave out", () => {
+  const LEFT_OUT =
+    "is in the events and the commands, each starting with its container, and in no other tab.";
+  /** @param {string[]} sessions @param {number} all @param {number} count */
+  const said = (sessions, all, count) =>
+    drawnText(h(OthersLeftOut, { others: { sessions, counted: { all, count } } }));
+  assert.equal(
+    said(["claude-api-2"], 1, 14),
+    `claude-api-2, another session of the project, ran in this conversation's time. What it did, 14 events, ${LEFT_OUT}`,
+  );
+  assert.equal(
+    said(["claude-api-2", "claude-api-3"], 2, 1),
+    `claude-api-2 and claude-api-3, other sessions of the project, ran in this conversation's time. What they did, 1 event, ${LEFT_OUT}`,
+  );
+  // More of them than the trace names
+  assert.ok(said(["a", "b"], 9, 40).startsWith("a, b and 7 more, other sessions of the project,"));
+  // A name is the launcher's, and drawn as text all the same
+  assert.ok(said(["<b>x</b>"], 1, 1).startsWith("<b>x</b>, another session"));
+  // Nothing of a conversation alone in its time
+  assert.equal(said([], 0, 0), "");
+});
+
+test("the health of sessions that ran at once is said not to be drawn, and why", () => {
+  /** @param {number} atOnce */
+  const tab = (atOnce) => {
+    const trace = traceOfAgents([]);
+    trace.tally.health = { points: [], samples: 0, out_of_memory: 0, at_once: atOnce };
+    const drawn = drawnText(
+      h(HealthTab, { slug: "s", id: "c", trace, live: false, tail: false, points: [] }),
+    );
+    return { drawn, card: tabCards(trace, false).health };
+  };
+  const both = tab(2);
+  assert.equal(
+    both.drawn,
+    "2 sessions of the project ran at once in this conversation's time, and which is its own is not known: their health is not drawn as one. Each reading is in the events, starting with its container.",
+  );
+  assert.deepEqual(both.card, { detail: "not drawn" });
+  const none = tab(0);
+  assert.ok(none.drawn.startsWith("no health recorded"));
+  assert.deepEqual(none.card, { detail: "none recorded" });
 });
