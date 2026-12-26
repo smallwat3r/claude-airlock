@@ -3,8 +3,9 @@ besides their transcript: a line per session in its state directory, with
 the address a filtered one had on the internal network (see networks.py),
 the file of its capture (see capture.py) or that it was lost, or the file
 of its processes (see processes.py). Written as a session runs and ends,
-read by --trace. The line of a capture is noted again once the
-destinations of it new to the project are known, with those, see
+read by --trace. The line of a capture, and that of the address of a
+filtered session, is noted again once the destinations reached from it
+that are new to the project are known, with those, see
 TracedSession.new.
 
 A record of Lines of the state directory, of every project (see
@@ -99,11 +100,12 @@ class TracedSession:
     aloud: bool = False
     # Of a capture, the destinations it reached that no session of the
     # project was noted to reach before, as the session ended (see
-    # newly_reached of digest.py): the digest of each, NEW_DIGEST bytes one
-    # after another, see new_digest. A fact once the session is over,
-    # which no later session changes. Empty when it reached none, of the
-    # first session of its project, and of one whose launcher ended before
-    # it could say.
+    # newly_reached of digest.py), and of the address of a filtered
+    # session, those the egress proxy let it through to from there: the
+    # digest of each, NEW_DIGEST bytes one after another, see new_digest.
+    # A fact once the session is over, which no later session changes.
+    # Empty when it reached none, of the first session of its project,
+    # and of one whose launcher ended before it could say.
     new: bytes = b""
 
     def reached_new(self) -> frozenset[bytes]:
@@ -186,7 +188,7 @@ class TracedSession:
             ended_early=moment(said.get("ended_early")),
             how_ended=how_ended,
             ended_with_session=moment(said.get("ended_with_session")),
-            new=_digests(said.get("new")) if capture else b"",
+            new=_digests(said.get("new")) if capture or ip else b"",
         )
 
 
@@ -218,26 +220,35 @@ def record_traced_session(host: Host, session: TracedSession) -> None:
 def read_traced_sessions(host: Host) -> list[TracedSession]:
     """Every session of the record, none when nothing was recorded yet,
     nor when it cannot be read, see Lines.unread. The line of a capture
-    noted again, with what it reached new (see TracedSession.new), stands
-    for the one before it, in its place: a capture is told of once."""
+    or of an address noted again, with what was reached new from it (see
+    TracedSession.new), stands for the one before it, in its place: each
+    is told of once."""
     sessions = [
         session
         for session in map(TracedSession.from_line, host.state.traced_sessions.read())
         if session
     ]
-    latest = {_captured(session): session for session in sessions if session.capture}
+    latest = {_noted_as(session): session for session in sessions}
     found = []
     for session in sessions:
-        told = latest.pop(_captured(session), None) if session.capture else session
+        told = latest.pop(_noted_as(session), None)
         if told is not None:
             found.append(told)
     return found
 
 
-def _captured(session: TracedSession) -> tuple[str, str, float, str]:
-    """What the line of a capture is the same capture's by: its session's
-    container, project and start, and the file."""
-    return (session.name, session.project, session.start, session.capture)
+def _noted_as(session: TracedSession) -> tuple[str, str, float, str, str, str]:
+    """What a line of the record is the same line noted again by: its
+    session's container, project and start, and the one thing it tells
+    of, its address, the file of its capture or that of its processes."""
+    return (
+        session.name,
+        session.project,
+        session.start,
+        session.ip,
+        session.capture,
+        session.processes,
+    )
 
 
 def recorded_sessions(host: Host, start: float, end: float) -> list[TracedSession]:

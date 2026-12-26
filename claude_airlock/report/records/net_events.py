@@ -49,6 +49,7 @@ from ...recording.procwatch import MOST_DESCRIPTORS
 from ...recording.procwatch.linked import MOST_IN_DIRECTORY, MOST_LINKED
 from ...recording.records import TracedSession, new_digest, read_traced_sessions
 from ...recording.started import stays_between
+from ...settings import EGRESS_PORT
 from ...state import TRACED_SESSIONS, LetGo
 from ..shown import (
     DROPPED,
@@ -67,7 +68,7 @@ from ..shown import (
 )
 from ..unicode_known import known_lower
 from .links import Links, links_of
-from .predicates import made_connection, opens_connection
+from .predicates import asked_for, made_connection, opens_connection, proxy_request
 from .recorded import Recorded, Traced
 
 # Of the command line of a process seen to run
@@ -111,28 +112,79 @@ def destination_key(transport: str, name: str | None, address: str, port: int) -
     return f"{transport} {known_lower(name or address)} {port}"
 
 
-def say_new(
-    events: Iterable[Event], new: Callable[[str], bool], said: set[str]
-) -> None:
-    """Say of each destination the events reach that is new to the
-    project, by what it is known by (see destination_key), that it is:
-    once, where it is first reached, said holding those said so far. A
+def through_proxy(port: object, filtered: bool) -> bool:
+    """Whether a connection of a session to a port goes to the egress
+    proxy: every one a session behind the filter (filtered) makes to the
+    proxy's port, the one thing its network lets it reach. Of any other
+    session that port is a place like any other, a proxy there is one of
+    its own choosing."""
+    return filtered and port == EGRESS_PORT
+
+
+def reached_key(event: Event, filtered: bool = False) -> str | None:
+    """What the destination an event of a session reaches is known by
+    (see destination_key), none for an event that reaches none. A
     destination is reached by a connection the session made, or what it
     sent another way, by the line it is counted by (see
     opens_connection): as it opened, or the one line of one that never
-    did."""
-    reaching = [
-        event for event in events if made_connection(event) and opens_connection(event)
-    ]
-    for event in sorted(reaching, key=lambda event: event.when):
-        fields = event.fields
-        key = destination_key(
+    did.
+
+    Behind the egress filter (filtered) every connection goes to the
+    proxy, whose own address is no destination. Where the session went
+    is what the proxy let it through to, by a request of its log, and
+    what a connection asked the proxy to connect it to: the connection
+    says so as it is made, the log only once a tunnel is over, and
+    whether it was let through. Either by the host and port asked for,
+    as a connection straight to that host by its name is known: a
+    project knows a place the same with the filter and without."""
+    fields = event.fields
+    if proxy_request(event):
+        if fields["denied"]:
+            return None
+        return destination_key("tcp", asked_for(fields), "", fields["port"])
+    if not (made_connection(event) and opens_connection(event)):
+        return None
+    if not through_proxy(fields["port"], filtered):
+        return destination_key(
             fields["transport"], fields["name"], fields["address"], fields["port"]
         )
+    _, named, port = fields.get("asked", "").rpartition(":")
+    if not named or not (port.isascii() and port.isdigit()):
+        return None
+    return destination_key("tcp", asked_for({"url": fields["asked"]}), "", int(port))
+
+
+def say_new(
+    events: Iterable[Event],
+    new: Callable[[str], bool],
+    said: set[str],
+    filtered: bool = False,
+) -> None:
+    """Say of each destination the events of a session reach that is new
+    to the project, by what it is known by (see reached_key, filtered as
+    there), that it is: once, where it is first reached, said holding
+    those said so far."""
+    reaching = [
+        (key, event)
+        for event in events
+        if (key := reached_key(event, filtered)) is not None
+    ]
+    for key, event in sorted(reaching, key=lambda found: found[1].when):
         if key not in said and new(key):
             said.add(key)
-            fields["new"] = True
+            event.fields["new"] = True
             event.notes.append(NEW)
+
+
+def _say_noted_new(
+    events: list[Event], session: TracedSession, said: set[str], filtered: bool
+) -> None:
+    """Say new the destinations the events reach that the line of the
+    record they were read by notes so (see TracedSession.new), as say_new
+    says them: what --trace --follow says as they come."""
+    new = session.reached_new()
+    if new:
+        say_new(events, lambda key: new_digest(key) in new, said, filtered)
 
 
 def _proxy_summary(
@@ -221,12 +273,20 @@ def _proxy_requests(recorded: Recorded) -> tuple[list[str], list[Event]]:
     (see name_container)."""
     if recorded.requests is None:
         return ["  the egress proxy's log cannot be read"], []
-    requests, events = [], []
+    requests = []
+    # Those of each address a session asked from, a line of the record
+    told: dict[TracedSession, list[Event]] = {}
     for request, by in recorded.requests:
         event = proxy_event(request)
         name_container([event], by.name, recorded.several)
         requests.append(request)
-        events.append(event)
+        told.setdefault(by, []).append(event)
+    # Once a session, which asks from an address of IPv6 too where the
+    # daemon gives its networks those
+    said: dict[str, set[str]] = {}
+    for by, asked in told.items():
+        _say_noted_new(asked, by, said.setdefault(by.name, set()), filtered=True)
+    events = [event for asked in told.values() for event in asked]
     lines = _proxy_summary(requests, recorded.filtered)
     begins = recorded.log_begins
     if begins is not None:
@@ -1264,10 +1324,7 @@ def _captured_connections(
             gone = f"is NOT READ, the trace is {found.unread}"
         return [heading, f"  its capture {gone}", *recorders], []
     events = capture_events(capture, verbose, links=found.links)
-    # As its line notes them, which --trace --follow says as they come
-    new = session.reached_new()
-    if new:
-        say_new(events, lambda key: new_digest(key) in new, set())
+    _say_noted_new(events, session, set(), recorded.behind_filter(session))
     record = recorded.processes_of(session)
     if record:
         name_processes(events, record)

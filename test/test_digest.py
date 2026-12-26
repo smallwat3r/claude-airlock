@@ -341,6 +341,49 @@ class DigestTest(LauncherTest):
             " that reaches them has them said again"
         )
 
+    def test_where_the_proxy_let_a_filtered_session_through_to_is_new(self):
+        # Behind the egress filter every connection goes to the proxy, which
+        # is no place: where the session went is what the proxy let it
+        # through to, known as a session without the filter knows it
+        self.session(*self.known())
+        now = time.time()
+        filtered = records.TracedSession(
+            "claude-proj", str(self.project), now - 60, ip="172.20.0.5"
+        )
+        records.record_traced_session(self.host, filtered)
+
+        def asked(url: str, denied: bool = False) -> egress_log.ProxyRequest:
+            return egress_log.ProxyRequest(
+                now - 9, 1.0, "172.20.0.5", denied, "CONNECT", url, 0, 500
+            )
+
+        recorded = self.recorded(filtered)
+        requests = [
+            asked("known.test:443"),
+            asked("paste.test:443"),
+            asked("paste.test:443"),
+            asked("evil.test:443", denied=True),
+        ]
+        recorded.__dict__["requests"] = [(request, filtered) for request in requests]
+        recorded.__dict__["proxy_log"] = None
+        assert digest._network_lines(self.host, recorded) == [
+            "reached for the first time from this project:",
+            "  proxy/https paste.test:443",
+        ]
+        # Noted with the line of its address, for its trace to say
+        (noted,) = (line for line in records.read_traced_sessions(self.host) if line.ip)
+        assert noted.reached_new() == {records.new_digest("tcp paste.test 443")}
+        # And known from then on, to a session without the filter too
+        straight = [
+            (dns_response("paste.test", "203.0.113.9"), False),
+            (tcp("203.0.113.9", 443), True),
+        ]
+        assert HEADING not in self.session(*straight)
+        # A log that cannot be read says nothing of where it went
+        unread = self.recorded(filtered)
+        unread.__dict__["requests"] = None
+        assert digest._network_lines(self.host, unread) == []
+
     def test_what_a_session_reached_new_is_noted_with_its_capture_line(self):
         # Long names, as many as a session likes
         found = {

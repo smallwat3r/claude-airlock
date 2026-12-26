@@ -1052,6 +1052,49 @@ class FollowNetworkTest(LauncherTest):
         assert any(call[0] == "ps" for call in calls)
         assert not [call for call in calls if call[0] in ("exec", "cp", "logs")]
 
+    def test_a_host_the_proxy_let_a_session_through_to_is_new_as_it_is_logged(self):
+        # As the dashboard follows a filtered session, with no capture
+        # read: where it went is what the proxy let it through to
+        mine = "172.20.0.5"
+        session = {"name": "claude-proj", "project": str(self.project), "ip": mine}
+        self.state.mkdir(parents=True)
+        (self.state / "net-sessions.jsonl").write_text(
+            json.dumps({**session, "start": self.now}) + "\n"
+        )
+        known = net_events.destination_key("tcp", "good.test", "", 443)
+        reached = Path(self.host.state.destinations.path)
+        reached.parent.mkdir(parents=True, exist_ok=True)
+        reached.write_text(json.dumps({known: 1}))
+        log = self.work / "access.log"
+        log.write_text("")
+        mounted = dataclasses.replace(self.host, egress_log=str(log))
+        follower = follow.Follower(mounted, verbose=True, into_sidecars=False)
+        with mock.patch.dict(
+            os.environ, {"FAKE_PS": "claude-proj\nclaude-egress-proxy"}
+        ):
+            follower.poll()
+            asked = (
+                ("TCP_TUNNEL/200", "good.test:443"),
+                ("TCP_DENIED/403", "evil.test:443"),
+                ("TCP_TUNNEL/200", "paste.test:443"),
+                ("TCP_TUNNEL/200", "paste.test:443"),
+            )
+            with open(log, "a") as logged:
+                for later, (said, url) in enumerate(asked):
+                    line = f"{self.now + later:.3f} 0 {mine} {said} 50 CONNECT {url}"
+                    logged.write(f"{line} - -\n")
+            new = [
+                (event.fields["url"], net_events.NEW in event.notes)
+                for _, event in follower.poll().events
+                if event.kind is Kind.NET
+            ]
+        assert new == [
+            ("good.test:443", False),
+            ("evil.test:443", False),
+            ("paste.test:443", True),
+            ("paste.test:443", False),
+        ]
+
     def test_sessions_followed_together_are_told_apart_by_container(self):
         mine, other = "172.20.0.5", "172.20.0.9"
         sessions = [
@@ -1146,6 +1189,31 @@ class FollowNetworkTest(LauncherTest):
         note_start(self.host, "claude-new", start)
         network.poll_notes(follow.Round())
         assert hosts()["claude-new"] == {gateway}
+
+    def test_a_capture_is_told_its_session_is_filtered_by_its_start(self):
+        # Before anything of the session is shown of its capture: by its
+        # address that is known only once the session is up, and what it
+        # asked the proxy for would be told as the proxy's own address
+        filtered = Start.of(
+            Settings(net_filter=True), DOCKERS_OWN, "", [], ssh_agent=False
+        )
+        note_start(self.host, "claude-proj", filtered)
+        network = follow.Follower(self.host, verbose=False).network
+        # A note is of the thousandth of a second it was added in
+        time.sleep(0.002)
+        sidecars = [
+            (capture_module.CaptureSidecar.name_for(name), self.now)
+            for name in ("claude-proj", "claude-new")
+        ]
+        network._follow_captures(sidecars, follow.Round())
+
+        def behind() -> dict[str, bool]:
+            return {tail.session: tail.filtered for tail in network._captures.values()}
+
+        assert behind() == {"claude-proj": True, "claude-new": False}
+        note_start(self.host, "claude-new", filtered)
+        network.poll_notes(follow.Round())
+        assert behind() == {"claude-proj": True, "claude-new": True}
 
     def watched(self, *lines: dict) -> str:
         """The watcher of the session next to its capture, which says
@@ -1814,6 +1882,34 @@ class CaptureTailTest:
             "tcp/proxy 172.20.0.2:3128  asked for good.test:443  opened"
         ]
 
+    def test_what_a_filtered_session_asks_the_proxy_for_is_new_not_the_proxy(self):
+        now = time.time() - 5
+        proxy = "172.20.0.2"
+        known = frozenset({net_events.destination_key("tcp", "good.test", "", 443)})
+
+        def asked(tail: tails.CaptureTail, host: str) -> Event:
+            """The line of a connection that asks the proxy for a host,
+            as it opened."""
+            ask = f"CONNECT {host}:443 HTTP/1.1\r\n\r\n".encode()
+            (opened,) = self.fed(
+                tail,
+                [
+                    (now, tcp(proxy, 3128, sequence=100), True),
+                    (now, answer(proxy, 3128, sequence=500), False),
+                    (now + 0.01, tcp(proxy, 3128, 0x18, ask, sequence=101), True),
+                ],
+            )
+            return opened
+
+        # Behind the filter, what it asked for, as a session without the
+        # filter knows that host
+        assert asked(self.tail(known=known, filtered=True), "good.test").notes == []
+        new = asked(self.tail(known=known, filtered=True), "paste.test")
+        assert new.notes == [net_events.NEW]
+        # The proxy of a session without the filter is a place of its own
+        own = asked(self.tail(known=known), "good.test")
+        assert own.notes == [net_events.NEW]
+
     def test_a_connection_that_is_still_open_says_how_far_it_has_got(self):
         tail = self.tail()
         step = tails.PROGRESS_STEP
@@ -2003,7 +2099,7 @@ class CaptureTailTest:
             addresses.return_value = {}
             follower.network.look(follow.Round(), first=True)
             (tail,) = follower.network._captures.values()
-            assert (tail.filtered, tail._known) == (False, known[0])
+            assert (tail.filtered, tail.new.known) == (False, known[0])
             addresses.return_value = {"172.20.0.5": "claude-proj"}
             follower.network.look(follow.Round(), first=False)
             assert tail.filtered
@@ -2012,7 +2108,7 @@ class CaptureTailTest:
             sidecar[0] = ("claude-proj.capture", 9.0)
             follower.network.look(follow.Round(), first=False)
             later = follower.network._captures[sidecar[0]]
-            assert later._known == known[1]
+            assert later.new.known == known[1]
 
     def test_a_capture_that_ended_is_let_go_of_after_a_last_look(self, tmp_path: Path):
         host = mock.Mock(project_dir="/proj", claude_dir="/proj/.claude")

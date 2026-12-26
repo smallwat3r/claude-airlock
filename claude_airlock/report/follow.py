@@ -28,11 +28,13 @@ so the proxy's line shows then, at the time it began.
 
 Some things are only said of a session that runs. A destination no
 session of the project was noted to reach before is NEW, by the record
-the digest of a session keeps (see digest.py). A connection that is still
-open says how much it has carried each time that is 16 MB more, no more
-often than every ten seconds. And what the sessions did on the network
-since it was last asked is summed, for a chat to say after each turn (see
-Traffic of tails.py, where each record has the tail that reads it).
+the digest of a session keeps (see digest.py): behind the egress filter
+what a connection asked the proxy for, as it is made, or the proxy's log
+where no capture is read. A connection that is still open says how much
+it has carried each time that is 16 MB more, no more often than every
+ten seconds. And what the sessions did on the network since it was last
+asked is summed, for a chat to say after each turn (see Traffic of
+tails.py, where each record has the tail that reads it).
 
 Of what the latest transcript held before the following began, the last
 few events are shown, and no more than its end is read for them (see
@@ -60,7 +62,7 @@ import itertools
 import os
 import sys
 import time
-from collections.abc import Callable, Collection, Sequence, Sized
+from collections.abc import Callable, Collection, Iterable, Sequence, Sized
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -79,7 +81,7 @@ from ..projects import (
     transcript_files,
 )
 from ..recording.net.capture import CaptureSidecar, parts_cut_short
-from ..recording.net.model_api import ANTHROPIC_ONLY, ModelPlaces
+from ..recording.net.model_api import ModelPlaces
 from ..recording.net.pcap import FIRST_PART
 from ..recording.proc.host_health import running_health
 from ..recording.proc.processes import ProcessRecord, Watcher, aloud_path
@@ -118,6 +120,7 @@ from .tails import (
     CaptureTail,
     HealthSource,
     HealthTail,
+    NewPlaces,
     ProcessTail,
     ProxyTail,
     RecordTail,
@@ -839,6 +842,10 @@ class NetworkFollower:
         # The requests the egress filter refused since it was last
         # asked, see traffic
         self._denied = 0
+        # What says the destinations new to the project of each filtered
+        # session followed without a capture, by its container: see
+        # _say_new
+        self._uncaptured: dict[str, NewPlaces] = {}
         self._proxy = ProxyTail(host.egress_log)
         # Of the project's filtered sessions that are running, with the
         # name of the container each is of
@@ -858,6 +865,9 @@ class NetworkFollower:
         # the Docker socket, and what a chat found changed in what Claude
         # Code says
         self._noted = NewlyNoted(host, container)
+        # What of it was taken ahead of a read of the network, until
+        # poll_notes gives it, see _take_notes
+        self._taken: list[Event] = []
         # What the connections of the captures are numbered by, all of
         # them by one count: a number is used once in what is shown, see
         # links.py
@@ -878,6 +888,7 @@ class NetworkFollower:
         wait as long again. What is read without docker, of the watchers
         and of the records of sessions, is read at every look, and has
         the network read at the next once something comes of it."""
+        self._take_notes()
         if not self._into_sidecars:
             self._paced_listing(found)
             return
@@ -1018,12 +1029,11 @@ class NetworkFollower:
             if (sidecar, started) not in self._captures:
                 self._known = known_destinations(self._host)
                 tail = CaptureTail(
-                    sidecar,
-                    self._verbose,
-                    self._known,
-                    numbers=self._numbers,
-                    places=_noted_places(self._host, sidecar),
+                    sidecar, self._verbose, self._known, numbers=self._numbers
                 )
+                stay = running_stay(self._host, tail.session)
+                if stay is not None:
+                    _as_started(tail, stay.filtered, stay.model_hosts)
                 self._captures[(sidecar, started)] = tail
                 # No call from before it was started runs in it
                 self._timeline.began(tail.session, started)
@@ -1039,8 +1049,8 @@ class NetworkFollower:
             # the copy once it is made
             self._ending[key] = now + LAST_LOOK_WAIT
         self._last_looks(found, now)
-        # Which of them are behind the egress filter is known once their
-        # session is up, which is after its capture is
+        # Which of them are behind the egress filter, of one whose start
+        # did not say: by its address, known once the session is up
         filtered = set(self._addresses.values())
         for tail in self._captures.values():
             tail.filtered = tail.filtered or tail.session in filtered
@@ -1227,9 +1237,33 @@ class NetworkFollower:
                 lambda: self._proxy.poll(addresses, several), []
             )
             self._denied += sum(bool(event.fields["denied"]) for event in requests)
+            self._say_new(requests)
             found.events += [(None, event) for event in requests]
         self._poll_health(several, found)
         return took
+
+    def _say_new(self, requests: list[Event]) -> None:
+        """Say which of the hosts the egress proxy let the sessions
+        through to are new to the project, see NewPlaces: by that of a
+        session's capture where one is followed, for what its capture
+        and the proxy's log both tell of to be said once. Of a session
+        followed without one, by one of its own, made as the proxy first
+        logs a request of it and kept while its address is."""
+        running = set(self._addresses.values())
+        self._uncaptured = {
+            session: new
+            for session, new in self._uncaptured.items()
+            if session in running
+        }
+        captured = {tail.session: tail.new for tail in self._captures.values()}
+        for event in requests:
+            session = str(event.fields["container"])
+            new = captured.get(session) or self._uncaptured.get(session)
+            if new is None:
+                new = self._uncaptured[session] = NewPlaces(
+                    known_destinations(self._host)
+                )
+            new.say([event], filtered=True)
 
     def _poll_processes(self, several: bool, found: Round) -> dict[str, ProcessRecord]:
         """What was said of the processes of the sessions since the last
@@ -1302,19 +1336,31 @@ class NetworkFollower:
                     )
                 )
 
-    def poll_notes(self, found: Round) -> None:
-        """What the launchers of the project's sessions noted since the
-        last time: the starts, the uses of the doors, the changes chats
-        found and the requests to the model, each of those with where
-        the capture of its session saw it go."""
+    def _take_notes(self) -> None:
+        """Take what the launchers of the project's sessions noted since
+        the last time, kept for poll_notes to give, and tell each capture
+        how its session was started, see _as_started. Ahead of each read
+        of the network: a start is noted before anything of its session
+        is in the capture, so is told before that is shown."""
         noted = self._noted.poll()
         captures = {tail.session: tail for tail in self._captures.values()}
         for event in noted:
             tail = captures.get(str(event.fields.get("container")))
             if event.kind is Kind.STARTED and tail:
-                # Noted after its capture was started, see _noted_places
-                hosts = Start.from_note(event.fields).model_hosts
-                tail.places = ModelPlaces(frozenset(hosts))
+                start = Start.from_note(event.fields)
+                _as_started(tail, start.net_filter, start.model_hosts)
+        self._taken += noted
+
+    def poll_notes(self, found: Round) -> None:
+        """What the launchers of the project's sessions noted since the
+        last time: the starts, the uses of the doors, the changes chats
+        found and the requests to the model, each of those with where
+        the capture of its session saw it go."""
+        self._take_notes()
+        noted, self._taken = self._taken, []
+        captures = {tail.session: tail for tail in self._captures.values()}
+        for event in noted:
+            tail = captures.get(str(event.fields.get("container")))
             if event.kind is Kind.REQUEST and tail:
                 tail.wire.place(event, tail.seen)
         found.events += [(None, event) for event in noted]
@@ -1330,14 +1376,17 @@ class NetworkFollower:
         return summed
 
 
-def _noted_places(host: Host, sidecar: str) -> ModelPlaces:
-    """Where the model's API of the session a capture sidecar is of is
-    besides Anthropic's own, by the hosts its start noted (see
-    Recorded.places): Anthropic's alone until that is noted, which is
-    after its capture is started, and before anything of the session's
-    is in it. Taken from the note as it comes, see poll_notes."""
-    stay = running_stay(host, CaptureSidecar.session_of(sidecar))
-    return ANTHROPIC_ONLY if stay is None else ModelPlaces(frozenset(stay.model_hosts))
+def _as_started(tail: CaptureTail, filtered: bool, model_hosts: Iterable[str]) -> None:
+    """Tell the capture of a session how the session was started, as its
+    start noted: whether behind the egress filter, where its connections
+    all go to the proxy, and where its model's API is besides Anthropic's
+    own, by the hosts of its base URLs (see Recorded.places). The start
+    is noted after the capture is started and before anything of the
+    session's is in it: told as the capture begins to be followed where
+    it is noted by then, else from the note as it comes, ahead of the
+    next read of the capture."""
+    tail.filtered = tail.filtered or filtered
+    tail.places = ModelPlaces(frozenset(model_hosts))
 
 
 def _cut_short(tail: CaptureTail) -> str:

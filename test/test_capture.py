@@ -53,6 +53,7 @@ from packets import (
 from claude_airlock import cli, errors, launcher, settings, state
 from claude_airlock.action import Action
 from claude_airlock.dashboard.host.maker_start import Maker
+from claude_airlock.events import Event
 from claude_airlock.recording import records, sidecar, started
 from claude_airlock.recording.net import address, egress_log, payloads, pcap
 from claude_airlock.recording.net import capture as capture_module
@@ -3186,24 +3187,89 @@ class CaptureSessionTest(LauncherTest):
         assert records.TracedSession.from_line(noted.as_line()) == noted
         assert noted.reached_new() == set(map(records.new_digest, reached))
         # What is not a whole number of digests in hex is none, the line is
-        # read all the same, as is one of no capture
+        # read all the same
         for said in ("zz", "ab" * (records.NEW_DIGEST + 1), 7, reached):
             kept = records.TracedSession.from_line(line | {"new": said})
             assert kept is not None
             assert kept.new == b""
+        # The line of the address of a filtered session notes what the
+        # proxy let it through to from there, one of processes nothing
         filtered = {"name": "a", "project": "/p", "start": 5, "ip": "10.0.0.1"}
         kept = records.TracedSession.from_line(filtered | {"new": noted.new.hex()})
         assert kept is not None
+        assert kept.reached_new() == noted.reached_new()
+        ran = {"name": "a", "project": "/p", "start": 5, "end": 9, "processes": "a"}
+        kept = records.TracedSession.from_line(ran | {"new": noted.new.hex()})
+        assert kept is not None
         assert kept.new == b""
 
-    def test_a_captures_line_noted_again_stands_for_the_one_before(self):
+    def test_a_line_noted_again_stands_for_the_one_before(self):
         host = settings.detect_host({"HOME": str(self.home)})
         first = records.TracedSession("a", "/p", 5.0, capture="a.pcap", end=9.0)
         between = records.TracedSession("b", "/p", 6.0, ip="10.0.0.1")
+        other = records.TracedSession("b", "/p", 6.0, ip="fd00::5")
         noted = first.noting_new(["tcp a.test 443"])
-        for line in (first, between, noted):
+        asked = between.noting_new(["tcp b.test 443"])
+        for line in (first, between, other, noted, asked):
             records.record_traced_session(host, line)
-        assert records.read_traced_sessions(host) == [noted, between]
+        assert records.read_traced_sessions(host) == [noted, asked, other]
+
+    def test_a_place_is_known_alike_behind_the_filter_and_without(self):
+        # Behind the egress filter every connection goes to the proxy:
+        # where a session went is what it asked the proxy for, known as a
+        # connection straight to that host is, and the proxy is no place
+        proxy = "172.20.0.2"
+        ask = b"CONNECT Paste.test:443 HTTP/1.1\r\nHost: Paste.test:443\r\n\r\n"
+        tunnel = [
+            (10.0, tcp(proxy, settings.EGRESS_PORT, sequence=1000), True),
+            (
+                10.1,
+                answer(proxy, settings.EGRESS_PORT, sequence=5000, acknowledged=1001),
+                False,
+            ),
+            (10.2, tcp(proxy, settings.EGRESS_PORT, 0x18, ask, 1001, 5001), True),
+        ]
+        silent = [(11.0, tcp(proxy, settings.EGRESS_PORT), True)]
+        straight = [
+            (9.0, dns_response("paste.test", "203.0.113.9"), False),
+            (10.0, tcp("203.0.113.9", 443), True),
+        ]
+
+        def reached(frames: list, filtered: bool) -> list[str | None]:
+            made = net_events.capture_events(read_parts(frames), verbose=False)
+            return [net_events.reached_key(event, filtered) for event in made]
+
+        place = net_events.destination_key("tcp", "paste.test", "203.0.113.9", 443)
+        assert reached(straight, filtered=False) == [place]
+        # As it opened, not by what became of it
+        assert reached(tunnel, filtered=True) == [place, None]
+        assert reached(silent, filtered=True) == [None]
+        # A proxy a session without the filter chose is a place like any
+        assert reached(tunnel, filtered=False) == [
+            net_events.destination_key("tcp", None, proxy, settings.EGRESS_PORT),
+            None,
+        ]
+
+        def logged(url: str, denied: bool = False) -> Event:
+            request = egress_log.ProxyRequest(
+                12.0, 1.0, "172.20.0.5", denied, "CONNECT", url, 500, 100
+            )
+            return net_events.proxy_event(request)
+
+        let_through, refused = logged("paste.test:443"), logged("evil.test:443", True)
+        assert net_events.reached_key(let_through, filtered=True) == place
+        assert net_events.reached_key(refused, filtered=True) is None
+        # Said new once of all that tells of it, where it was first reached
+        (opened, left), said = (
+            net_events.capture_events(read_parts(tunnel), False),
+            set(),
+        )
+        net_events.say_new(
+            [let_through, refused, opened, left], lambda key: True, said, filtered=True
+        )
+        assert said == {place}
+        assert opened.notes[-1] == net_events.NEW
+        assert not any("new" in other.fields for other in (let_through, refused, left))
 
     def trace(self, *args: str) -> str:
         self.captured()

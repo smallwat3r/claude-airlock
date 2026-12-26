@@ -21,7 +21,7 @@ from pathlib import Path
 import pyte
 import pytest
 import transcribed
-from harness import LAUNCHER, LauncherTest, prompts_at
+from harness import LAUNCHER, LauncherTest, Result, prompts_at
 from transcribed import events, overview, prompt
 
 from claude_airlock import files, projects, settings
@@ -2167,6 +2167,19 @@ class NetworkTraceTest(LauncherTest):
         assert len(rotations) == 1
         assert "-gt 10485760" in rotations[0][-1]
 
+    def test_a_host_new_to_the_project_is_new_on_the_line_of_the_proxy(self):
+        # As the end of the session noted it with the line of its address:
+        # where a filtered session went is what the proxy let it through
+        # to, its own address is no place
+        (address,) = records.read_traced_sessions(self.host)
+        reached = ["tcp good.test 443", "tcp evil.test 443"]
+        records.record_traced_session(self.host, address.noting_new(reached))
+        new = [line for line in self.trace().splitlines() if "NEW for this" in line]
+        assert len(new) == 1
+        assert "CONNECT good.test:443 allowed" in new[0]
+        events = map(json.loads, self.trace("--json").splitlines())
+        assert [e["url"] for e in events if e.get("new")] == ["good.test:443"]
+
     def test_an_open_session_records_no_address(self):
         self.launch(FAKE_IP="172.20.0.6")
         sessions = (self.state / "net-sessions.jsonl").read_text()
@@ -2297,9 +2310,29 @@ class NetworkTraceTest(LauncherTest):
                 ("api.anthropic.com:443", 90_000_000),
             ]
         )
-        assert "sent 17 MB to up.test:443 through the egress filter" in ended.stderr
-        assert "small.test" not in ended.stderr
-        assert "anthropic" not in ended.stderr
+        assert self.sent_said(ended) == [
+            "sent 17 MB to up.test:443 through the egress filter",
+            (
+                "sent 19 MB in all to 2 destinations through the egress filter,"
+                " elsewhere than the model's API"
+            ),
+        ]
+        # Each host it was let through to is new to the project, those
+        # it sent the most to first, and the proxy is none of them
+        new = ended.stderr.partition("reached for the first time from this project:")
+        assert [line.strip() for line in new[2].splitlines()[1:4]] == [
+            "proxy/https api.anthropic.com:443",
+            "proxy/https up.test:443",
+            "proxy/https small.test:443",
+        ]
+        assert "172.20.0." not in ended.stderr
+
+    @staticmethod
+    def sent_said(ended: Result) -> list[str]:
+        """Of what is said as a session ends, the lines of what it sent
+        a lot to."""
+        said = (line.strip() for line in ended.stderr.splitlines())
+        return [line for line in said if line.startswith("sent ")]
 
     def last_start(self) -> dict:
         """The note of the start of the latest session."""
@@ -2317,8 +2350,9 @@ class NetworkTraceTest(LauncherTest):
         # CLAUDE_AIRLOCK_RW_CONFIG=1 or settings in dotfiles it is given
         ended = self.sent_through_filter(sent, "https://up.test/v1")
         assert ended.status == 0, ended.stderr
-        assert "sent 11 MB to up.test:443 through the egress filter" in ended.stderr
-        assert "gw.test" not in ended.stderr
+        assert self.sent_said(ended) == [
+            "sent 11 MB to up.test:443 through the egress filter"
+        ]
         assert self.last_start()["model_hosts"] == ["gw.test"]
         # Not taken where a session can write the settings
         settings.write_text(json.dumps(gateway))

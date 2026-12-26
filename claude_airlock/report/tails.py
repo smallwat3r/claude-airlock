@@ -471,13 +471,35 @@ def _read_from(file: Path, offset: int) -> bytes:
         return b""
 
 
+class NewPlaces:
+    """Says which destinations a followed session reaches are new to its
+    project, each once of all that tells of it: behind the egress filter
+    its capture and the proxy's log each have a line of the same reach.
+    By the destinations the project was noted to reach when the session
+    began to be followed (known), none for a project with no record of
+    them yet: all of them would be new."""
+
+    def __init__(self, known: frozenset[str] | None) -> None:
+        self.known = known
+        self._said: set[str] = set()
+
+    def say(self, events: list[Event], filtered: bool) -> None:
+        """Say them of what events of the session reach, as a trace says
+        them once the session is over (see say_new): filtered, of a
+        session behind the egress filter."""
+        known = self.known
+        if known is not None:
+            say_new(events, lambda key: key not in known, self._said, filtered)
+
+
 class CaptureTail:
     """The capture of a running session, read as it grows. With known,
     the destinations its project was noted to reach, for the ones that
-    are new to be said, with filtered, whether the session is behind
-    the egress filter, and with numbers, the count its connections are
-    numbered by when other captures are too, see links.py. With places,
-    where the model's API is besides Anthropic's own, see ModelPlaces."""
+    are new to be said (see NewPlaces), with filtered, whether the
+    session is behind the egress filter, and with numbers, the count its
+    connections are numbered by when other captures are too, see
+    links.py. With places, where the model's API is besides Anthropic's
+    own, see ModelPlaces."""
 
     def __init__(
         self,
@@ -517,9 +539,8 @@ class CaptureTail:
         # Of each connection said to be still open, how much it had
         # carried each way then, and when that was
         self._progress: dict[int, tuple[int, int, float]] = {}
-        # The destinations known, and those said to be new
-        self._known = known
-        self._new: set[str] = set()
+        # What says the destinations it reaches that are new
+        self.new = NewPlaces(known)
         # How much there was when what the session did was last summed
         self._summed = Summed()
         self._said_cut_short = False
@@ -605,7 +626,7 @@ class CaptureTail:
             self.capture, self._verbose, self._shown, upto, self.links
         )
         self._shown, self._read = upto, self.capture.marks()
-        self._say_new(events)
+        self.new.say(events, self.filtered)
         return [
             *events,
             *self._uploads_over(over),
@@ -650,16 +671,6 @@ class CaptureTail:
             noticed=noticed,
             unnoticed=unnoticed,
         )
-
-    def _say_new(self, events: list[Event]) -> None:
-        """Say of each destination that is reached, and that no session
-        of the project was noted to reach before, that it is new: once,
-        where it is first reached, as a trace says it once the session is
-        over (see say_new). Nothing when the project has no record of
-        them yet, all of them would be."""
-        known = self._known
-        if known is not None:
-            say_new(events, lambda key: key not in known, self._new)
 
     def _uploads_over(self, over: bool = False) -> list[Event]:
         """The uploads that are over since the last time, to the model's

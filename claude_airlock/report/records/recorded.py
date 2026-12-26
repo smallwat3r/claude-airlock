@@ -282,6 +282,17 @@ class Recorded:
         each did has to say which it is of."""
         return len({session.name for session in self.sessions}) > 1
 
+    def behind_filter(self, session: TracedSession) -> bool:
+        """Whether a session ran behind the egress filter, by any line
+        of the record of it, that of its capture for one: its container
+        had an address noted while it ran, see filtered."""
+        return any(
+            noted.name == session.name
+            and noted.start <= session.until
+            and noted.until >= session.start
+            for noted in self.filtered
+        )
+
     def processes_of(self, session: TracedSession) -> ProcessRecord | None:
         """The record of the processes of a session, none when there is
         no such record or it is no longer kept: the one of the same

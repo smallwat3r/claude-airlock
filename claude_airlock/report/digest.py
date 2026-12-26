@@ -16,8 +16,10 @@ destinations are all new.
 A destination is known by its name where it has one, addresses change too
 often to go by. The name is what the session looked up or asked for, so a
 session that wants to pass for a known name can: this is a prompt to look,
-the trace has the address. What was sent is summed by host, and in all
-(see _Hosts): a session chooses how it splits what it sends.
+the trace has the address. Behind the egress filter a destination is what
+the proxy let the session through to, the host and port asked of it, known
+as a connection straight to that host is. What was sent is summed by host,
+and in all (see _Hosts): a session chooses how it splits what it sends.
 
 Of each kind of thing a few are named, each cut, then how many more:
 what is named first is ranked so far as the session does not choose it,
@@ -64,7 +66,7 @@ from ..recording.transcripts.copies import (
     removed_since,
     unread_why,
 )
-from ..settings import EGRESS_PORT, Host
+from ..settings import Host
 from ..state import DESTINATIONS_BYTES, Unread
 from .brief import shortened
 from .records.net_events import (
@@ -72,13 +74,16 @@ from .records.net_events import (
     capture_recorders,
     destination_key,
     opened_files,
+    proxy_event,
     reached_from,
+    reached_key,
     slowed,
+    through_proxy,
 )
 from .records.noted import noted_events
 from .records.recorded import Recorded, Traced
 from .records.wire import BY_LOOKUP, on_the_wire
-from .shown import LOG_SHORT, reached, sidecar_ended, silence, size
+from .shown import LOG_SHORT, over, reached, sidecar_ended, silence, size
 from .transcripts.calls import (
     outside_sandbox_calls,
     secrets_called,
@@ -185,16 +190,19 @@ def _sent_more(connection: Connection) -> bool:
     return connection.uncounted[0]
 
 
-def _destinations(capture: Capture) -> dict[str, Reach]:
+def _destinations(capture: Capture, filtered: bool) -> dict[str, Reach]:
     """Each destination of a capture as it is known by, in the order it
     was first reached, with how it is shown and what it is ranked by: of
-    the connections that stand out and the lookups that do."""
+    the connections that stand out and the lookups that do. Not the
+    egress proxy of a session behind the filter (filtered): where that
+    one went is the proxy's log to say, see _let_through."""
     found: dict[str, Reach] = {}
     noticed = {id(connection) for _, _, connection in capture.noticed}
     looked_up = {known_lower(lookup.name) for _, lookup in capture.dns.flagged}
     reaches = [
         (c.address, c.port, "tcp", c.when, _sent(c), id(c) in noticed)
         for c in capture.connections
+        if not through_proxy(c.port, filtered)
     ]
     reaches += [
         (f.address, f.port, f.transport, f.when, f.sent, False) for f in capture.flows
@@ -209,6 +217,34 @@ def _destinations(capture: Capture) -> dict[str, Reach]:
         reach.flagged |= stands_out or known_lower(name or "") in looked_up
         reach.sent += sent
     return found
+
+
+def _let_through(recorded: Recorded) -> dict[TracedSession, dict[str, Reach]]:
+    """Each destination the egress proxy let filtered sessions through
+    to, as it is known by (see reached_key), in the order it was first
+    asked for, by the line of the record of the address it was asked
+    from: where a session behind the filter went, whose connections all
+    go to the proxy. None where the proxy's log cannot be read."""
+    found: dict[TracedSession, dict[str, Reach]] = {}
+    for request, by in recorded.requests or ():
+        key = reached_key(proxy_event(request), filtered=True)
+        if key is None:
+            continue
+        shown = flat(f"{over('proxy', request.port)} {request.host}:{request.port}")
+        asked = found.setdefault(by, {})
+        reach = asked.setdefault(key, Reach(shown, name=known_lower(request.host)))
+        reach.sent += request.sent or 0
+    return found
+
+
+def _add_reached(found: dict[str, Reach], there: dict[str, Reach]) -> None:
+    """Add the destinations one record reached to those found so far, a
+    destination of both as one."""
+    for key, reach in there.items():
+        had = found.setdefault(key, reach)
+        if had is not reach:
+            had.flagged |= reach.flagged
+            had.sent += reach.sent
 
 
 def _noted_earlier(host: Host) -> dict | None:
@@ -364,7 +400,7 @@ def _uploads(
     looked_up = {} if filtered else places.looked_up(capture.dns.answered)
     by_lookup = _Hosts()
     for connection in capture.connections:
-        behind_proxy = filtered and connection.port == EGRESS_PORT
+        behind_proxy = through_proxy(connection.port, filtered)
         if not behind_proxy and not is_model_api(connection.address):
             address, port, when = connection.address, connection.port, connection.when
             named = looked_up.get(address)
@@ -514,14 +550,17 @@ def _capture_lines(
 def _network_lines(host: Host, recorded: Recorded) -> list[str]:
     """What the captures and the process records of a session's
     containers give, ahead of them where it went that no session of the
-    project had gone before. Of one whose line of the record names a
-    capture or a record of processes that cannot be read, that: what
-    the session did there is not told. A capture that was lost is said
-    as it is copied out, see CaptureSidecar.not_copied."""
+    project had gone before: by its captures, and behind the egress
+    filter by what the proxy let it through to. Of one whose line of
+    the record names a capture or a record of processes that cannot be
+    read, that: what the session did there is not told. A capture that
+    was lost is said as it is copied out, see CaptureSidecar.not_copied."""
     lines: list[str] = []
     found: dict[str, Reach] = {}
-    # Each capture's line, with the destinations of that capture
-    captured: list[tuple[TracedSession, list[str]]] = []
+    # Each line of the record that tells where the session went, of a
+    # capture or of an address the proxy was asked from, with the
+    # destinations reached by it
+    reached_by: list[tuple[TracedSession, list[str]]] = []
     filtered = bool(recorded.filtered)
     for kept in recorded.traced:
         session = kept.session
@@ -530,36 +569,37 @@ def _network_lines(host: Host, recorded: Recorded) -> list[str]:
         elif session.processes:
             lines.append(UNREAD_RECORD.format("the record of its processes"))
         if kept.capture is not None:
-            reached_there = _destinations(kept.capture)
-            captured.append((session, list(reached_there)))
-            for key, reach in reached_there.items():
-                had = found.setdefault(key, reach)
-                if had is not reach:
-                    had.flagged |= reach.flagged
-                    had.sent += reach.sent
+            reached_there = _destinations(kept.capture, filtered)
+            reached_by.append((session, list(reached_there)))
+            _add_reached(found, reached_there)
             places = recorded.places(session)
             lines += _capture_lines(kept, kept.capture, filtered, places)
         elif session.capture:
             lines.append(UNREAD_RECORD.format("its capture"))
-    new = _new_lines(host, found if recorded.captured else None, captured)
+    for by, asked in _let_through(recorded).items():
+        reached_by.append((by, list(asked)))
+        _add_reached(found, asked)
+    told = recorded.captured or (filtered and recorded.requests is not None)
+    new = _new_lines(host, found if told else None, reached_by)
     return [*new, *lines]
 
 
 def _new_lines(
     host: Host,
     found: dict[str, Reach] | None,
-    captured: Iterable[tuple[TracedSession, list[str]]],
+    reached_by: Iterable[tuple[TracedSession, list[str]]],
 ) -> list[str]:
     """Where a session went that no session of the project had gone
-    before (see newly_reached), of what its captures found, none without
-    a capture: those that stand out first, see Reach.rank. And how many
-    of them were not noted to be known, past MOST_NEW_NOTED. Those noted
-    are noted with the line of each capture that reached them too, given
-    with what each reached, see _noted_new."""
+    before (see newly_reached), of what its records found, none where
+    no record tells where it went: those that stand out first, see
+    Reach.rank. And how many of them were not noted to be known, past
+    MOST_NEW_NOTED. Those noted are noted with the line of each record
+    that reached them too, given with what each reached, see
+    _noted_new."""
     if found is None:
         return []
     keys = newly_reached(host, found)
-    _noted_new(host, captured, keys[:MOST_NEW_NOTED])
+    _noted_new(host, reached_by, keys[:MOST_NEW_NOTED])
     reaches = [found[key] for key in keys]
     crowd = Counter(reach.under for reach in reaches)
     new = [reach.shown for reach in sorted(reaches, key=lambda one: one.rank(crowd))]
@@ -575,18 +615,19 @@ def _new_lines(
 
 
 def _noted_new(
-    host: Host, captured: Iterable[tuple[TracedSession, list[str]]], new: list[str]
+    host: Host, reached_by: Iterable[tuple[TracedSession, list[str]]], new: list[str]
 ) -> None:
-    """Note the line of each capture again with the destinations it
-    reached of those that are new and noted to be known (see
-    newly_reached), for a trace of the session to say them new: a fact
-    once it is over, which a later session that reaches them does not
-    change. MOST_NEW_NOTED of them at the most, each by a digest (see
-    TracedSession.new), a line is no longer for what a session reached.
-    Not of a capture that reached none. A line that cannot be written is
-    passed over, the digest says them all the same."""
+    """Note again each line of the record that tells where the session
+    went, of a capture or of an address the egress proxy was asked from,
+    with the destinations reached by it of those that are new and noted
+    to be known (see newly_reached), for a trace of the session to say
+    them new: a fact once it is over, which a later session that reaches
+    them does not change. MOST_NEW_NOTED of them at the most, each by a
+    digest (see TracedSession.new), a line is no longer for what a
+    session reached. Not a line that reached none. One that cannot be
+    written is passed over, the digest says them all the same."""
     noted = set(new)
-    for session, reached_there in captured:
+    for session, reached_there in reached_by:
         its_own = [key for key in reached_there if key in noted]
         if its_own:
             with suppress(OSError):
