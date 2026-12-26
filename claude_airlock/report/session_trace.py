@@ -394,9 +394,8 @@ def placed_in_order(
     line of the header that says how much of the network was not held
     against them once that time was up, none when all of it was: those
     lines say nothing of a call, which is not to read as none running."""
-    # A part of it that takes nothing, so not spent by the bytes of the
-    # trace, which its captures may have spent by now
-    within = budget.short_of(0)
+    # Not what is left of its bytes, which its captures may have spent
+    within = budget.by_time()
     timeline = Timeline(within)
     events = placing.ordered(timeline, chosen)
     if not timeline.unmarked:

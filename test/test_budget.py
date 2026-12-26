@@ -130,3 +130,17 @@ class PartTest:
         budget.stop()
         assert not part.take()
         assert part.spent is Spent.STOPPED
+
+    def test_one_by_time_is_spent_by_the_deadline_and_a_stop_alone(self):
+        clock = Clock()
+        budget = Budget(30, most_bytes=10, most_steps=1, clock=clock)
+        assert not budget.take(size=11)
+        part = budget.by_time()
+        assert part.spent is None
+        clock.now += 30
+        assert part.spent is Spent.TIME
+        assert part.said() == "past its limit of 30 seconds"
+        stopped = Budget(30, most_bytes=10, clock=clock)
+        part = stopped.by_time()
+        stopped.stop()
+        assert part.spent is Spent.STOPPED

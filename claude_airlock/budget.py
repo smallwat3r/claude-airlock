@@ -70,14 +70,15 @@ class Budget:
         # Set from a handler of a signal, which may come between any two
         # lines of the work: an assignment, read at the next take
         self._stopped = False
-        # The budget this one is a part of, see short_of: none for one
-        # that is not
+        # The budget this one is a part of, see short_of and by_time:
+        # none for one that is not
         self._whole: Budget | None = None
 
     @property
     def spent(self) -> Spent | None:
         """Why the budget is spent, none while it is not: once it is, it
-        stays so. A part (see short_of) is stopped with its whole."""
+        stays so. A part (see short_of, by_time) is stopped with its
+        whole."""
         if self._spent is None:
             if self._stopped or (self._whole is not None and self._whole._stopped):
                 self._spent = Spent.STOPPED
@@ -122,6 +123,16 @@ class Budget:
             most_steps=steps,
             clock=self._clock,
         )
+        part._deadline = self._deadline
+        part._whole = self
+        return part
+
+    def by_time(self) -> Budget:
+        """A part of this budget for work that takes none of its bytes
+        or steps, and is to stop all the same once its time is up: past
+        the same deadline as this one and stopped with it, whatever of
+        this one the work before has spent."""
+        part = Budget(self.seconds, clock=self._clock)
         part._deadline = self._deadline
         part._whole = self
         return part
