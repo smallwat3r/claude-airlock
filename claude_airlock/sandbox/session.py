@@ -44,6 +44,7 @@ from ..settings import (
     CONTAINER_HOME,
     SESSION_KERNEL,
     SESSION_SANDBOX,
+    AskedAbout,
     Host,
     Settings,
     memory_megabytes,
@@ -168,7 +169,9 @@ def permission_args(settings: Settings, claude_args: list[str]) -> list[str]:
     themselves, and not for a command of claude's that is no session. What
     this leaves open is said in the README (Known limits): the project and
     the network, which a session can reach without being asked."""
-    if settings.ask or is_a_command(claude_args) or says_permissions(claude_args):
+    if settings.ask is AskedAbout.TOOLS:
+        return []
+    if is_a_command(claude_args) or says_permissions(claude_args):
         return []
     return ["--dangerously-skip-permissions"]
 

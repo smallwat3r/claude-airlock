@@ -49,7 +49,7 @@ from ..report.layout import (
     Layout,
     together,
 )
-from ..settings import Host, ThinkingShown
+from ..settings import AskedAbout, Host, Settings, ThinkingShown
 from .commands.aside import Asides
 from .commands.backgrounded import Background
 from .commands.copied import Copier
@@ -193,11 +193,18 @@ class Life(enum.Enum):
 class Chosen:
     """What the user chose of a chat by the settings: what stops a turn
     for what claude was given to read, none when that is off (see
-    guard.py), and what of claude's thinking is shown from the start
-    (see thinking.py)."""
+    guard.py), what of claude's thinking is shown from the start (see
+    thinking.py), and what they are asked about."""
 
     guard: Guard | None = None
     thinking: ThinkingShown = ThinkingShown.LIVE
+    ask: AskedAbout = AskedAbout.NOTHING
+
+    @classmethod
+    def of(cls, settings: Settings) -> Chosen:
+        """What the settings of a launch say of its chat."""
+        guard = Guard() if settings.injection_stop else None
+        return cls(guard, settings.thinking, settings.ask)
 
 
 class Chat:
@@ -231,7 +238,13 @@ class Chat:
         console.commands = sorted(LOCAL)
         page = Page(console, layout)
         self._parts = parts = Parts.made(
-            host, sandbox, console, page, self._gone, lambda: self._interrupt
+            host,
+            sandbox,
+            console,
+            page,
+            self._gone,
+            lambda: self._interrupt,
+            chosen.ask,
         )
         # What a turn is stopped by for what claude was given to read,
         # none when the user switched that off
@@ -893,20 +906,17 @@ def chat(
     docker_args: list[str],
     handover: Handover | None = None,
     start: Event | None = None,
-    guarded: bool = False,
+    chosen: Chosen | None = None,
     hosts: Hosts | None = None,
     on_started: Callable[[], None] = lambda: None,
-    thinking: ThinkingShown = ThinkingShown.LIVE,
 ) -> int:
     """Talk to the session a docker command runs, given its arguments, in
     the sandbox it was started with. Returns how docker ended. What the
     user asked to be done after it is left in handover. With start, how
-    the sandbox was started is said first, as a trace shows it. Guarded,
-    a turn is stopped for what claude was given to read, see guard.py.
-    With hosts, the user is asked about those the egress filter does not
-    allow, see hosts.py. on_started is told once docker was started.
-    Thinking says what of claude's thinking is shown from the start, see
-    thinking.py."""
+    the sandbox was started is said first, as a trace shows it. Chosen is
+    what the user chose of it by the settings. With hosts, the user is
+    asked about those the egress filter does not allow, see hosts.py.
+    on_started is told once docker was started."""
     # What is said is dimmed in a trace, where it was read before. Not here.
     styles = {**STYLES, Kind.REPLY: PLAIN, Kind.COMMAND: PLAIN}
     layout = dataclasses.replace(
@@ -931,7 +941,6 @@ def chat(
         on_started()
         return agent
 
-    chosen = Chosen(Guard() if guarded else None, thinking)
     return Chat(
         host, sandbox, layout, connect, console, handover, start, chosen, hosts
     ).run()

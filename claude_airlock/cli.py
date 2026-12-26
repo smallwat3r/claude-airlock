@@ -18,7 +18,7 @@ from typing import NamedTuple
 
 from . import __version__
 from .action import Action
-from .chat import CHAT_ARGS, Handover, Sandbox, chat
+from .chat import CHAT_ARGS, Chosen, Handover, Sandbox, chat
 from .chat.terminal.resizing import kept_from_threads
 from .dashboard.host.maker_start import views_made
 from .dashboard.host.sidecar import dashboard, dashboard_held
@@ -675,9 +675,8 @@ def recorded_session(
                     sandbox,
                     handover=plan.handover,
                     start=said,
-                    guarded=settings.injection_stop,
+                    chosen=Chosen.of(settings),
                     hosts=hosts,
-                    thinking=settings.thinking,
                 )
             # Each mount of the session checked as one, those of its doors
             # with the rest

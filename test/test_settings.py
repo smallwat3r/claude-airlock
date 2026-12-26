@@ -145,6 +145,27 @@ class SettingsListTest(LauncherTest):
         ):
             read = settings.load_settings({"CLAUDE_AIRLOCK_DASHBOARD": said}, missing)
             assert read.dashboard is runs
+        for said, asked in (
+            ("", settings.AskedAbout.NOTHING),
+            ("0", settings.AskedAbout.NOTHING),
+            ("rm", settings.AskedAbout.REMOVALS),
+            ("1", settings.AskedAbout.TOOLS),
+        ):
+            read = settings.load_settings({"CLAUDE_AIRLOCK_ASK": said}, missing)
+            assert read.ask is asked
+
+    def test_asking_about_less_loosens_and_about_more_does_not(self):
+        config = self.work / "config"
+        for kept, said, loosens in (
+            ("1", "rm", True),
+            ("1", "0", True),
+            ("rm", "0", True),
+            ("rm", "1", False),
+            ("0", "rm", False),
+        ):
+            config.write_text(f"CLAUDE_AIRLOCK_ASK={kept}\n")
+            lines = settings.loosened({"CLAUDE_AIRLOCK_ASK": said}, str(config))
+            assert bool(lines) is loosens, (kept, said)
 
     def test_days_are_read_as_a_number_within_their_bounds(
         self, subtests: pytest.Subtests

@@ -38,7 +38,7 @@ from __future__ import annotations
 import math
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from ..events import clean, flat, holds_unseen, labelled
 from ..report.brief import shortened
@@ -135,6 +135,12 @@ NAME_WIDTH = 80
 # the call it is about off the screen
 RULE_WIDTH = 500
 MOST_RULE_ROWS = 3
+# The tools that run a command in a shell, in which Claude Code looks for
+# removals
+SHELL_TOOLS = ("Bash", "Monitor")
+# Who allowed a call nobody was asked about, as Claude Code keeps it with
+# the call: the settings, and not the user, as it would take it to be
+BY_SETTINGS = {"decisionClassification": "config"}
 # Seconds between two looks at whether there is still someone to ask
 LOOK_EVERY = 0.2
 # Where what is being typed cannot be seen (see sees_typing of Console), a
@@ -360,9 +366,25 @@ def _suggested_rule(request: dict) -> tuple[str, dict] | None:
     return None
 
 
+def _is_flagged_removal(request: dict) -> bool:
+    """Whether claude asks about a command only because Claude Code takes
+    it for a dangerous removal (rm -rf *), or cannot tell that it is
+    none, the one check of its own that no permission mode skips. Told by
+    what it says of the check, that no classifier may answer it. A rule
+    of the user's that asks about the command comes without that, or is
+    named: what they asked to be asked about is."""
+    return (
+        request.get("tool_name") in SHELL_TOOLS
+        and request.get("classifier_approvable") is False
+        and not request.get("matched_ask_rule")
+        and not request.get("requires_user_interaction")
+    )
+
+
 class Asker:
     """Puts what claude asks to the user and makes of what they say the
-    answer claude gets."""
+    answer claude gets. Removals says whether the removals Claude Code
+    takes for dangerous are let run unasked, as things are now."""
 
     def __init__(
         self,
@@ -371,6 +393,7 @@ class Asker:
         project_dir: str,
         gone: Callable[[], bool],
         on_ask: Callable[[], None],
+        removals: Callable[[], bool] = lambda: False,
     ):
         self._page = page
         self._console = console
@@ -379,6 +402,7 @@ class Asker:
         # question is put
         self._gone = gone
         self._on_ask = on_ask
+        self._removals = removals
         self._question: Question | None = None
         # Held to put a question and to let go of one: the thread that
         # reads what is typed lets go of the one it answers, and must not
@@ -706,8 +730,14 @@ class Asker:
     def puts(self, request: dict) -> bool:
         """Whether what claude asks is put to the user when its turn
         comes: not a call of a tool they allowed until the session ends,
-        which is allowed unasked, see _permission."""
-        return clean(request.get("tool_name", "?")) not in self._allowed
+        nor a removal that is let run, which are allowed unasked, see
+        decide."""
+        allowed = clean(request.get("tool_name", "?")) in self._allowed
+        return not allowed and not self._let_run(request)
+
+    def _let_run(self, request: dict) -> bool:
+        """Whether claude asks about a removal that is let run unasked."""
+        return _is_flagged_removal(request) and self._removals()
 
     def decide(self, request: dict) -> dict:
         """What claude is told about a tool it asks to use."""
@@ -716,6 +746,10 @@ class Asker:
         tool_input = given if isinstance(given, dict) else {}
         if tool == "AskUserQuestion":
             return self._questions(tool_input)
+        if tool in self._allowed:
+            return self._unasked(tool, tool_input)
+        if self._let_run(request):
+            return self._unasked(tool, tool_input, BY_SETTINGS)
         return self._permission(tool, tool_input, _suggested_rule(request))
 
     def _reviewed(self, tool: str, tool_input: dict) -> list[str] | None:
@@ -845,6 +879,18 @@ class Asker:
         show, see _apart."""
         return self._page.header([labelled(label, line) for line in said], ALERT)
 
+    def _unasked(
+        self, tool: str, tool_input: dict, by: Mapping[str, str] | None = None
+    ) -> dict:
+        """Allow a call without asking, given back as claude gave it, and
+        with who allowed it when that is not the user. No larger than one
+        that is asked about: what waits to be said to claude is
+        bounded."""
+        if waiting_size(tool_input, MOST_ASKED_HELD) > MOST_ASKED_HELD:
+            self._too_long(asked_name(tool), "")
+            return TOO_LONG_REFUSED
+        return {"behavior": "allow", "updatedInput": tool_input, **(by or {})}
+
     def _permission(
         self, tool: str, tool_input: dict, rule: tuple[str, dict] | None
     ) -> dict:
@@ -859,13 +905,6 @@ class Asker:
         read is refused unasked. Its answer is a line typed once it came,
         see ask: a y typed before would allow what was never read."""
         allowed = {"behavior": "allow", "updatedInput": tool_input}
-        if tool in self._allowed:
-            # Given back unasked as claude gave it, no larger than one that
-            # is asked about: what waits to be said to claude is bounded
-            if waiting_size(tool_input, MOST_ASKED_HELD) > MOST_ASKED_HELD:
-                self._too_long(asked_name(tool), "")
-                return TOO_LONG_REFUSED
-            return allowed
         called = self._reviewed(tool, tool_input)
         if called is None:
             return TOO_LONG_REFUSED

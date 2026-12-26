@@ -612,6 +612,8 @@ class DefaultSessionTest(LauncherTest):
         self.write_config("CLAUDE_AIRLOCK_ASK=1")
         assert self.command("-p", "hi") == [*CHOSEN, "-p", "hi"]
         assert self.command(CLAUDE_AIRLOCK_ASK="0") == [unasked, *CHOSEN]
+        # Of the removals alone, which Claude Code asks about either way
+        assert self.command(CLAUDE_AIRLOCK_ASK="rm") == [unasked, *CHOSEN]
 
     def test_how_to_go_about_permissions_is_the_users_to_say(self):
         for args in (

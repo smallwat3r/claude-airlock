@@ -82,6 +82,21 @@ class SocketAccess(enum.Enum):
     FULL = "full"
 
 
+class AskedAbout(enum.Enum):
+    """What the user is asked about before claude does it, each by what
+    CLAUDE_AIRLOCK_ASK says for it, the less first. What claude has to ask
+    the user itself, and what a rule of their own asks about, is asked
+    whatever it is."""
+
+    NOTHING = "0"
+    # The removals Claude Code takes for dangerous (rm -rf *), which it
+    # asks about even where it asks about no tool. In line mode alone
+    # NOTHING lets them run, see Asker of chat/asking.py
+    REMOVALS = "rm"
+    # Every use of a tool, as outside the sandbox
+    TOOLS = "1"
+
+
 class ThinkingShown(enum.Enum):
     """What line mode shows of claude's thinking, each by what
     CLAUDE_AIRLOCK_THINKING and /thinking say for it, see
@@ -174,8 +189,8 @@ class Settings:
     # then the copy, with all else it left
     keep_days: int = 30
     runtime: str = ""
-    # Whether Claude Code asks before it uses a tool, as outside the sandbox
-    ask: bool = False
+    # What the user is asked about before claude does it
+    ask: AskedAbout = AskedAbout.NOTHING
     # The model and the effort claude is started with, "" for those of
     # Claude Code, see model_args of sandbox/session.py
     model: str = "opus"
@@ -412,6 +427,12 @@ def _strict_socket(value: str) -> float:
     """The same of what a session reaches of the Docker daemon: the
     less the more, in the order of SocketAccess."""
     return -float([access.value for access in SocketAccess].index(value))
+
+
+def _strict_ask(value: str) -> float:
+    """The same of what the user is asked about: the more the more, in
+    the order of AskedAbout."""
+    return float([asked.value for asked in AskedAbout].index(value))
 
 
 def _strict_memory(value: str) -> float:
@@ -691,9 +712,12 @@ SETTINGS = (
     Setting("RUNTIME", Kind.TEXT, "container runtime, e.g. runsc-hostnet for gVisor"),
     Setting(
         "ASK",
-        Kind.SWITCH,
-        "1 has Claude Code ask before it uses a tool",
-        loosens=_ranked(_strict_on),
+        Kind.CHOICE,
+        "1 has Claude Code ask before it uses a tool, rm only before a removal"
+        " it takes for dangerous",
+        choices=tuple(asked.value for asked in AskedAbout),
+        of=AskedAbout,
+        loosens=_ranked(_strict_ask),
     ),
     Setting(
         "MODEL",

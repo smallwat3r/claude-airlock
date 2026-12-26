@@ -101,7 +101,8 @@ below.
 - A command that changed files lists them (`changed:`), see
   [What a command wrote](#what-a-command-wrote). A call says who allowed
   it when that was not the permission mode: `allowed by you, once`,
-  `allowed by a rule`.
+  `allowed by a rule`, or `allowed by the settings` for a dangerous `rm`
+  that line mode let run without asking.
 - A here-document a command feeds a program is shown as a count of its
   lines (`... here-document of 12 lines, see --verbose`), where bash
   surely reads it as one.

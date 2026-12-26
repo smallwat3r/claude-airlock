@@ -23,6 +23,8 @@ from claude_airlock.chat import questions as claude_questions
 from claude_airlock.chat import said as saying
 from claude_airlock.chat.commands import hosts as asking_hosts
 from claude_airlock.chat.commands.hosts import HostQuestions
+from claude_airlock.chat.parts import Parts
+from claude_airlock.chat.status import Sandbox
 from claude_airlock.chat.terminal import console
 from claude_airlock.chat.terminal import screen as screens
 from claude_airlock.chat.terminal.page import Page
@@ -31,18 +33,40 @@ from claude_airlock.report.brief import shortened
 from claude_airlock.report.layout import PLAIN, Layout, Shown, Style, columns_at_most
 from claude_airlock.report.transcripts.calls import UNSEEN_FLAG, call_details
 from claude_airlock.sandbox.net.asked_hosts import Destination
+from claude_airlock.settings import AskedAbout, Host
 
 
 def an_asker(
     shown: Page | None = None,
     screen: console.Console | None = None,
     gone: bool = False,
+    removals: bool = False,
 ) -> asking.Asker:
     """An asker for the project /p, writing to a page and reading at a
     console that are nowhere unless given, with someone to ask unless
-    they are gone."""
+    they are gone, who lets removals run unasked or not."""
     screen = screen or console.Console("/nowhere")
-    return asking.Asker(shown or page(), screen, "/p", lambda: gone, lambda: None)
+    return asking.Asker(
+        shown or page(),
+        screen,
+        "/p",
+        lambda: gone,
+        lambda: None,
+        lambda: removals,
+    )
+
+
+# A removal Claude Code takes for dangerous, as 2.1.354 asks about it where
+# it asks about no tool
+REMOVAL = {
+    "tool_name": "Bash",
+    "input": {"command": "cd build && rm -f ./*"},
+    "permission_suggestions": [],
+    "decision_reason": "Dangerous rm operation on './*'",
+    "decision_reason_type": "subcommandResults",
+    "classifier_approvable": False,
+    "suppress_always_allow_rule": True,
+}
 
 
 # A question claude asks as Claude Code has it, with a header and options
@@ -557,6 +581,73 @@ class AskingTest:
         assert self.typed_since == [True]
         # What is allowed is what was shown
         assert decision.get("updatedInput") == None
+
+    def test_a_dangerous_removal_is_let_run_unasked_when_it_may(self):
+        for tool in ("Bash", "Monitor"):
+            asker = an_asker(removals=True)
+            request = {**REMOVAL, "tool_name": tool}
+            assert not asker.puts(request)
+            with written() as lines:
+                decision = asker.decide(request)
+            # Not the user's word: nobody asked them
+            assert decision == {
+                "behavior": "allow",
+                "updatedInput": REMOVAL["input"],
+                "decisionClassification": "config",
+            }
+            assert lines == []
+
+    def test_a_dangerous_removal_is_asked_about_when_it_may_not_run_unasked(self):
+        asker = self.asker(["n"])
+        assert asker.puts(REMOVAL)
+        with written():
+            assert asker.decide(REMOVAL)["behavior"] == "deny"
+        assert self.asked == ["allow this call of bash? [y/a/N] "]
+
+    def test_nothing_but_the_check_of_removals_is_let_run_with_them(self):
+        rule = {"source": "userSettings", "tool_name": "Bash", "rule_content": "rm *"}
+        plain = {k: v for k, v in REMOVAL.items() if k != "classifier_approvable"}
+        for other in (
+            # A rule of the user's asks about it, named or by the lack of
+            # what the check says
+            {**REMOVAL, "matched_ask_rule": rule},
+            plain,
+            {**REMOVAL, "classifier_approvable": True},
+            {**REMOVAL, "classifier_approvable": None},
+            {**REMOVAL, "requires_user_interaction": True},
+            {**REMOVAL, "tool_name": "mcp__files__remove"},
+            {**REMOVAL, "tool_name": ["Bash"]},
+        ):
+            assert an_asker(removals=True).puts(other), other
+
+    def test_a_removal_too_large_to_give_back_is_refused(self):
+        huge = {**REMOVAL, "input": {"command": "x" * claude_asked.MOST_ASKED_HELD}}
+        with written() as lines:
+            decision = an_asker(removals=True).decide(huge)
+        assert decision == asking.TOO_LONG_REFUSED
+        assert any("REFUSED bash unasked" in line for line in lines)
+
+    def test_removals_run_unasked_by_the_setting_and_the_mode_claude_is_in(self):
+        host = Host("/home/user", "/p", "/nowhere/config", "/nowhere/state")
+        for ask, mode, unasked in (
+            (AskedAbout.NOTHING, "bypassPermissions", True),
+            (AskedAbout.NOTHING, "plan", False),
+            (AskedAbout.NOTHING, "default", False),
+            (AskedAbout.REMOVALS, "bypassPermissions", False),
+            (AskedAbout.TOOLS, "bypassPermissions", False),
+        ):
+            parts = Parts.made(
+                host,
+                Sandbox("claude-test"),
+                console.Console("/nowhere"),
+                page(),
+                lambda: False,
+                ask=ask,
+            )
+            # Not before claude said which mode it is in
+            assert parts.asker.puts(REMOVAL)
+            parts.session.mode_told(mode)
+            assert parts.asker.puts(REMOVAL) is not unasked, (ask, mode)
 
     def test_a_question_names_nothing_claude_chose_but_the_tool(self):
         # Its prompt is erased and written again by the rows it is counted

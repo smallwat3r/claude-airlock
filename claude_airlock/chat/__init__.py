@@ -42,6 +42,6 @@ shown by terminal/plain.py, no more of it than can be read."""
 from .commands.local import Handover
 from .pipe import CHAT_ARGS
 from .status import Sandbox
-from .talk import chat
+from .talk import Chosen, chat
 
 __all__ = ["CHAT_ARGS", "Handover", "Sandbox", "chat"]

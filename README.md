@@ -95,7 +95,8 @@ Any argument the launcher does not know is passed on to `claude`.
 - **Permissions.** The container is the sandbox, so `claude` runs with
   `--dangerously-skip-permissions` and uses tools without asking (see
   [Known limits](#known-limits)). `CLAUDE_AIRLOCK_ASK=1` makes it ask,
-  and a `--permission-mode` or `--permission-prompt-tool` you pass is
+  `CLAUDE_AIRLOCK_ASK=rm` only before a dangerous `rm`, and a
+  `--permission-mode` or `--permission-prompt-tool` you pass is
   respected.
 - **Model.** Sessions start on Opus at high effort. Change that with
   `CLAUDE_AIRLOCK_MODEL` and `CLAUDE_AIRLOCK_EFFORT`, or pass `--model`
@@ -373,7 +374,7 @@ How Claude Code runs:
 | Setting | Default | Effect |
 | --- | --- | --- |
 | `CLAUDE_AIRLOCK_LINE_MODE` | `1` | Sessions run in [line mode](#line-mode). `0` gives Claude Code's native UI |
-| `CLAUDE_AIRLOCK_ASK` | `0` | `1` makes Claude Code ask before it uses a tool, as it does outside the sandbox |
+| `CLAUDE_AIRLOCK_ASK` | `0` | `1` makes Claude Code ask before it uses a tool, as it does outside the sandbox. `rm` makes it ask only before an `rm` it finds dangerous. See [how Claude Code is started](docs/sandbox.md#how-claude-code-is-started) |
 | `CLAUDE_AIRLOCK_MODEL=fable` | `opus` | The starting model, as `--model` takes it. Empty leaves it to Claude Code |
 | `CLAUDE_AIRLOCK_EFFORT=xhigh` | `high` | The starting effort, as `--effort` takes it. Empty leaves it to Claude Code |
 | `CLAUDE_AIRLOCK_INJECTION_STOP` | `0` | `1` makes line mode stop a turn when something Claude read looks like prompt injection. See [stopping a turn](docs/line-mode.md#stopping-a-turn-for-what-it-read) |
@@ -437,6 +438,7 @@ to. A setting closes or narrows most of the gaps:
 | By default | Setting |
 | --- | --- |
 | A session uses tools without asking you | `CLAUDE_AIRLOCK_ASK=1` asks first |
+| In line mode, a mistaken `rm -rf` can delete the project, its git history and the other directories you mounted, without asking you | `CLAUDE_AIRLOCK_ASK=rm` asks before a removal Claude Code finds dangerous |
 | Possible prompt injection is only flagged (see [What it read](docs/trace.md#what-it-read)) | `CLAUDE_AIRLOCK_INJECTION_STOP=1` stops the turn in line mode |
 | The network is open: a session can reach what the host listens on, and the rest of your network | `CLAUDE_AIRLOCK_NET_FILTER=1` |
 | GitHub and npm are on the allowlist, so a session could upload there with a token planted in something it read | Remove what you do not need from `docker/allowed-domains.txt`, or allow hosts one at a time with `CLAUDE_AIRLOCK_NET_ASK=1` |

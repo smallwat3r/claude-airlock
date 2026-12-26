@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from ..projects import sandboxed_root
-from ..settings import Host
+from ..settings import AskedAbout, Host
 from .asked import Asked
 from .asking import Asker
 from .commands.copied import Replies
@@ -66,12 +66,13 @@ class Parts:
         page: Page,
         gone: Callable[[], bool],
         interrupted: Callable[[], bool] = lambda: False,
+        ask: AskedAbout = AskedAbout.NOTHING,
     ) -> Parts:
         """The parts of a chat with the session of a sandbox, written to
         a page of the console. Nothing is asked once gone says there is
         nobody left to ask, or to ask for. Interrupted says whether Ctrl-C
         came, which a wait for what the session did gives way to, see
-        Followed.settle."""
+        Followed.settle. Ask says what the user is asked about."""
         drift = Drift()
         session = Session(drift=drift)
         turns = Turns()
@@ -86,7 +87,14 @@ class Parts:
         wake = threading.Event()
         # The paths claude asks about are those of the sandbox: the project
         # is the one the session knows, not where it is on the host
-        asker = Asker(page, console, sandboxed_root(host), gone, wake.set)
+        asker = Asker(
+            page,
+            console,
+            sandboxed_root(host),
+            gone,
+            wake.set,
+            lambda: ask is AskedAbout.NOTHING and session.unasked,
+        )
         status = StatusLine(page, sandbox, session, usage, drift, lambda: tasks.running)
         return cls(
             host,

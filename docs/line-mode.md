@@ -329,6 +329,11 @@ so tell it when that matters. It cannot run while a turn does.
 
 ### Permission questions
 
+By default claude uses its tools without asking. It asks about a call
+when `CLAUDE_AIRLOCK_ASK=1` is set, when `CLAUDE_AIRLOCK_ASK=rm` is set
+and the call is an `rm` Claude Code finds dangerous, or when an `ask`
+rule in your own Claude Code settings covers it.
+
 When claude asks to use a tool, the whole call is shown above the
 question, every argument included, so you know what a yes allows. `y`
 allows that one call, `a` allows calls like it until the session ends,

@@ -160,6 +160,10 @@ def own(message: dict) -> bool:
     return not message.get("parent_tool_use_id")
 
 
+# The permission mode in which claude uses its tools without asking
+UNASKED = "bypassPermissions"
+
+
 @dataclass
 class Session:
     """What claude says of the session at the start of each turn, as far
@@ -218,6 +222,12 @@ class Session:
         # Not said by every version, and not missed
         self.fast = message.get("fast_mode_state") == "on"
         return True
+
+    @property
+    def unasked(self) -> bool:
+        """Whether claude uses its tools without asking, by the mode it
+        is in now: not once it plans."""
+        return self.mode == UNASKED
 
     def mode_told(self, mode: object) -> None:
         """Take in the permission mode claude says the session is in, as

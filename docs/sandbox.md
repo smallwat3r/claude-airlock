@@ -245,6 +245,12 @@ Docker's default runtime:
   container is what protects the host. `CLAUDE_AIRLOCK_ASK=1` makes it
   ask as it does outside the sandbox, and a `--permission-mode` or
   `--permission-prompt-tool` you pass is respected.
+- **Dangerous removals included, in line mode.** Even with that option,
+  Claude Code still asks before an `rm` or `rmdir` that could remove
+  more than it should, such as `rm -rf *` or `rm -rf "$DIR"/*`.
+  [Line mode](line-mode.md) answers yes for you.
+  `CLAUDE_AIRLOCK_ASK=rm` has it ask you instead. In the native UI
+  Claude Code always asks, and with `-p` it refuses the command.
 - **On Opus at high effort**, with `--model=opus` and `--effort=high`,
   as print mode (which [line mode](line-mode.md) uses) ignores
   `effortLevel` in `settings.json`. `CLAUDE_AIRLOCK_MODEL` and
