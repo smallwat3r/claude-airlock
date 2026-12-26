@@ -22,6 +22,11 @@ whoever asks looks itself: the library waits, with the line as it was
 before that key, and only what ends the key right then could still be in
 the middle of it.
 
+GNU readline waits for the rest of a key in a select too, after Esc in its
+vi mode. A signal ends that one, and has it take the key for done: an
+arrow key whose bytes come apart would be Esc and a few letters. None is
+sent for as long, see Library.within_key.
+
 Not PyOS_InputHook, which Python calls in the same place: it does so
 before it looks at a Ctrl-C, whose handler would run within the hook,
 where what it raises is dropped."""
@@ -48,9 +53,11 @@ ANSWER_WAIT = 0.25
 
 class BetweenKeys:
     """Has the thread that reads lines look at the one being typed. It
-    says when it reads, the others ask, one at a time."""
+    says when it reads, the others ask, one at a time. within_key says
+    whether the library waits where no signal is to come, see the module."""
 
-    def __init__(self) -> None:
+    def __init__(self, within_key: Callable[[], bool] = lambda: False) -> None:
+        self._within_key = within_key
         # Held where the thread that reads starts or stops, for what is
         # done by whether it does
         self._turn = threading.Lock()
@@ -102,7 +109,8 @@ class BetweenKeys:
                 reader = self._reader
                 if reader is None or reader == threading.get_ident():
                     return look()
-                signal.pthread_kill(reader, LOOK)
+                if not self._within_key():
+                    signal.pthread_kill(reader, LOOK)
             with contextlib.suppress(queue.Empty):
                 return answers.get(timeout=ASKED_AGAIN)
             if time.monotonic() >= until:

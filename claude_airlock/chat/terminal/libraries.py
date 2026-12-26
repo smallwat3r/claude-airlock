@@ -70,6 +70,29 @@ def _readline_point() -> Callable[[], int] | None:
     return (lambda: point.value) if point is not None else None
 
 
+# How long GNU readline waits for what may come after a key, in
+# microseconds, when nothing says otherwise: a tenth of a second, as it has
+# it itself, and one more to tell it from keyseq-timeout, which a user sets
+# in thousands of them
+KEY_WAIT = 100_001
+
+
+def _readline_within_key() -> Callable[[], bool] | None:
+    """What tells whether GNU readline waits for the rest of a key as long
+    as keyseq-timeout says: it has that in the place of KEY_WAIT for as
+    long. None where that cannot be had."""
+    try:
+        # Of the kind that keeps the GIL: it only gives back a number
+        library = ctypes.PyDLL(getattr(readline, "__file__", None))
+        wait = library.rl_set_keyboard_input_timeout
+    except (OSError, TypeError, AttributeError):
+        return None
+    wait.argtypes, wait.restype = [ctypes.c_int], ctypes.c_int
+    wait(KEY_WAIT)
+    # One below zero is not set, what there is comes back all the same
+    return lambda: wait(-1) != KEY_WAIT
+
+
 # Of GNU readline, where it has the cursor in the line being typed, and
 # what has it end the line once the key it is at is done, as Enter does
 # (rl_done): none where they cannot be had. Editline has the first too,
@@ -77,6 +100,8 @@ def _readline_point() -> Callable[[], int] | None:
 # otherwise than the second would end it
 POINT = _readline_point() if readline and not EDITLINE else None
 DONE = _readline_int("rl_done") if readline and not EDITLINE else None
+# And whether it waits for the rest of a key, see Library.within_key
+WITHIN_KEY = _readline_within_key() if readline and not EDITLINE else None
 
 
 @dataclass(frozen=True)
@@ -143,6 +168,11 @@ class Library(abc.ABC):
         does not say where the cursor is."""
 
     @abc.abstractmethod
+    def within_key(self) -> bool:
+        """Whether it waits for the rest of a key where a signal has it
+        take the key for done, see between_keys.py."""
+
+    @abc.abstractmethod
     def end_line(self) -> bool:
         """Have it end the line being read once the key it is at is done,
         as Enter does. Whether it can be had to."""
@@ -157,14 +187,16 @@ class Library(abc.ABC):
 class GnuReadline(Library):
     """GNU readline: it calls the hook for when it has written the prompt,
     the start of a line is put into it then (see Console._prompted), and
-    it says where the cursor is (point) and can be had to end a line
-    (done), where those can be had."""
+    it says where the cursor is (point), whether it waits for the rest of
+    a key (waits), and can be had to end a line (done), where those can
+    be had."""
 
     calls_pre_input_hook: ClassVar[bool] = True
     keeps_start: ClassVar[bool] = False
 
     point: Callable[[], int] | None = field(default=POINT)
     done: ctypes.c_int | None = field(default=DONE)
+    waits: Callable[[], bool] | None = field(default=WITHIN_KEY)
 
     def bindings(self) -> list[str]:
         # Python turns bracketed paste off when readline is imported, each
@@ -202,6 +234,10 @@ class GnuReadline(Library):
         encoding = sys.stdin.encoding or "utf-8"
         raw = typed.encode(encoding, "replace")
         return raw[: max(0, self.point())].decode(encoding, "ignore")
+
+    def within_key(self) -> bool:
+        """After Esc in its vi mode, for as long as keyseq-timeout."""
+        return self.waits is not None and self.waits()
 
     def end_line(self) -> bool:
         if self.done is None:
@@ -282,6 +318,10 @@ class Editline(Library):
         """All of it: editline has the place and does not keep it while a
         line is typed."""
         return typed
+
+    def within_key(self) -> bool:
+        """Never, it waits in a read, which goes on after a signal."""
+        return False
 
     def end_line(self) -> bool:
         """Never, editline reads a line otherwise: Ctrl-C comes with the

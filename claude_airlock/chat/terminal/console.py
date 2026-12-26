@@ -339,7 +339,7 @@ class Console:
         # have, see _prompt_set: editline cannot be given the start of one
         self._begun = ""
         # What looks at what is typed of it, see _seen
-        self._between_keys = BetweenKeys()
+        self._between_keys = BetweenKeys(lambda: self._library.within_key())
         # The lines above the prompt, and above those the ones that say
         # what runs now, see set_working. Whether the line being read
         # has them, and what is on the screen of it, head and prompt: at

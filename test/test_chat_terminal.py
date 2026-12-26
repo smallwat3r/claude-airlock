@@ -908,7 +908,8 @@ def ask():
     chat.write([Shown(f"typed {chat.typed()!r}")])
 
 threading.Thread(target=ask, daemon=True).start()
-chat.read(screen.as_prompt("> "))
+line = chat.read(screen.as_prompt("> "))
+chat.write([Shown(f"\nread {line!r}")])
 """
 # How many lines are entered, and how many are left with Ctrl-C, while
 # what is typed is asked for
@@ -961,10 +962,11 @@ class ReadlineTest:
                 place = window.dragged_until(f"{number}> ", place)
 
     @contextlib.contextmanager
-    def asked(self, script: str, *names: str) -> Iterator[Terminal]:
+    def asked(self, script: str, *names: str, **variables: str) -> Iterator[Terminal]:
         """A console at a terminal that is asked for what is typed, by one
         of the scripts above."""
-        environment = {**os.environ, "TERM": "xterm", "PYTHONPATH": str(ROOT)}
+        ours = {"TERM": "xterm", "PYTHONPATH": str(ROOT)}
+        environment = {**os.environ, **ours, **variables}
         command = [sys.executable, "-c", script, *names]
         with contextlib.closing(Terminal(command, environment, PATIENCE)) as reader:
             yield reader
@@ -1009,6 +1011,24 @@ class ReadlineTest:
             now.touch()
             place = reader.read_until("typed 'hello there'", place)
             reader.read_until("> hello there", place)
+
+    def test_a_key_that_comes_in_parts_is_one_as_what_is_typed_is_asked_for(
+        self, tmp_path
+    ):
+        # An arrow, as over a slow link. In its vi mode GNU readline waits
+        # for the rest where a signal ends the wait, and took it for Esc
+        # and what these letters do then: the text was gone
+        now, vi = tmp_path / "now", tmp_path / "inputrc"
+        vi.write_text("set editing-mode vi\nset keyseq-timeout 60000\n")
+        with self.asked(ASKED_ONCE, str(now), INPUTRC=str(vi)) as reader:
+            place = reader.read_until("> ")
+            reader.type("hello\x1b")
+            place = reader.read_until("hello", place)
+            reader.read_for(0.2)
+            now.touch()
+            place = reader.read_until("typed 'hello'", place)
+            reader.type("[DX\r")
+            reader.read_until("read 'hellXo'", place)
 
     def test_a_search_of_the_lines_typed_goes_on_as_what_is_typed_is_asked_for(self):
         # Editline waits for all of a search within the key that starts

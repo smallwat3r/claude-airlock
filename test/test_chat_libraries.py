@@ -83,6 +83,13 @@ class LibrariesTest:
         assert not GnuReadline(done=None).end_line()
         assert not Editline().end_line()
 
+    def test_only_gnu_readline_waits_for_a_key_where_a_signal_ends_it(self):
+        assert GnuReadline(waits=lambda: True).within_key()
+        assert not GnuReadline(waits=None).within_key()
+        assert not Editline().within_key()
+        # Nor does this one where no line is read
+        assert not libraries.this_library().within_key()
+
     def test_enter_at_the_edge_leaves_the_cursor_where_each_has_it(self):
         line = "x" * 8
         assert GnuReadline().erased_entered("> ", line, 10) == "\x1b[1A\r\x1b[J"

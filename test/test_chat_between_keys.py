@@ -70,6 +70,20 @@ class BetweenKeysTest:
             threading.Event().wait(0.1)
             assert came(asked) == threading.get_ident()
 
+    def test_no_signal_is_sent_where_one_would_end_a_key(self):
+        waits = threading.Event()
+        waits.set()
+        keys = BetweenKeys(waits.is_set)
+        with ThreadPoolExecutor(1) as other, keys.reading():
+            with unittest.mock.patch.object(signal, "pthread_kill") as sent:
+                asked = other.submit(keys.ask, threading.get_ident)
+                time.sleep(0.05)
+                assert not sent.called
+            assert not asked.done()
+            # And it is asked once the key is done
+            waits.clear()
+            assert came(asked) == threading.get_ident()
+
     def test_the_signal_is_as_it_was_once_the_line_is_read(self):
         before = signal.getsignal(LOOK)
         with BetweenKeys().reading():
