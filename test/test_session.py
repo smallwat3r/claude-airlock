@@ -1787,6 +1787,22 @@ class HomeTest(LauncherTest):
         assert from_host.mounted == [(str(script), target)]
         assert stat.S_ISREG((self.base / "Hooks" / "line.sh").lstat().st_mode)
 
+    def test_a_statusline_under_a_name_that_starts_with_two_dots_has_its_place(self):
+        # ~/.claude/..tools is a directory of ~/.claude as any other.
+        # Taken for a way out of it, the script was mounted with no place
+        # made for it, which docker then makes, as root
+        script = self.home / ".claude" / "..tools" / "line.sh"
+        script.parent.mkdir()
+        script.write_text("#!/bin/sh\n")
+        line = {"type": "command", "command": str(script)}
+        settings_file = self.home / ".claude" / "settings.json"
+        settings_file.write_text(json.dumps({"statusLine": line}))
+        home.prepare_home(self.host)
+        from_host = withheld.HostMounts(self.host, roots=(str(self.project),))
+        session.mount_own_statusline(self.host, [str(self.project)], from_host)
+        assert from_host.mounted == [(str(script), f"{self.CLAUDE}/..tools/line.sh")]
+        assert stat.S_ISREG((self.base / "..tools" / "line.sh").lstat().st_mode)
+
     def test_a_statuslines_place_swapped_meanwhile_leads_nothing_out_of_the_base(
         self,
     ):

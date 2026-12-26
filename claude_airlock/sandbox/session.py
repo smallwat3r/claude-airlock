@@ -502,8 +502,9 @@ def mount_own_statusline(
             warn(f"the statusline {path} is not mounted: {refused.said}")
             continue
         inner = os.path.relpath(path, host.home)
-        in_claude = os.path.relpath(path, host.claude_dir)
-        if not in_claude.startswith(os.pardir) and not place_in_base(host, in_claude):
+        from_claude = os.path.relpath(path, host.claude_dir)
+        in_claude = is_strictly_under(path, host.claude_dir)
+        if in_claude and not place_in_base(host, from_claude):
             # There already with what the launcher mounts of ~/.claude,
             # or no place for it could be made
             continue
