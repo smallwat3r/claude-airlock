@@ -341,15 +341,17 @@ MOST_DEEP_OPENED = 64
 _GONE_INTO = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
-def open_up(top: str, most: int) -> None:
+def open_up(top: str, most: int, parent: int | None = None) -> None:
     """Give a directory a session can write, and those in it, the mode of
     the user's alone (0700), for the launcher to read and empty them: a
     session owns them as the launcher does, and can take that away. Each
     by its name in the directory above it, opened as it is gone into: a
     session can put a link in the place of a directory between the two,
-    and the mode of what a link leads to is never changed. No more
-    directories than most, none deeper than MOST_DEEP_OPENED."""
-    opened = _opened_up(top, None)
+    and the mode of what a link leads to is never changed. The top by
+    its name in an open parent too, where one is given: none for a path
+    of the launcher's own. No more directories than most, none deeper
+    than MOST_DEEP_OPENED."""
+    opened = _opened_up(top, parent)
     if opened is None:
         return
     # The directories gone into, each with those in it still to go into
@@ -527,14 +529,27 @@ def opened_below(
     except OSError as problem:
         return unopened(problem, top)
     for name in Path(path).relative_to(top).parts:
-        child = _opened_in(name, current, _GONE_INTO, give_back, READ_DIRECTORY)
+        child = opened_in(name, current, give_back=give_back)
         os.close(current)
         if isinstance(child, Unopened):
             return child
         current = child
-        if give_back:
-            _searchable(current)
     return current
+
+
+def opened_in(name: str, parent: int, *, give_back: bool = False) -> int | Unopened:
+    """A directory a session can write, by its name in an open one,
+    opened to be listed or gone into, a descriptor for the caller to
+    close. Or why it was not. As it is gone into, never through a link:
+    a session can put one in its place, also after it was looked at, and
+    what is then done by a name in the descriptor is done in the
+    directory that was opened, wherever its own name leads by then. With
+    give_back, one the session closed to the launcher is given back the
+    rights to read it and go into it, see given_back."""
+    child = _opened_in(name, parent, _GONE_INTO, give_back, READ_DIRECTORY)
+    if give_back and not isinstance(child, Unopened):
+        _searchable(child)
+    return child
 
 
 def plain_below(
