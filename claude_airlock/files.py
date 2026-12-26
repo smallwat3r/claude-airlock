@@ -142,6 +142,7 @@ def write_whole(
     *,
     durable: bool = False,
     replace: bool = True,
+    first_in: str | None = None,
 ) -> bool:
     """Write a file whole or not at all, for the user alone: under another
     name of its directory first, then given its own. Whoever reads there
@@ -151,10 +152,16 @@ def write_whole(
     durable has it on the disk before it has its name, for what must not
     be lost with the power. Without replace a file that is already there
     is left as it is, another launcher was first: returns whether this
-    one was written."""
+    one was written. first_in is a directory of the launcher's, made as
+    needed, for the other name to be in: for a file of a directory a
+    session writes, which could put something else by that name. Not
+    where it is on another file system, as when the user moved one of the
+    two: a name cannot be given across."""
     data = content.encode("utf-8") if isinstance(content, str) else content
     directory, name = os.path.split(path)
-    descriptor, partial = tempfile.mkstemp(dir=directory, prefix=name + ".")
+    if first_in is None or not _on_one_file_system(private_dir(first_in), directory):
+        first_in = directory
+    descriptor, partial = tempfile.mkstemp(dir=first_in, prefix=name + ".")
     try:
         with os.fdopen(descriptor, "wb") as file:
             file.write(data)
@@ -166,8 +173,8 @@ def write_whole(
             return True
         try:
             # A link fails where a rename would write over. To the file
-            # that was written, by its other name itself: where a session
-            # can write the directory that name may be a link by now, and
+            # that was written, by its other name itself: where that is in
+            # a directory a session writes it may be a link by now, and
             # what it leads to is not to be given this one
             os.link(partial, path, follow_symlinks=False)
         except FileExistsError:
@@ -178,6 +185,11 @@ def write_whole(
     except BaseException:
         Path(partial).unlink(missing_ok=True)
         raise
+
+
+def _on_one_file_system(one: str, other: str) -> bool:
+    """Whether two directories are on the same file system."""
+    return os.stat(one).st_dev == os.stat(other).st_dev
 
 
 def lock_file(path: str, *, shared: bool = False) -> int:

@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import stat
 import threading
 import time
 import tracemalloc
@@ -173,6 +174,37 @@ class FilesTest(LauncherTest):
         assert key.stat().st_nlink == 1
         assert (shared / "config").is_symlink()
         assert os.listdir(shared) == ["config"]
+
+    def test_a_file_can_have_its_other_name_where_no_session_puts_one(self):
+        # In a directory a session writes, it could put another thing by
+        # that name before the file has its own
+        shared, own = self.work / "shared", self.work / "own"
+        shared.mkdir()
+        made: list[str] = []
+        real = files.tempfile.mkstemp
+
+        def mkstemp(*args, **kwargs):
+            descriptor, partial = real(*args, **kwargs)
+            made.append(partial)
+            return descriptor, partial
+
+        with unittest.mock.patch.object(files.tempfile, "mkstemp", mkstemp):
+            for replace in (False, True):
+                path = str(shared / "config")
+                assert files.write_whole(path, "{}", replace=replace, first_in=str(own))
+                # A name is not given across file systems
+                with unittest.mock.patch.object(
+                    files, "_on_one_file_system", return_value=False
+                ):
+                    files.write_whole(path, "{}", replace=replace, first_in=str(own))
+        assert [os.path.dirname(partial) for partial in made] == [
+            str(own),
+            str(shared),
+            str(own),
+            str(shared),
+        ]
+        assert stat.S_IMODE(own.stat().st_mode) == 0o700
+        assert (os.listdir(own), os.listdir(shared)) == ([], ["config"])
 
     def test_a_tree_is_removed_as_far_as_it_goes_and_nothing_a_link_leads_to(self):
         theirs = self.work / "theirs"

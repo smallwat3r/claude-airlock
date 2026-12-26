@@ -400,10 +400,13 @@ class LoginFile:
     the place of another can be given the inode of the one it replaced,
     but it is written after that one was read, and so has another stamp.
     The same stamp tells whether the file is still the one that was read
-    before another login is written over it, see unchanged."""
+    before another login is written over it, see unchanged. first_in is
+    where one is written first for a file a session writes the directory
+    of, see write_whole."""
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, first_in: str | None = None):
         self.path = path
+        self._first_in = first_in
         # What was last read, while it can be taken as still there, see
         # read
         self._kept: Login | None = None
@@ -467,7 +470,7 @@ class LoginFile:
         if content is None:
             Path(self.path).unlink(missing_ok=True)
             return True
-        return write_whole(self.path, content, durable=True)
+        return write_whole(self.path, content, durable=True, first_in=self._first_in)
 
 
 class Keychain:
@@ -677,7 +680,10 @@ class LoginPair:
     def __init__(self, host: Host):
         self.host = host
         self.ours = _host_login(host, _user_name())
-        self.theirs = LoginFile(os.path.join(host.state.sandbox_claude_dir, LOGIN))
+        self.theirs = LoginFile(
+            os.path.join(host.state.sandbox_claude_dir, LOGIN),
+            first_in=host.state.unnamed_dir,
+        )
         # Whether this launch looked for what the base holds of the host's
         # store, see clear
         self.cleared = False

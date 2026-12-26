@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest.mock
@@ -209,6 +210,29 @@ class LoginPairTest(LauncherTest):
         self.ours.write_text(with_login("three"))
         os.utime(self.theirs, (2**31, 2**31))
         self.settled(with_login("three"), with_login("three"))
+
+    def test_a_login_is_in_no_other_name_of_what_sessions_write(self):
+        # A session could put something else by it, before the login has
+        # its own. Nor in sight of the dashboard, see Seen of state.py
+        self.ours.write_text(with_login("one"))
+        made: list[str] = []
+        real = tempfile.mkstemp
+
+        def mkstemp(*args, **kwargs):
+            descriptor, partial = real(*args, **kwargs)
+            made.append(partial)
+            return descriptor, partial
+
+        with unittest.mock.patch.object(tempfile, "mkstemp", mkstemp):
+            self.settled(with_login("one"), with_login("one"))
+        partials = [path for path in made if LOGIN in os.path.basename(path)]
+        assert [os.path.dirname(path) for path in partials] == [
+            self.host.state.unnamed_dir
+        ]
+        assert any(
+            os.path.commonpath([path, self.host.state.unnamed_dir]) == path
+            for path in self.host.state.covered()
+        )
 
     def test_two_launchers_that_look_at_once_keep_the_renewed_login(self):
         # The second launcher read both stores, the first looks before

@@ -883,6 +883,14 @@ class State:
 
     @property
     @seen(Seen.COVERED)
+    def unnamed_dir(self) -> str:
+        # Where a file of sandbox_claude_dir is before it has its name
+        # there, the login among them: no session has it, as each has
+        # that, see first_in of write_whole
+        return os.path.join(self.history_dir, "unnamed")
+
+    @property
+    @seen(Seen.COVERED)
     def line_mode_history(self) -> str:
         # The lines typed in line mode in the project, for its next chat,
         # see chat/talk.py

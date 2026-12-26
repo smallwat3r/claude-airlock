@@ -165,7 +165,7 @@ def _seed_config(host: Host) -> None:
         return
     # Whole or not at all, and never over another launcher's: a session
     # that starts meanwhile must not read half a config
-    write_whole(seeded, text, replace=False)
+    write_whole(seeded, text, replace=False, first_in=host.state.unnamed_dir)
 
 
 def _make_missing(
@@ -174,6 +174,7 @@ def _make_missing(
     files: tuple[str, ...],
     *,
     asked: bool = False,
+    first_in: str | None = None,
 ) -> None:
     """Make the directories and the files of a directory that are not
     there, empty. A file that holds JSON says nothing as {}. Fatal for
@@ -190,14 +191,9 @@ def _make_missing(
     Each right in the directory, by one name: for a place further down
     in the base, where a session can put a link above it, see _placed.
     A directory is not made through a link by its name. A file is
-    written under another name of the directory first, one made for it
-    and through no link, and has its own name given to what is by that
-    other name, itself, where nothing has the name yet (see write_whole
-    of files.py). In the base a session that runs meanwhile can put
-    something else by the other name. The name then is what that
-    session put there, a link too and never what the link leads to:
-    no more than it can put by the name itself at that moment, and
-    nothing of the host from out of the base."""
+    written under another name first, and has its own given to it where
+    nothing has that yet (see write_whole of files.py): for the base in
+    a directory no session has (first_in)."""
     for name in trees:
         path = os.path.join(directory, name)
         try:
@@ -214,7 +210,8 @@ def _make_missing(
         if os.path.lexists(path):
             continue
         # Left as it is when another launcher was first
-        write_whole(path, "{}\n" if name.endswith(".json") else "", replace=False)
+        content = "{}\n" if name.endswith(".json") else ""
+        write_whole(path, content, replace=False, first_in=first_in)
 
 
 # No more directories of what is in the way of a mount are opened up for
@@ -361,7 +358,8 @@ def prepare_home(host: Host) -> None:
         if not os.access(base, os.R_OK | os.W_OK | os.X_OK):
             raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), base)
         _put_own_right(base)
-        _make_missing(base, MOUNTED_TREES, MOUNTED_FILES)
+        unnamed = host.state.unnamed_dir
+        _make_missing(base, MOUNTED_TREES, MOUNTED_FILES, first_in=unnamed)
         _seed_config(host)
     except OSError as problem:
         raise _unprepared(problem, base, "a session may have made it so: ") from None

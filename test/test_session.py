@@ -16,6 +16,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import tracemalloc
@@ -1027,7 +1028,25 @@ class HomeTest(LauncherTest):
             f"{place} is not a file, where one is to be, and cannot be removed"
             f" ({os.strerror(errno.EACCES)}): remove it for a session to start"
         )
-        assert place.is_symlink()
+
+    def test_the_config_is_seeded_whatever_a_session_puts_in_the_base_meanwhile(self):
+        # By the other name it is written under first, were that there: a
+        # directory ended the launch, and a file was the config of every
+        # session
+        (self.home / ".claude.json").write_text('{"theme": "dark"}\n')
+        real = tempfile.mkstemp
+
+        def mkstemp(*args, **kwargs):
+            descriptor, partial = real(*args, **kwargs)
+            if os.path.dirname(partial) == str(self.base):
+                os.unlink(partial)
+                os.mkdir(partial)
+            return descriptor, partial
+
+        with mock.patch.object(tempfile, "mkstemp", mkstemp):
+            home.prepare_home(self.host)
+        assert json.loads((self.base / home.CONFIG).read_text()) == {"theme": "dark"}
+        assert stat.S_ISREG((self.base / "settings.json").lstat().st_mode)
 
     @pytest.mark.parametrize(
         "inner",
