@@ -12,7 +12,7 @@ import { useHeldAtTop } from "../../hooks.js";
 import { showInPanel } from "../../components/tabs.js";
 import { Panel } from "../../components/ui.js";
 import { linesSaid } from "./changes.js";
-import { filteredRun, programsLive, runningOf } from "./live.js";
+import { filteredRun, loneRunOf, programsLive } from "./live.js";
 import { ranked } from "../parts.js";
 import { toldCard } from "./told.js";
 import { turnsCard } from "./turns.js";
@@ -285,18 +285,16 @@ export function tabCards(trace, live, health = trace.tally.health.points) {
             : (read ?? fetched ?? "none written"),
         },
     // What ended for want of memory first, whether or not its readings
-    // are drawn, and those of sessions at once are not, live or over
+    // are drawn. Live where the stream's are, of the one session that
+    // names it, before what its trace has of sessions at once
     health: tally.health.out_of_memory
       ? { detail: "out of memory", tone: "critical" }
       : tally.health.samples
         ? { detail: `peak ${fmt.memory(peak)}` }
         : {
             ...unknown,
-            detail: tally.health.at_once
-              ? "not drawn"
-              : live && runningOf(trace.id)
-                ? "live"
-                : once,
+            detail:
+              live && loneRunOf(trace.id) ? "live" : tally.health.at_once ? "not drawn" : once,
           },
     record: { detail: "where it is kept" },
   };

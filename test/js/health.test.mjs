@@ -118,21 +118,20 @@ const point = (t) => ({ t, memory: 1, cpu: 1 });
 
 /**
  * The stream saying that the session of conversation c runs, with these
- * samples of its health and its latest event
+ * samples of its health and its latest event, and with it as many more
+ * that name the conversation too, each with those samples of its own
  * @param {number[]} times
  * @param {string} [latest]
+ * @param {number[][]} [beside]
  */
-function streamSays(times, latest = "") {
-  store.runs.value = /** @type {never} */ ({
-    runs: [
-      {
-        id: "r",
-        status: "running",
-        conversation: { id: "c" },
-        live: { health: times.map(point), latest },
-      },
-    ],
-  });
+function streamSays(times, latest = "", beside = []) {
+  const runs = [times, ...beside].map((sampled, at) => ({
+    id: `r${at}`,
+    status: "running",
+    conversation: { id: "c" },
+    live: { health: sampled.map(point), latest },
+  }));
+  store.runs.value = /** @type {never} */ ({ runs });
 }
 
 // A trace of conversation c of two samples
@@ -164,16 +163,28 @@ test("followed, a conversation's health is its trace's then what the stream said
   await until(() => page.root.textContent === "10,20,30,40", "the newer sample");
 });
 
-test("of sessions that ran at once, a conversation's health takes nothing of the stream", () => {
-  // Which is its own is not known, and the run the stream gives it may
-  // be the other's: none of its points, for the tab or the timeline
+test("while several sessions that run name it, a conversation's health takes nothing of the stream", async () => {
+  // Which is its own is not known, and its trace, read before the other
+  // had a reading, does not say they ran at once yet: none of the
+  // points of either, for the tab or the timeline
+  streamSays([10, 20, 30], "", [[25, 35]]);
+  render(h(Health, { follow: true }), page.root);
+  assert.equal(page.root.textContent, "10,20");
+  // The other over, the one that names it alone is its own
   streamSays([10, 20, 30]);
+  await until(() => page.root.textContent === "10,20,30", "the one session's samples");
+});
+
+test("of sessions that ran at once before, the one that runs alone now is drawn as the stream says", () => {
+  // What its trace says of sessions at once is of any of its time, and
+  // of its points alone: the conversation carried on in one session
   const atOnce = /** @type {never} */ ({
     id: "c",
     tally: { health: { points: [], samples: 0, out_of_memory: 0, at_once: true } },
   });
+  streamSays([2010, 2040]);
   render(h(Health, { follow: true, of: atOnce }), page.root);
-  assert.equal(page.root.textContent, "");
+  assert.equal(page.root.textContent, "2010,2040");
 });
 
 test("followed, a conversation's health is drawn again for a newer sample alone", async () => {

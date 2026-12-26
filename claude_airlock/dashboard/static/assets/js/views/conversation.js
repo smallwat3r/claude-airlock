@@ -35,6 +35,7 @@ import { AgentsSection } from "./conversation/agents.js";
 import { ChangesTable } from "./conversation/changes.js";
 import { CommandsTab } from "./conversation/commands.js";
 import {
+  loneRunOf,
   ONCE_OVER,
   programsLive,
   records,
@@ -266,13 +267,13 @@ function FilesTab({ slug, id, trace, opened }) {
 }
 
 /**
- * The health of a running session whose trace has none, as the stream
- * says it (see useHealth), its time running on to now while followed
- * (tail)
+ * The health of a running session whose trace draws none, as the stream
+ * says it of the one that names the conversation (see useHealth), its
+ * time running on to now while followed (tail)
  * @param {{ id: string, points: readonly HealthPoint[], tail: boolean }} props
  */
 function LiveHealth({ id, points, tail }) {
-  const run = runningOf(id);
+  const run = loneRunOf(id);
   if (!run)
     return h(Empty, {
       text: `the health shows ${ONCE_OVER}`,
@@ -306,8 +307,8 @@ function TracedHealth({ slug, id, trace, tail, points }) {
  * What the health tab says in place of the readings of sessions that ran
  * at once, none of them known for the conversation's own (see OthersSaid,
  * which says that over the tabs): a line through those of both would be
- * of neither, and the run the stream gives the conversation may be the
- * other's
+ * of neither. Of what its trace has, whenever that was: the one session
+ * that runs now is drawn under it as the stream says it, see HealthTab
  */
 function HealthAtOnce() {
   return h(
@@ -344,7 +345,14 @@ function OutOfMemory({ ended }) {
 export function HealthTab({ slug, id, trace, live, tail, points }) {
   const health = trace.tally.health;
   const ended = h(OutOfMemory, { ended: health.out_of_memory });
-  if (health.at_once) return [ended, h(HealthAtOnce, null)];
+  if (health.at_once) {
+    const alone = live && loneRunOf(trace.id);
+    return [
+      ended,
+      h(HealthAtOnce, null),
+      alone ? h(LiveHealth, { id: trace.id, points, tail }) : null,
+    ];
+  }
   if (!health.samples) {
     return [
       ended,
@@ -625,8 +633,8 @@ function LiveBar({ trace, problem, tagged, following, onFollow, onRefresh }) {
   const asItRuns = [
     ...(filtered ? ["requests through the egress proxy"] : []),
     ...(records(run, "processes") ? ["programs"] : []),
-    // Not that of sessions at once, see HealthAtOnce
-    ...(trace.tally.health.at_once ? [] : ["health"]),
+    // Of the one session that names it alone, see useHealth
+    ...(loneRunOf(trace.id) ? ["health"] : []),
   ];
   const later = filtered ? "the rest" : "its connections";
   const shown =

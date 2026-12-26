@@ -17,15 +17,33 @@ import { NO_POINTS, useChartPoints } from "../parts.js";
 export const ONCE_OVER = "once the session is over";
 
 /**
- * The running session a conversation is the own conversation of, as the
- * stream last said it
+ * The running sessions that name a conversation for their own, as the
+ * stream last said them: more than one where sessions of its project run
+ * side by side, each written in the time of the other's conversation too
  * @param {string} id
  */
-export function runningOf(id) {
-  return (
-    store.runs.value?.runs.find((run) => run.status === "running" && run.conversation?.id === id) ??
-    null
+const running = (id) =>
+  (store.runs.value?.runs ?? []).filter(
+    (run) => run.status === "running" && run.conversation?.id === id,
   );
+
+/**
+ * The running session a conversation is the own conversation of, as the
+ * stream last said it: the first of those that name it
+ * @param {string} id
+ */
+export const runningOf = (id) => running(id)[0] ?? null;
+
+/**
+ * The running session that alone names a conversation for its own, none
+ * where several do: which of them is its own is not known while they
+ * run, and what the stream says of one is not drawn as the
+ * conversation's
+ * @param {string} id
+ */
+export function loneRunOf(id) {
+  const naming = running(id);
+  return naming.length === 1 ? naming[0] : null;
 }
 
 /**
@@ -75,9 +93,9 @@ export function healthOn(traced, streamed) {
  * it, then of one that runs as the stream says it since, while the page
  * follows it (follow). Not followed, what the stream said stays, for the
  * page to hold still. Drawn again as the stream says a newer sample, not
- * as it says anything else of the session. Nothing of the stream where
- * its trace says sessions ran at once: which is its own is not known
- * then, and the run the stream gives it may be the other's.
+ * as it says anything else of the session. Nothing of the stream while
+ * several sessions that run name it (see loneRunOf), whatever its trace
+ * said of sessions at once when it was last read.
  * @param {TraceRead} trace
  * @param {boolean} follow
  */
@@ -85,8 +103,7 @@ export function useHealth(trace, follow) {
   // What the stream said, the same points until it says a newer one
   const said = useRef(NO_POINTS);
   const latest = useComputed(() => {
-    const run = trace.tally.health.at_once ? null : runningOf(trace.id);
-    const points = run?.live?.health ?? NO_POINTS;
+    const points = loneRunOf(trace.id)?.live?.health ?? NO_POINTS;
     if (points.at(-1)?.t !== said.current.at(-1)?.t) said.current = points;
     return said.current;
   });

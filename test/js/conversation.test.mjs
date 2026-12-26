@@ -311,30 +311,46 @@ test("the health of sessions that ran at once is said not to be drawn, and why",
   assert.deepEqual(none.card, { detail: "none recorded" });
 });
 
-test("live, the health of sessions at once is not drawn from the stream either", () => {
-  // The stream gives the conversation a run, which may be the other
-  // session's: both are written in its time
-  const theirs = [point(10, 3500 * 2 ** 20)];
+/**
+ * The stream saying that sessions of those ids run, each naming
+ * conversation c and with these points of its health
+ * @param {string[]} ids
+ * @param {object[]} points
+ */
+function runningSaid(ids, points) {
   store.runs.value = /** @type {never} */ ({
-    runs: [
-      {
-        id: "r2",
-        container: "claude-proj-2",
-        status: "running",
-        conversation: { id: "c" },
-        started: { recorded: ["processes"] },
-        live: { health: theirs, latest: "" },
-      },
-    ],
+    runs: ids.map((id) => ({
+      id,
+      status: "running",
+      conversation: { id: "c" },
+      started: { recorded: ["processes"] },
+      live: { health: points, latest: "" },
+    })),
   });
+}
+
+test("live, the health tab draws the stream's readings of the one session that names it", () => {
+  const points = [point(10, 300 * 2 ** 20)];
+  const LIVE = "1 sample, the latest the dashboard followed, the whole of its health shows";
   try {
-    const both = healthSaid({ at_once: true }, true, theirs);
+    // Two that ran at once before, the conversation carried on in one
+    // alone: under what its trace says of those, the one that runs
+    runningSaid(["r3"], points);
+    const carried = healthSaid({ at_once: true }, true, points);
+    assert.ok(carried.drawn.startsWith(`${AT_ONCE}${LIVE}`));
+    assert.deepEqual(carried.card, { count: null, detail: "live" });
+    const alone = healthSaid({}, true, points);
+    assert.ok(alone.drawn.startsWith(LIVE));
+    assert.deepEqual(alone.card, { count: null, detail: "live" });
+    // Two run and both name it, which is its own is not known: neither
+    // is drawn, whether or not its trace says they ran at once yet
+    runningSaid(["r2", "r1"], points);
+    const both = healthSaid({ at_once: true }, true);
     assert.equal(both.drawn, AT_ONCE);
     assert.deepEqual(both.card, { count: null, detail: "not drawn" });
-    // Of one session alone that runs, the stream's, as its card says
-    const alone = healthSaid({}, true, theirs);
-    assert.ok(alone.drawn.startsWith("1 sample, the latest the dashboard followed"));
-    assert.deepEqual(alone.card, { count: null, detail: "live" });
+    const unread = healthSaid({}, true);
+    assert.ok(unread.drawn.startsWith("the health shows once the session is over"));
+    assert.deepEqual(unread.card, { count: null, detail: "once over" });
   } finally {
     store.runs.value = null;
   }
