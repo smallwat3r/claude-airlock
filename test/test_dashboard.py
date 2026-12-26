@@ -214,6 +214,23 @@ class KeptTest:
         # A thread for as long as something is asked for, and no longer
         wait_until(lambda: maker._thread is None)
 
+    def test_what_could_not_be_made_is_said_in_the_log_and_the_next_made(
+        self, caplog: pytest.LogCaptureFixture
+    ):
+        ready = threading.Event()
+        maker: kept.Maker[str] = kept.Maker("made", done=ready.set)
+
+        def spoilt() -> tuple[object, str | None]:
+            raise TypeError("as a session wrote it")
+
+        assert maker.get("spoilt", 0, spoilt, group="mine") is None
+        assert maker.get("sound", 0, lambda: (0, "made"), group="mine") is None
+        assert ready.wait(30)
+        assert maker.get("sound", 0, lambda: (0, "made"), group="mine") == "made"
+        (said,) = (record for record in caplog.records if record.name == kept.LOG.name)
+        assert said.getMessage() == "made: 'spoilt' of 'mine' could not be made"
+        assert "TypeError: as a session wrote it" in caplog.text
+
     def test_a_listing_that_took_long_is_kept_as_many_times_as_long(self):
         times = copies.CopyTimes(Host("/home/me", "/home/me/proj", "", ""))
         quick = conversations.Listed((), 0, times, took=0.01)

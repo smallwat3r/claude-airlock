@@ -10,6 +10,7 @@ of for."""
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections import OrderedDict, deque
@@ -19,6 +20,9 @@ from typing import NamedTuple
 # The most values kept, of one group where they are kept apart, the least
 # lately asked for let go first
 MOST_KEPT = 4000
+# Where a value that could not be made is said: uvicorn's log, which
+# docker keeps
+LOG = logging.getLogger(__name__)
 
 # What makes a value: what it was made of, as it was read, and the value,
 # none for one that could not be made
@@ -146,7 +150,16 @@ class Maker[Value]:
                 asked = self._asked.popleft()
             try:
                 made_of, value = asked.make()
-            except Exception:  # noqa: BLE001, what it is made of is a session's to write
+            except Exception:
+                # What it is made of is a session's to write. A page is
+                # given none of it, and asks again: why is for whoever
+                # reads the log
+                LOG.exception(
+                    "%s: %r of %r could not be made",
+                    self._name,
+                    asked.key,
+                    asked.group,
+                )
                 made_of, value = None, None
             with self._lock:
                 self._pending.discard((asked.group, asked.key))
