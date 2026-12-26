@@ -971,6 +971,32 @@ class HomeTest(LauncherTest):
             " session to start"
         )
 
+    @pytest.mark.parametrize(
+        "inner",
+        [
+            "../beside",
+            "../beside/x.md",
+            ".",
+            "./x.md",
+            "z/../x.md",
+            "z//x.md",
+            "/x.md",
+            "",
+        ],
+    )
+    def test_no_place_is_made_by_what_is_no_path_of_names_in_the_base(self, inner: str):
+        # No caller has such a one. A directory next to the base was
+        # removed by the first, as what is in the way of a place is, and
+        # the base itself emptied by the third
+        home.prepare_home(self.host)
+        for held in (self.state / "beside" / "held", self.base / "x.md" / "held"):
+            held.mkdir(parents=True)
+        before = kept_in(self.state)
+        with pytest.raises(ValueError, match="no path of names in the base"):
+            home.place_anew_in_base(self.host, inner)
+        assert not home.place_in_base(self.host, inner)
+        assert kept_in(self.state) == before
+
     def test_a_link_of_the_users_own_in_the_hosts_claude_is_theirs(self):
         # The user's kit of skills kept elsewhere, as it is
         skills = self.home / ".claude" / "skills"

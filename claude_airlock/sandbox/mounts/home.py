@@ -478,9 +478,14 @@ def _placed(host: Host, inner: str, *, anew: bool) -> bool:
     What is in the way, anything a session put there that is no plain
     directory or file, is removed and said with anew, and has the place
     given up without. OSError with the path for what could not be
-    done."""
+    done. ValueError for what is no path of names in the base, an empty
+    name, . or .. among them: what is made and removed by such a one is
+    the base itself, or out of it."""
     base = host.state.sandbox_claude_dir
-    *above, name = inner.split(os.sep)
+    names = inner.split(os.sep)
+    if not all(names) or not {os.curdir, os.pardir}.isdisjoint(names):
+        raise ValueError(f"no path of names in the base: {inner!r}")
+    *above, name = names
     path = base
     current = os.open(base, _OPENED)
     try:
@@ -510,13 +515,13 @@ def place_in_base(host: Host, inner: str) -> bool:
     there already, and nothing else goes over the rest. Nor through
     anything a session put in the base that is no plain directory or
     file: a mount over a link would land where the link says. Nor where
-    it cannot be made, see _placed."""
-    names = inner.split(os.sep)
-    if managed(names[0], spelling(host)) or not all(names) or ".." in names:
+    it cannot be made, or for what is no path of names in the base, see
+    _placed."""
+    if managed(inner.partition(os.sep)[0], spelling(host)):
         return False
     try:
         return _placed(host, inner, anew=False)
-    except OSError:
+    except (OSError, ValueError):
         return False
 
 
@@ -550,7 +555,8 @@ def place_anew_in_base(host: Host, inner: str) -> None:
     on reading what is there. Not for a name the launcher has its own
     way with (see managed), nor for a path the base has no place for
     (see base_takes) or that has a NUL in it, which no file has. Fatal
-    when it cannot be done, see _unprepared."""
+    when it cannot be done, see _unprepared. ValueError for what is no
+    path of names in the base, see _placed."""
     base = host.state.sandbox_claude_dir
     try:
         _placed(host, inner, anew=True)
