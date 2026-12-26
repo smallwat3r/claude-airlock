@@ -385,6 +385,30 @@ def _budget_header(reading: Reading, walked: bool) -> list[str]:
     return lines
 
 
+def placed_in_order(
+    placing: Placing, budget: Budget, chosen: Filter
+) -> tuple[list[Event], list[str]]:
+    """The events of a trace in the order they happened, those chosen,
+    each thing on the network held against the calls running then (see
+    Placing.ordered), within the time of the trace's budget. And the
+    line of the header that says how much of the network was not held
+    against them once that time was up, none when all of it was: those
+    lines say nothing of a call, which is not to read as none running."""
+    # A part of it that takes nothing, so not spent by the bytes of the
+    # trace, which its captures may have spent by now
+    within = budget.short_of(0)
+    timeline = Timeline(within)
+    events = placing.ordered(timeline, chosen)
+    if not timeline.unmarked:
+        return events, []
+    said = (
+        f"NOT ALL WORKED OUT, {within.said()}: the last {timeline.unmarked}"
+        " connections and files of secrets opened say neither the call they"
+        " were made during nor that none ran"
+    )
+    return events, [labelled("during", said)]
+
+
 class Side(NamedTuple):
     """The events of a transcript: those of each line of what it holds as
     the launcher copied it, with how the line is dated (see
@@ -596,11 +620,14 @@ def traced_session(
     Edits compared, within the budget (see trace_budget) but the share
     kept for its captures (see transcripts_budget), and the header says
     what that left out: the session's own first, then those of its
-    subagents. Fatal for a budget spent before the session's own is
-    read. With remembered, what the last trace made with it worked out
-    is not worked out again, and what this one works out is kept in it
-    for the next. ongoing: the containers known to run, whose sessions'
-    records are taken up to now, see Recorded.stay."""
+    subagents. Its events are put in order within its time (see
+    placed_in_order), and the header says what of the network was not
+    held against the calls once that was up. Fatal for a budget spent
+    before the session's own is read. With remembered, what the last
+    trace made with it worked out is not worked out again, and what this
+    one works out is kept in it for the next. ongoing: the containers
+    known to run, whose sessions' records are taken up to now, see
+    Recorded.stay."""
     transcripts = transcripts_budget(budget)
     if remembered is None:
         reading = Reading(transcripts, made=EVENTS_MADE)
@@ -699,10 +726,13 @@ def _traced(
         # was, and a header without a word of them would read as if the
         # session had done nothing there
         net_lines = [labelled("network", NO_TIME)]
+    placing.happened([*net_events, *noted])
+    events, not_during = placed_in_order(placing, budget, chosen)
     header = [
         *_session_header(own, subagents, named, unread, taken),
         *_dated_header(placing),
         *_budget_header(reading, compared_short),
+        *not_during,
         *summary(entries, project_dir, flagged.planted, flagged.calls, figures),
         *(
             labelled("sandbox", start_summary(event))
@@ -713,8 +743,6 @@ def _traced(
         *(labelled(about, said) for about, said in noted_rows),
         *chosen.header(),
     ]
-    placing.happened([*net_events, *noted])
-    events = placing.ordered(Timeline(), chosen)
     settled = recorded is None or recorded.settled
     return SessionTrace(
         header,

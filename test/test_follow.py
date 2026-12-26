@@ -500,7 +500,6 @@ class FollowTest(LauncherTest):
     def test_what_a_connection_is_made_during_is_bounded(self):
         # A session can leave any number of calls running without a
         # result, and every connection is looked at
-        timeline = stream.Timeline()
         now = time.time()
 
         def issued(number: int, ago: float) -> Event:
@@ -508,23 +507,27 @@ class FollowTest(LauncherTest):
             ran = [f"$ make {number}"]
             return Event(now - ago, Who.CLAUDE, "bash", ran, fields, call=True)
 
-        for number in range(30):
-            timeline.take(issued(number, 100 - number))
-        # Noted again under its id, it is among the latest noted
-        timeline.take(issued(0, 50))
+        def left_running() -> stream.Timeline:
+            timeline = stream.Timeline()
+            for number in range(30):
+                timeline.take(issued(number, 100 - number))
+            # Noted again under its id, it is among the latest noted
+            timeline.take(issued(0, 50))
+            return timeline
+
         made = Event(now, Who.SANDBOX, Kind.NET, ["tcp"], {})
         with (
             mock.patch.object(stream, "MOST_LOOKED_AT", 20),
             mock.patch.object(stream, "MOST_DURING", 5),
         ):
-            timeline.take(made)
+            left_running().take(made)
         # Looked for among the latest noted, the latest started named and
         # the others counted
         assert made.fields["during"] == ["c26", "c27", "c28", "c29", "c0"]
         assert made.fields["during_more"] == 15
         assert made.notes == ["during: $ make 0 (+19 more)"]
         alone = Event(now, Who.SANDBOX, Kind.NET, ["tcp"], {})
-        timeline.take(alone)
+        left_running().take(alone)
         assert len(alone.fields["during"]) == 30
         assert "during_more" not in alone.fields
 

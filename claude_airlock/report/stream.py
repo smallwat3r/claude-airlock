@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 
+from ..budget import Budget
 from ..events import Event, Kind, Stage, Who, Wrong, labelled
 from .layout import shown_what, went_wrong
 from .transcripts.calls import call_label
@@ -112,9 +113,17 @@ class Timeline:
     says it ran says so after the call it is said to be made during:
     either that line was written later than it says, or one ahead of it
     was dated ahead of when it was written, as it can be up to now, and
-    the call named may not be the one that ran then."""
+    the call named may not be the one that ran then.
 
-    def __init__(self) -> None:
+    How many calls there are, how they are dated and how long each runs
+    is the session's to write, so what an event costs here does not go by
+    them: the calls are looked through for those to let go of as often
+    as it takes to cost what was noted since (see _forget), and for
+    those running among the latest noted alone (see _mark). Within a
+    budget, that of a trace, nothing is taken once its time is up: what
+    happened on the network from then on is counted, see unmarked."""
+
+    def __init__(self, within: Budget | None = None) -> None:
         # By their ids, the id noted under last at the end, each with the
         # calls noted under it in their order
         self._calls: dict[str, deque[RunningCall]] = {}
@@ -123,8 +132,19 @@ class Timeline:
         # The latest time seen, the events of the network can come late
         self._now = 0.0
         # From when the calls are next looked through for those to let
-        # go of, not with every one of them
+        # go of, not with every one of them, how many the last look left
+        # kept and how many were noted since, see _forget
         self._next_look = 0.0
+        self._left_kept = 0
+        self._noted_since = 0
+        # The latest calls noted as _mark looks through them, none once
+        # one more is noted or some are let go of, see _latest_noted
+        self._latest: list[tuple[str, RunningCall]] | None = None
+        # What the events are taken within, none for no bound, and how
+        # many things on the network were not held against the calls
+        # once its time was up
+        self._within = within
+        self.unmarked = 0
         # When the container of each session was started, by its name
         self._began: dict[str, float] = {}
         # When the calls of lines dated back say they ran, as spans that
@@ -167,14 +187,22 @@ class Timeline:
         when the containers were started is still known."""
         self._calls.clear()
         self._kept = 0
+        self._latest = None
 
     def take(self, event: Event) -> None:
         """Note a tool call or its result, or mark an event of the
         network, or a file of secrets opened, with the calls running at
-        its time."""
+        its time. Neither once the time of what it is taken within is
+        up: a call not noted would have what came during it marked as
+        made during none, so from then on nothing is marked, and what
+        would be is counted."""
         fields = event.fields
         if fields.get(DATED_BACK_FIELD) or fields.get(DATED_AHEAD_FIELD):
             # Of a line whose time is not when it was written, see Placing
+            return
+        marked = _made_during_calls(event)
+        if self._within is not None and self._within.spent is not None:
+            self.unmarked += marked
             return
         # No later than it is: an entry is the session's to date, and one
         # dated ahead would have all that is read after it be too long ago
@@ -182,13 +210,7 @@ class Timeline:
         call = fields.get("id")
         if event.call and isinstance(call, str):
             self._note(event, call)
-        elif (
-            event.kind is Kind.NET
-            # A connection when it is made, not what comes of it later
-            and fields.get("stage") not in (Stage.OUTCOME, Stage.PROGRESS)
-            # Not what Claude Code sends to the model, which no call makes
-            and not fields.get("model_api")
-        ) or event.kind is Kind.SECRET:
+        elif marked:
             self._mark(event)
 
     def _note(self, event: Event, call: str) -> None:
@@ -218,6 +240,8 @@ class Timeline:
         noted.append(ran)
         self._calls[call] = noted
         self._kept += 1
+        self._noted_since += 1
+        self._latest = None
         self._forget()
 
     def _forget(self) -> None:
@@ -226,8 +250,20 @@ class Timeline:
         past MOST_CALLS: of the id noted under longest ago, the first
         noted. As calls are noted, not as the network is marked: what
         follows a session without a capture marks nothing, and still runs
-        for as long as the session does."""
-        if self._now >= self._next_look:
+        for as long as the session does.
+
+        The look for those that ended goes through every call kept. It
+        is taken no sooner than TIMELINE_SLACK after the last one, by
+        the times the events give, nor before as many calls were noted
+        as that one left kept: a session dates its lines as it likes,
+        each past the slack after the one before with every result
+        last, and a look at each call would go through all of them. So
+        a look costs what was noted since the last. A call that ended
+        is kept the longer for it, which changes nothing it is said of:
+        it ended before anything that is marked from now on. It is one
+        of those looked through meanwhile, in the place of an earlier
+        one where more than MOST_LOOKED_AT are kept."""
+        if self._now >= self._next_look and self._noted_since >= self._left_kept:
             self._next_look = self._now + TIMELINE_SLACK
             forgotten = self._now - TIMELINE_SLACK
             for call, noted in list(self._calls.items()):
@@ -237,6 +273,7 @@ class Timeline:
                     self._calls[call] = left
                 else:
                     del self._calls[call]
+            self._left_kept, self._noted_since = self._kept, 0
         while self._kept > MOST_CALLS:
             oldest = next(iter(self._calls))
             noted = self._calls[oldest]
@@ -251,17 +288,9 @@ class Timeline:
             return
         container = event.fields.get("container")
         since = self._began.get(container, 0.0) if isinstance(container, str) else 0.0
-        latest_noted = itertools.islice(
-            (
-                (call, ran)
-                for call, noted in reversed(self._calls.items())
-                for ran in reversed(noted)
-            ),
-            MOST_LOOKED_AT,
-        )
         running = [
             (call, ran)
-            for call, ran in latest_noted
+            for call, ran in self._latest_noted()
             if since <= ran.started <= event.when <= ran.ended
         ]
         # In the order they were noted
@@ -283,6 +312,35 @@ class Timeline:
         if self._over_dated_back(event.when):
             event.notes.append(DURING_DATED_BACK)
             event.fields[DURING_DATED_BACK_FIELD] = True
+
+    def _latest_noted(self) -> list[tuple[str, RunningCall]]:
+        """The latest MOST_LOOKED_AT calls noted, the latest first, each
+        with its id: listed once for all that is marked until one more
+        is noted or some are let go of. A session can make any number of
+        connections between two calls, and each is held against these."""
+        if self._latest is None:
+            noted = (
+                (call, ran)
+                for call, of_id in reversed(self._calls.items())
+                for ran in reversed(of_id)
+            )
+            self._latest = list(itertools.islice(noted, MOST_LOOKED_AT))
+        return self._latest
+
+
+def _made_during_calls(event: Event) -> bool:
+    """Whether an event is of what is said to be made during the calls
+    running then, see Timeline: a file of secrets opened, and what
+    happened on the network."""
+    if event.kind is Kind.SECRET:
+        return True
+    return (
+        event.kind is Kind.NET
+        # A connection when it is made, not what comes of it later
+        and event.fields.get("stage") not in (Stage.OUTCOME, Stage.PROGRESS)
+        # Not what Claude Code sends to the model, which no call makes
+        and not event.fields.get("model_api")
+    )
 
 
 def ordered[Found](

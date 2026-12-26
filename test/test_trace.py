@@ -2712,6 +2712,111 @@ class DuringTest:
         assert went_wrong(shown[1])
         assert not went_wrong(shown[2])
 
+    # A time of the past for what is made here, which a timeline takes
+    # for no later than now
+    THEN = 1_750_000_000.0
+
+    @classmethod
+    def issued(cls, number: int, after: float, live: bool = False) -> Event:
+        """A command issued so long after THEN that is not over an hour
+        later: as a transcript that is all there has it, by how long its
+        result says it took, or live, with no result yet."""
+        ends = {"stage": Stage.CALL} if live else {"seconds": 3600.0 + after}
+        fields = {"tool": "Bash", "id": f"t{number}", **ends}
+        said = [f"$ make {number}"]
+        return Event(cls.THEN + after, Who.CLAUDE, "bash", said, fields, call=True)
+
+    @classmethod
+    def connected(cls, after: float) -> Event:
+        return Event(cls.THEN + after, Who.SANDBOX, Kind.NET, ["tcp"], {})
+
+    def test_calls_dated_far_apart_cost_what_calls_dated_close_do(self):
+        # A session dates its lines as it likes. Each call dated past the
+        # slack of the timeline after the one before, and none over by the
+        # last, had every call kept looked through for each one noted.
+        # Timed against the same calls dated close, on the one machine:
+        # CI's macOS runner is many times slower than another
+        def took(apart: float, live: bool) -> float:
+            found = [self.issued(at, at * apart, live) for at in range(3000)]
+            began = time.monotonic()
+            ordered(found, lambda event: event, Timeline(), EVERYTHING)
+            return time.monotonic() - began
+
+        apart = stream.TIMELINE_SLACK + 1
+        for live in (False, True):
+            assert any(10 * took(0.01, live) > took(apart, live) for _ in range(3))
+
+    def test_a_connection_is_held_against_the_calls_as_they_are_by_then(self):
+        # What is looked through for the calls running is kept from one
+        # connection to the next, and is another once a call is noted or
+        # all are let go of
+        timeline = Timeline()
+
+        def during(after: float) -> list[str]:
+            made = self.connected(after)
+            timeline.take(made)
+            return made.notes
+
+        timeline.take(self.issued(1, 0, live=True))
+        assert during(1) == during(2) == ["during: $ make 1"]
+        timeline.take(self.issued(2, 3, live=True))
+        assert during(4) == ["during: $ make 2 (+1 more)"]
+        over = {"tool": "Bash", "id": "t2", "stage": Stage.RESULT}
+        timeline.take(Event(self.THEN + 5, Who.CLAUDE, "bash", [], over, call=True))
+        assert during(6) == ["during: $ make 1"]
+        timeline.let_go()
+        assert during(7) == ["(no call running)"]
+
+    def test_what_happens_once_a_trace_is_out_of_time_says_no_call(self):
+        # The time of a trace is up while its events are put in order:
+        # from then on nothing is held against the calls, and that is
+        # counted, not said as made while no call ran
+        clock = [0.0]
+        timeline = Timeline(Budget(60, clock=lambda: clock[0]))
+        made = [self.connected(after) for after in (1, 2, 3)]
+        timeline.take(self.issued(1, 0))
+        timeline.take(made[0])
+        clock[0] = 61.0
+        for late in (self.issued(2, 1.5), *made[1:]):
+            timeline.take(late)
+        assert made[0].notes == ["during: $ make 1"]
+        assert [(later.notes, "during" in later.fields) for later in made[1:]] == [
+            ([], False),
+            ([], False),
+        ]
+        assert timeline.unmarked == 2
+
+        # As the header of a trace says it, all of its events shown
+        def placed(budget: Budget) -> tuple[list[Event], list[str]]:
+            placing = Placing()
+            opened = Event(self.THEN + 2, Who.SANDBOX, Kind.SECRET, ["/p/.env"], {})
+            placing.happened([self.issued(1, 0), self.connected(1), opened])
+            return session_trace.placed_in_order(placing, budget, EVERYTHING)
+
+        late = Budget(60, clock=lambda: clock[0])
+        clock[0] += 61.0
+        shown, said = placed(late)
+        assert said == [
+            labelled(
+                "during",
+                "NOT ALL WORKED OUT, past its limit of 60 seconds: the last 2"
+                " connections and files of secrets opened say neither the call"
+                " they were made during nor that none ran",
+            )
+        ]
+        assert [(event.what, event.notes) for event in shown] == [
+            ("bash", []),
+            (Kind.NET, []),
+            (Kind.SECRET, []),
+        ]
+        # Not for the bytes of a trace, which its captures can spend: what
+        # was read is still held against the calls
+        full = Budget(60, most_bytes=1)
+        assert not full.take(size=2)
+        shown, said = placed(full)
+        assert said == []
+        assert [event.notes for event in shown[1:]] == [["during: $ make 1"]] * 2
+
 
 class LatestSessionTest(LauncherTest):
     """Which session a plain --trace shows: the first transcript the
