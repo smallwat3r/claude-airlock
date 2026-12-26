@@ -160,12 +160,14 @@ UNLISTED_SESSIONS = Kept(2000, aged=False)
 #   The requests to the model, see api_calls.py
 CALLS = Kept(5000)
 #   The sessions with something recorded besides their transcript, of
-#   every project, see records.py: four lines for each session whose
+#   every project, see records.py: seven lines for each session whose
 #   capture and record of processes are kept at most (see KEPT_CAPTURES
-#   of capture.py and KEPT_RECORDS of processes.py), its address, its
-#   capture, its capture again with what it reached new and its
-#   processes, which is past what the egress proxy's log holds
-TRACED_SESSIONS = Kept(8000)
+#   of capture.py and KEPT_RECORDS of processes.py), its capture, its
+#   capture again with what it reached new, its processes, and of a
+#   filtered one each address it had, one of IPv6 too where the daemon
+#   gives those, and each again with what the proxy let it through to
+#   new, which is past what the egress proxy's log holds
+TRACED_SESSIONS = Kept(14000)
 # The names of the records of Lines of each project, in its directory of
 # RECORDS, see the properties of State
 DOOR_USE_FILE = "door-use.jsonl"

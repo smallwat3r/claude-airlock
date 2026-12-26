@@ -109,8 +109,9 @@ below.
 - The same network event several times in a row is one line, with how
   often (`x4`) and the numbers of the first and last (`[n1..n4]`).
 - When several sessions of the project ran at once, the trace of each
-  includes the others' network activity, each such line starting with
-  the other's container (`[claude-api-2]`).
+  includes what was recorded of the others (their network, programs,
+  uses of the doors and requests to the model), each such line starting
+  with its container (`[claude-api-2]`).
 - A plugin's call names the plugin, and `--only=skill` keeps the skills
   that ran.
 
@@ -1113,7 +1114,7 @@ going first:
 | `transcripts` | The launcher's copy of each transcript | 2 GB a session at most |
 | `views` | The dashboard's view of each long conversation, and the figures of each conversation, see [A project, and a conversation](dashboard.md#a-project-and-a-conversation) | About a third of the long transcripts' size, and a few kB for each conversation. The latest 2,000 conversations of each project, 2 GB a project, 8 GB in all |
 | `api-log` | With `CLAUDE_AIRLOCK_API_LOG=1`, each session's requests to the model and the answers | 1 GB a session, 4 GB in all |
-| `net-sessions.jsonl` | A line per recorded session, of every project | The latest 6000 |
+| `net-sessions.jsonl` | A few lines per recorded session, of every project | The latest 14,000 lines |
 | `records/PROJECT/` | Per project: the uses of the doors, how each session started, the unlisted sessions, the requests to the model, changes in what Claude Code says, and the destinations the project is known to reach | The latest few thousand lines of each |
 
 `PROJECT` is the last part of the project's path and a hash of all of
