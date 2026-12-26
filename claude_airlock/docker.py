@@ -927,7 +927,7 @@ def _over(source: str, path: str, origin: Origin, options: str) -> Mount:
     be mounted over would have every later launch refuse to start."""
     if volume_takes(path):
         return bind(source, path, origin, options)
-    _refuse_line_break(path)
+    _refuse_misread(path)
     return Mount(source, path, origin, read_only=True, long=True)
 
 
@@ -944,27 +944,42 @@ def holding(path: str, source: str = "") -> Mount:
     if volume_takes(source) and volume_takes(path):
         return bind(source, path, Origin.INSIDE, "z")
     for each in (source, path):
-        _refuse_line_break(each)
+        _refuse_misread(each)
     return Mount(source, path, Origin.INSIDE, long=True)
 
 
-def _refuse_line_break(path: str) -> None:
-    """Fatal for a path to mount the long way with a line break in it,
-    which the reader of that way changes, see _long_mount_arg."""
+# The white space docker's reader of the long way takes no path with at its
+# end: that of Go. For Python four control characters are white space too
+_GOS_SPACE = (
+    " \t\v\f\r\x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007"
+    "\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+)
+
+
+def _refuse_misread(path: str) -> None:
+    """Fatal for a path to mount the long way that the reader of that way
+    does not take as it is, see _long_mount_arg: one with a line break in
+    it, which it changes, and one that ends in white space, for which
+    docker would end the launch in words of its own."""
     if "\n" in path or "\r" in path:
-        raise Fatal(
-            f"cannot mount {path!r}: docker takes no path with a colon and a"
-            " line break, rename or remove it"
-        )
+        why = "and a line break"
+    elif path != path.rstrip(_GOS_SPACE):
+        why = "that ends in white space"
+    else:
+        return
+    raise Fatal(
+        f"cannot mount {path!r}: docker takes no path with a colon {why},"
+        " rename or remove it"
+    )
 
 
 def _long_mount_arg(source: str, path: str, read_only: bool = True) -> str:
     """A bind mount over a path with a colon in it, read-only unless
     told otherwise, written the long way, where each part is named and
     none is told from the next by a colon. Each part is a field as CSV
-    writes them, in quotes when it holds a comma or a quote. Never with
-    a line break in it, which that reader changes, see
-    _refuse_line_break, nor one that is not UTF-8, see _refuse_not_utf8."""
+    writes them, in quotes when it holds a comma or a quote. Never one
+    that reader does not take as it is, see _refuse_misread, nor one that
+    is not UTF-8, see _refuse_not_utf8."""
     _refuse_not_utf8(source, path)
     fields = [f"source={source}", f"target={path}"]
     quoted = [

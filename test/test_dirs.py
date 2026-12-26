@@ -577,6 +577,27 @@ class ExtraDirsTest(LauncherTest):
         (self.project / ".env.a:b\nc").touch()
         self.assert_refused(self.launch(), "cannot mount")
 
+    @pytest.mark.parametrize("space", [" ", "\t", "\xa0", "\u3000"])
+    def test_a_secret_with_a_colon_that_ends_in_white_space_is_refused_in_words(
+        self, space: str
+    ):
+        # docker's reader of the long way takes no such path, and ended
+        # each launch in words of its own
+        secret = self.project / f".env.a:{space}"
+        secret.touch()
+        refused = f"cannot mount {str(secret)!r}: docker takes no path with a colon"
+        self.assert_refused(self.launch(), f"{refused} that ends in white space")
+
+    def test_white_space_of_pythons_alone_is_no_reason_to_refuse_a_secret(self):
+        # docker's reader is of Go, where that is none, nor is what comes
+        # before the end of a path any to either
+        for name in (".env.a:\x1f", ".env.a: b"):
+            (self.project / name).touch()
+        flags = self.launch().flags
+        for name in (".env.a:\x1f", ".env.a: b"):
+            target = f"target={self.project}/{name}"
+            assert f"--mount=type=bind,source=/dev/null,{target},readonly" in flags
+
     def test_a_path_protected_in_two_mounted_directories_is_mounted_once(self):
         kit = self.project / "sub" / "kit"
         kit.mkdir(parents=True)
