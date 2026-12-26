@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Iterable, Iterator, Sequence
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from itertools import islice
 
 from ...budget import Budget
@@ -25,7 +26,9 @@ from .bounded import (
     LEFT_OUT,
     MOST_STAMPED_FILES,
     NOT_READ,
+    SAID_OF,
     UNWATCHED,
+    Bounded,
     Look,
     closed_entry,
     file_hash,
@@ -718,61 +721,95 @@ def _in_each_project(word: str, projects: Sequence[str]) -> list[str]:
     return found
 
 
-def _import_text(file: str, look: Look) -> str:
-    """What a file of instructions says, nothing for one that is not
-    there, is no plain file or is past what is read of one, as
-    settings_object has it of a settings file. That many bytes to parse
-    of the work of the look, nothing once that is spent."""
-    content = read_plain(file, SETTINGS_BYTES, links=True)
-    if isinstance(content, NotRead) or not look.parse(len(content)):
-        return ""
-    return content.decode("utf-8", "replace")
+class NamedImports:
+    """The paths a file of instructions names to be read with it, and those
+    the files it names do: each @path in it once, a relative one from where
+    the file that names it is and ~ as home, with whether it is a file, and
+    the file that names it, the first read that does. Taken by the word,
+    which also takes what only looks like one and misses nothing Claude
+    Code would read.
 
+    As far from it as IMPORT_DEPTH, and no more than MOST_IMPORTED of them
+    files. The nearest first, for what one file names not to push out what
+    is named next to it, and what writes says a session can write after all
+    it cannot: a session that names a hundred files in one of its own does
+    not have what the user's own name left out. Each file read is that
+    many bytes to parse of the work of the look, and each path tried a step
+    of it (see Look): no more once that is spent, which the look says. What
+    else is left out, cut says once they were gone through."""
 
-def named_imports(
-    instructions: str, home: str, look: Look
-) -> Iterator[tuple[str, bool, str]]:
-    """The paths a file of instructions names to be read with it, and
-    those the files it names do: each @path in it once, a relative one
-    from where the file that names it is and ~ as home, with whether it
-    is a file, and the file that names it, the first read that does. As
-    far from it as IMPORT_DEPTH, and no further file read once
-    MOST_IMPORTED were found: taken by the word, which also takes what
-    only looks like one and misses nothing Claude Code would read. Each
-    file read is that many bytes to parse of the work of the look, and
-    each path tried a step of it (see Look): no more once that is spent,
-    which the look says."""
-    named = {instructions}
-    files = 0
-    pending = [(instructions, 0)]
-    while pending and files < MOST_IMPORTED:
-        file, depth = pending.pop()
-        for match in _IMPORT.finditer(_import_text(file, look)):
-            word = match[1]
-            for each in dict.fromkeys((word, word.rstrip(_AFTER_IMPORT))):
-                if not look.step():
-                    return
-                path = expand_home(each, home)
-                path = os.path.normpath(os.path.join(os.path.dirname(file), path))
+    def __init__(
+        self,
+        instructions: str,
+        home: str,
+        look: Look,
+        writes: Callable[[str], object] = lambda _path: False,
+    ) -> None:
+        self._instructions = instructions
+        self._home = home
+        self._look = look
+        self._writes = writes
+        # What it imports that not all of was followed, none while it was
+        self.cut = ""
+
+    def __iter__(self) -> Iterator[tuple[str, bool, str]]:
+        named = {self._instructions}
+        files = 0
+        own = deque([(self._instructions, 0)])
+        written: deque[tuple[str, int]] = deque()
+        while waiting := own or written:
+            file, depth = waiting.popleft()
+            for path in self._named_by(file):
                 if path in named:
                     continue
                 named.add(path)
                 is_file = os.path.isfile(path)
+                if is_file and files == MOST_IMPORTED:
+                    self.cut = f"more than {MOST_IMPORTED} files"
+                    return
                 yield path, is_file, file
                 if not is_file:
                     continue
                 files += 1
                 if depth + 1 < IMPORT_DEPTH:
-                    pending.append((path, depth + 1))
+                    after = written if self._writes(path) else own
+                    after.append((path, depth + 1))
+
+    def _named_by(self, file: str) -> Iterator[str]:
+        """The paths one file names, with and without what ends a sentence
+        after each."""
+        for match in _IMPORT.finditer(self._text(file)):
+            word = match[1]
+            for each in dict.fromkeys((word, word.rstrip(_AFTER_IMPORT))):
+                if not self._look.step():
+                    return
+                path = os.path.join(
+                    os.path.dirname(file), expand_home(each, self._home)
+                )
+                yield os.path.normpath(path)
+
+    def _text(self, file: str) -> str:
+        """What a file says, nothing for one that is not there, is no plain
+        file or is past what is read of one, as settings_object has it of a
+        settings file: Claude Code reads that one, what it names is left
+        out."""
+        content = read_plain(file, SETTINGS_BYTES, links=True)
+        if content is NotRead.TOO_LARGE:
+            self.cut = f"a file of more than {SETTINGS_BYTES >> 20} MB"
+        if isinstance(content, NotRead) or not self._look.parse(len(content)):
+            return ""
+        return content.decode("utf-8", "replace")
 
 
-def imported_files(instructions: str, look: Look) -> list[str]:
+def imported_files(instructions: str, look: Look) -> Bounded:
     """The files a file of instructions has Claude read with it, theirs
-    too, no more than MOST_IMPORTED, see named_imports. Changing one of
-    those changes what Claude is told, with the CLAUDE.md as it was."""
-    named = named_imports(instructions, os.path.expanduser("~"), look)
-    files = (path for path, is_file, _ in named if is_file)
-    return list(islice(files, MOST_IMPORTED))
+    too, see NamedImports, and that there are more than are followed.
+    Changing one of those changes what Claude is told, with the CLAUDE.md
+    as it was."""
+    imports = NamedImports(instructions, os.path.expanduser("~"), look)
+    files = [path for path, is_file, _ in imports if is_file]
+    said = f"{instructions}{SAID_OF}imports {imports.cut}{LEFT_OUT}"
+    return Bounded(files, said if imports.cut else "")
 
 
 def _noted_in(tree: str) -> str:
@@ -816,7 +853,8 @@ def claude_files(
         watched += _named_files(settings, root, projects or (root,), look)
     for name in files:
         if os.path.basename(name) in INSTRUCTION_NAMES:
-            watched += imported_files(os.path.join(root, name), look)
+            imported = imported_files(os.path.join(root, name), look)
+            watched += imported.into(fingerprint)
     return watched
 
 

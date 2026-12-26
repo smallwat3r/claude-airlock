@@ -31,6 +31,7 @@ import pytest
 from harness import CHOSEN, ROOT, LauncherTest, made_for, mounted_copy, networks_env
 
 from claude_airlock import docker, errors, files, launcher, paths, settings
+from claude_airlock.budget import Budget
 from claude_airlock.recording import sidecar
 from claude_airlock.recording.net import capture
 from claude_airlock.sandbox import session
@@ -1955,7 +1956,8 @@ class ImportNamesTest(LauncherTest):
         (self.home / ".claude" / "CLAUDE.md").write_text(text)
         home.prepare_home(self.host)
         mounted = [str(self.project)]
-        from_host = withheld.HostMounts(self.host, roots=tuple(mounted))
+        written = withheld.Written.of(mounted)
+        from_host = withheld.HostMounts(self.host, written, roots=tuple(mounted))
         session.mount_own_statusline(self.host, mounted, from_host)
         ahead = len(from_host.mounted)
         before = set(self.base.rglob("*"))
@@ -2013,6 +2015,40 @@ class ImportNamesTest(LauncherTest):
             self.passed_over("and 2 more import")[len("claude-airlock: ") :]
         )
         assert said.count("\n") == 1
+
+    def test_what_a_session_names_pushes_out_nothing_the_user_does(
+        self, subtests: pytest.Subtests, capsys
+    ):
+        # Past the most of them a name had neither a mount nor a stand-in,
+        # without a word: a session read what another had left by it
+        claude = self.home / ".claude"
+        (claude / "private.md").write_text("Never push to main. @more.md\n")
+        (claude / "more.md").write_text("Ask before deleting.\n")
+        notes = self.project / "notes.md"
+        text = f"@{notes}\n@~/.claude/private.md\n"
+        for cut, named, steps in (
+            (f"more than 100 files of {claude}", "@~/.claude/z{}.md", 2_000_000),
+            ("more than is looked through", "@nothing{}", 50),
+        ):
+            notes.write_text(" ".join(named.format(n) for n in range(99)))
+            budget = Budget(60, most_steps=steps)
+            with (
+                subtests.test(cut=cut),
+                mock.patch.object(session, "check_budget", lambda _of=budget: _of),
+            ):
+                planned = self.planned(text)
+                assert planned.of_the_host == ["private.md", "more.md"]
+                said = capsys.readouterr().err
+                assert said.startswith(
+                    f"claude-airlock: {claude / 'CLAUDE.md'} imports, itself or"
+                    f" through the files it names, {cut}: what is past that is not"
+                    " mounted"
+                )
+                assert said.count("\n") == 1
+        # As many as are given a place are all of them
+        notes.write_text(" ".join(f"@~/.claude/z{n}.md" for n in range(98)))
+        assert len(self.planned(text).stand_ins) == 98
+        assert capsys.readouterr().err == ""
 
     def test_a_name_with_a_nul_in_it_is_nothing(self, capsys):
         # No file has such a name: none to mount, none a session could

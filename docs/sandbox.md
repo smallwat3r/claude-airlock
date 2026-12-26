@@ -286,6 +286,8 @@ with `CLAUDE_AIRLOCK_RW_CONFIG=1`, along with what they import.
   [the rules on links](#links-a-session-could-have-left), reads as empty.
   Otherwise one session could leave a file by that name for later ones to
   follow.
+- Up to 100 files are followed, your own ahead of those a session can
+  write. The launch says so when there are more.
 - Only the imports of `~/.claude/CLAUDE.md` count. A project's
   `CLAUDE.md` that imports a file of your `~/.claude` finds nothing,
   unless yours imports it too.

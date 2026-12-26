@@ -1072,20 +1072,53 @@ class TamperingTest(LauncherTest):
         first, second = self.project / "CLAUDE.md", self.project / "second.md"
         first.write_text("@second.md\n")
         second.write_text("@CLAUDE.md and @second.md\n")
-        assert watched.imported_files(str(first), a_look()) == [str(second)]
-        # Nor more of them than are watched, however many are named
-        for number in range(5):
-            (self.project / f"n{number}.md").touch()
-        first.write_text(" ".join(f"@n{number}.md" for number in range(5)))
-        with unittest.mock.patch.object(watched, "MOST_IMPORTED", 2):
-            assert len(watched.imported_files(str(first), a_look())) == 2
+        found = watched.imported_files(str(first), a_look())
+        assert found == bounded.Bounded([str(second)])
+
+    def test_more_files_than_are_followed_from_instructions_are_said(self):
+        # What a session has a file name pushed out what another one next
+        # to it names, which a later session then wrote unsaid
+        docs = self.project / "docs"
+        docs.mkdir()
+        instructions = self.project / "CLAUDE.md"
+        instructions.write_text("@docs/guide.md\n@docs/index.md\n")
+        (docs / "guide.md").write_text("@rules.md\n")
+        (docs / "rules.md").write_text("Never push to main.\n")
+        names = [f"n{number}.md" for number in range(5)]
+        for name in names:
+            (docs / name).touch()
+        (docs / "index.md").write_text(" ".join(f"@{name}" for name in names))
+        whole = [str(docs / name) for name in ("guide.md", "index.md", "rules.md")]
+
+        def taken() -> dict[str, str]:
+            return watched.host_exec_fingerprint(
+                [str(self.project)], work=bounded.check_budget()
+            )
+
+        every = watched.imported_files(str(instructions), a_look())
+        assert every == bounded.Bounded([*whole, *(str(docs / n) for n in names)])
+        assert bounded.left_out(taken()) == []
+        # As many as are followed are all of them
+        with unittest.mock.patch.object(watched, "MOST_IMPORTED", len(every.found)):
+            assert not watched.imported_files(str(instructions), a_look()).cut
+        with unittest.mock.patch.object(watched, "MOST_IMPORTED", 4):
+            found = watched.imported_files(str(instructions), a_look())
+            fingerprint = taken()
+        # The nearest first
+        assert found.found == [*whole, str(docs / names[0])]
+        rest = f"{instructions}: imports more than 4 files, the rest"
+        assert bounded.left_out(fingerprint) == [rest]
+        # And of one too long to be read, what it names is not known
+        (docs / "guide.md").write_text("x" * watched.SETTINGS_BYTES + " @rules.md\n")
+        rest = f"{instructions}: imports a file of more than 1 MB, the rest"
+        assert bounded.left_out(taken()) == [rest]
 
     def test_what_instructions_name_is_told_there_or_not(self):
         first, second = self.project / "CLAUDE.md", self.project / "second.md"
         first.write_text("@second.md and @gone.md, and @second.md again\n")
         second.write_text("@~/deep.md\n")
         home = str(self.home)
-        named = list(watched.named_imports(str(first), home, a_look()))
+        named = list(watched.NamedImports(str(first), home, a_look()))
         deep = str(self.home / "deep.md")
         # With what ends the sentence as a part of the name too
         gone = str(self.project / "gone.md")
@@ -1096,7 +1129,8 @@ class TamperingTest(LauncherTest):
             (gone, False, str(first)),
             (deep, False, str(second)),
         ]
-        assert watched.imported_files(str(first), a_look()) == [str(second)]
+        found = watched.imported_files(str(first), a_look())
+        assert found == bounded.Bounded([str(second)])
 
     MEMORY = "changed what Claude remembers of this project"
 

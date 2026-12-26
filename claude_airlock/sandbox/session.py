@@ -54,7 +54,7 @@ from ..settings import (
 )
 from ..words import shell_words
 from .check.bounded import Look, check_budget
-from .check.fingerprint import MOST_IMPORTED, named_imports
+from .check.fingerprint import MOST_IMPORTED, NamedImports
 from .check.git_config import home_git_configs, included_configs
 from .claude_args import is_a_command, is_driven, says_option, says_permissions
 from .ending import Ending
@@ -560,6 +560,19 @@ def _say_passed_over(naming: Sequence[str]) -> None:
     )
 
 
+def _say_cut(instructions: str, cut: str) -> None:
+    """Say that not all the user's CLAUDE.md imports was followed, and what
+    it imports that this is for (cut), with what follows from it. Nothing
+    when there is none."""
+    if not cut:
+        return
+    warn(
+        f"{instructions} imports, itself or through the files it names, {cut}:"
+        " what is past that is not mounted, and a session reads what another left"
+        " by its name. See which file names so much, a session may have written it"
+    )
+
+
 class _Import(enum.Enum):
     """What a path the user's CLAUDE.md names to be read with it is to a
     session, see _import."""
@@ -663,7 +676,10 @@ def mount_imports(
     base folds case (see spelling of home.py): made anew there, it would
     take the place of what is mounted. The files right in ~/.claude are
     given their places first, whatever the order they are named in, for
-    no name under one of them to take its place."""
+    no name under one of them to take its place. No more than MOST_IMPORTED
+    are given one, those named by what no session can write ahead of the
+    others (see NamedImports), and that there are more is said, see
+    _say_cut."""
     instructions = os.path.join(host.claude_dir, INSTRUCTIONS)
     if from_host.refused(instructions, (host.claude_dir,)) is not None:
         return []
@@ -671,13 +687,16 @@ def mount_imports(
     given: list[tuple[_Import, str, str]] = []
     not_imported: list[str] = []
     passed_over: dict[str, None] = {}
+    cut = ""
     look = Look(check_budget())
-    for path, is_file, by in named_imports(instructions, host.home, look):
-        if len(given) == MOST_IMPORTED:
-            break
+    imports = NamedImports(instructions, host.home, look, from_host.written.reaches)
+    for path, is_file, by in imports:
         what, inner = _import(host, mounted, spelt, path)
         if what is _Import.PASSED_OVER:
             passed_over[by] = None
+        elif inner and len(given) == MOST_IMPORTED:
+            cut = f"more than {MOST_IMPORTED} files of {host.claude_dir}"
+            break
         elif inner:
             given.append((what, path, inner))
         if is_file and what in (_Import.NOT_GIVEN, _Import.STAND_IN):
@@ -700,6 +719,8 @@ def mount_imports(
             args.append(standing_in(stand_in(host, INSTRUCTIONS), target))
     _say_not_imported(host, not_imported)
     _say_passed_over(list(passed_over))
+    spent = "" if look.going() else "more than is looked through"
+    _say_cut(instructions, cut or imports.cut or spent)
     return args
 
 
