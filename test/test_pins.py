@@ -669,6 +669,20 @@ def moved(tmp_path: Path, old: str, new: str, name: str = "x.Dockerfile") -> lis
     ]
 
 
+def test_a_package_of_a_manifest_that_went_down_is_told_of_either_kind(
+    tmp_path: Path,
+):
+    for kind in pins.MANIFEST_KINDS:
+        old, new = (
+            json.dumps({kind: {"prettier": version, "new": "1.0.0"}})
+            for version in ("3.10.3", "3.2.0")
+        )
+        old = old.replace(', "new": "1.0.0"', "")
+        assert moved(tmp_path, old, new, "package.json") == [
+            ("prettier", "3.10.3", "3.2.0", "went down")
+        ]
+
+
 def test_a_digest_is_held_back_under_a_tag_of_one_release_alone(tmp_path: Path):
     uv, node = "ghcr.io/astral-sh/uv", "node"
     old = (

@@ -827,11 +827,13 @@ def text_changes(path: Path, old: str, new: str) -> Iterator[Change]:
 
 
 def manifest_changes(path: Path, old: str, new: str) -> Iterator[Change]:
-    was = json.loads(old).get("dependencies", {})
-    for name, version in json.loads(new).get("dependencies", {}).items():
-        before = was.get(name)
-        if before is not None and before != version:
-            yield Change(name, path, before, version, not_later(before, version))
+    were, are = json.loads(old), json.loads(new)
+    for kind in MANIFEST_KINDS:
+        was = were.get(kind, {})
+        for name, version in are.get(kind, {}).items():
+            before = was.get(name)
+            if before is not None and before != version:
+                yield Change(name, path, before, version, not_later(before, version))
 
 
 def checksums(said: frozenset[str]) -> str:
