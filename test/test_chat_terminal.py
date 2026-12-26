@@ -1030,10 +1030,14 @@ class ReadlineTest:
             reader.type("[DX\r")
             reader.read_until("read 'hellXo'", place)
 
-    def test_a_search_of_the_lines_typed_goes_on_as_what_is_typed_is_asked_for(self):
+    def test_a_search_of_the_lines_typed_goes_on_as_what_is_typed_is_asked_for(
+        self, tmp_path
+    ):
         # Editline waits for all of a search within the key that starts
-        # it: it is not to take what asks for the end of the input
-        with self.asked(ASKED_ALL_ALONG) as reader:
+        # it: it is not to take what asks for the end of the input. The
+        # key as the editline of macOS has it, where it starts none
+        (tmp_path / ".editrc").write_text("bind ^R ed-redisplay\n")
+        with self.asked(ASKED_ALL_ALONG, HOME=str(tmp_path)) as reader:
             place = reader.read_until("0> ")
             reader.type("alpha one\r")
             place = reader.read_until("1> ", place)

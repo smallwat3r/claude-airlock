@@ -18,9 +18,9 @@ class LibrariesTest:
         gnu, editline = GnuReadline().bindings(), Editline().bindings()
         assert gnu[:2] == ["tab: complete", "set enable-bracketed-paste on"]
         assert len(gnu) == 2 + len(libraries.NEW_LINE_KEYS)
-        assert editline[0] == "bind ^I rl_complete"
-        assert len(editline) == 1 + len(libraries.EDITLINE_NEW_LINE_KEYS)
-        assert all(binding.startswith("bind -s ") for binding in editline[1:])
+        assert editline[:2] == ["bind ^I rl_complete", "bind ^R em-inc-search-prev"]
+        assert len(editline) == 2 + len(libraries.EDITLINE_NEW_LINE_KEYS)
+        assert all(binding.startswith("bind -s ") for binding in editline[2:])
 
     def test_gnu_readline_writes_the_head_and_the_prompt_itself(self):
         gnu = GnuReadline()

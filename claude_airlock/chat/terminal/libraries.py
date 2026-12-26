@@ -137,7 +137,8 @@ class Library(abc.ABC):
     @abc.abstractmethod
     def bindings(self) -> list[str]:
         """What it is told of the keys, one binding each: Tab completes,
-        and each key of a new line starts a new line of the prompt."""
+        Ctrl-R searches the lines typed where it does not by itself, and
+        each key of a new line starts a new line of the prompt."""
 
     @abc.abstractmethod
     def given(self, above: str, shown: str, begun: str) -> str:
@@ -268,9 +269,11 @@ class Editline(Library):
     lays_out_on_resize: ClassVar[bool] = True
 
     def bindings(self) -> list[str]:
-        # Told its keys in a way of its own
+        # Told its keys in a way of its own. That of macOS draws the line
+        # again for Ctrl-R unless told, the one of uv's Pythons searches
         return [
             "bind ^I rl_complete",
+            "bind ^R em-inc-search-prev",
             *(f'bind -s "{keys}" "^V^M"' for keys in EDITLINE_NEW_LINE_KEYS),
         ]
 

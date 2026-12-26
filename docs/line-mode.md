@@ -279,6 +279,7 @@ You can type a line at any time, and claude takes it up when it can.
 | Ctrl-D, `/exit`, `/quit` | Leaves |
 | Tab | Completes command names and files (`@src/main.py`) |
 | Up, Down | Earlier lines, kept from one chat of the project to the next |
+| Ctrl-R | Searches the earlier lines |
 | `/help` | Lists what you can type, including the Claude Code commands that work here |
 | `/model`, `/context`, `/usage`, `/compact`, `/clear`, `/effort`, `/config key=value`, your own commands and skills | Claude Code's commands that answer in text |
 | `/mode`, `/mode plan` | Shows or changes the permission mode (`default`, `acceptEdits`, `plan`) |
