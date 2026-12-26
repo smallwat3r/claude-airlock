@@ -32,6 +32,7 @@ does not see it, and a session does not see the host's."""
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import functools
 import json
@@ -45,7 +46,15 @@ from pathlib import Path
 from ...docker import Origin, RunArg, Tmpfs, bind, env_arg, standing_in
 from ...errors import Fatal
 from ...events import flat
-from ...files import given_back, json_object, open_up, private_dir, write_whole
+from ...files import (
+    Unopened,
+    given_back,
+    json_object,
+    open_up,
+    opened_in,
+    private_dir,
+    write_whole,
+)
 from ...notice import warn
 from ...recording.procwatch.rules import folded
 from ...settings import (
@@ -61,7 +70,7 @@ from ..login import LOGIN
 from .folding import folds_case
 from .hidden import empty_dir
 from .history import PER_PROJECT_DIRS, PROMPT_HISTORY, TRANSCRIPTS
-from .withheld import HostMounts, Kind
+from .withheld import HostMounts, Kind, moved
 
 CONFIG = ".claude.json"
 # What the agents remember for every project (their memory of the user's
@@ -176,7 +185,13 @@ def _make_missing(
     directory are each kept back as they are mounted, which says why,
     and a stand-in is mounted in its place, see HostMounts.claude_part.
     Dotfiles a session was given can have lost what it leads to, or
-    have a loop of links or a file in its place."""
+    have a loop of links or a file in its place.
+
+    Each right in the directory, by one name: for a place further down
+    in the base, where a session can put a link above it, see _placed.
+    A directory is not made through a link by its name, nor a file
+    written through one, which is given its name whole or not at all
+    (see write_whole of files.py)."""
     for name in trees:
         path = os.path.join(directory, name)
         try:
@@ -197,61 +212,82 @@ def _make_missing(
 
 
 # No more directories of what is in the way of a mount are opened up for
-# it to be removed than this, see _put_right: a session can make any
-# number of them
+# it to be removed than this, see _removed: a session can make any number
+# of them
 MOST_OPENED_UP = 10_000
+# How the base, or a directory of the launcher's own, is opened for what
+# is in it to be looked at, made and removed by a name in it
+_OPENED = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
 
 
-def _put_right(base: str, trees: tuple[str, ...], files: tuple[str, ...]) -> None:
-    """Remove what is in the base where a mount goes and is not what it
-    goes over, a directory (trees) or a plain file (files), see
-    MOUNTED_TREES and MOUNTED_FILES, for _make_missing to make it anew.
+def _removed(directory: int, name: str) -> None:
+    """Remove what is by a name in an open directory of the base, whatever
+    it is by now: the name itself, never what a link there leads to. A
+    directory goes with all a session left in it, opened up first (see
+    open_up of files.py, no more of its directories than MOST_OPENED_UP):
+    a session can take the rights to empty it away. rmtree is given the
+    directory it is in, and follows no link there either: it holds what
+    it opens against what it looked at before it removes anything
+    (shutil.rmtree.avoids_symlink_attacks)."""
+    try:
+        os.unlink(name, dir_fd=directory)
+    except OSError as problem:
+        # A directory, as Linux says it and as macOS does
+        if problem.errno not in (errno.EISDIR, errno.EPERM):
+            raise
+        open_up(name, MOST_OPENED_UP, directory)
+        shutil.rmtree(name, dir_fd=directory)
+
+
+def _put_right(
+    directory: int, name: str, kind: Callable[[int], bool], path: str
+) -> None:
+    """Remove what is by a name in an open directory of the base, where a
+    mount goes or a directory above one is, and is not what belongs
+    there, a directory or a plain file (kind): for it to be made anew.
     The base is every sandboxed session's to write. A link there would
     have the mount land where it leads, settings.json as a link into
     plugins for one: the host's, read-only, would go under the plugins
     mounted after it, and every later session of every project would
     read what a session wrote in its place. Anything else would leave
-    docker nothing to mount over. Said when it is done, by the launcher
-    that does it: what another one removed first is left to it.
+    docker nothing to mount over. Said when it is done, by where it is
+    (path), by the launcher that does it: what another one removed first
+    is left to it.
 
     A session owns what it makes there as the user does, and can take
     the rights to it away. So a directory that stays is the user's to go
     into and to write again first (see given_back of files.py), for what
-    is in it to be looked at and made, the directories above the place
-    of an import (see place_anew_in_base). And one that goes is opened
-    up with those in it (see open_up there, no more of them than
-    MOST_OPENED_UP), for all of it to be removed. Neither through a
-    link, as nothing here is."""
-    for names, kind in ((trees, stat.S_ISDIR), (files, stat.S_ISREG)):
-        for name in names:
-            path = os.path.join(base, name)
-            try:
-                mode = os.lstat(path).st_mode
-            except FileNotFoundError:
-                continue
-            if kind(mode):
-                if stat.S_ISDIR(mode) and mode & stat.S_IRWXU != stat.S_IRWXU:
-                    given_back(path, None, stat.S_IRWXU)
-                continue
-            try:
-                if stat.S_ISDIR(mode):
-                    open_up(path, MOST_OPENED_UP)
-                    shutil.rmtree(path)
-                else:
-                    os.unlink(path)
-            except FileNotFoundError:
-                continue
-            except OSError as problem:
-                raise Fatal(
-                    f"{path} is not what Claude Code keeps there, and cannot be"
-                    f" removed ({problem.strerror}): remove it for a session to"
-                    " start"
-                ) from None
-            what = "a link" if stat.S_ISLNK(mode) else "of another kind"
-            warn(
-                f"{path} was {what}, where Claude Code keeps its {name}, a session"
-                " may have left it: it is made anew, empty"
-            )
+    is in it to be looked at and made.
+
+    All of it by the name in the open directory, never by a path: a
+    session that runs meanwhile can put a link where a directory above
+    was, between a look and what follows it, and what is then done by a
+    path is done where the link leads, to a file of the host's. By a
+    name, the worst it finds there is another thing of the base's own
+    than was looked at, see _removed."""
+    try:
+        mode = os.stat(name, dir_fd=directory, follow_symlinks=False).st_mode
+    except FileNotFoundError:
+        return
+    if kind(mode):
+        if stat.S_ISDIR(mode) and mode & stat.S_IRWXU != stat.S_IRWXU:
+            given_back(name, directory, stat.S_IRWXU)
+        return
+    try:
+        _removed(directory, name)
+    except FileNotFoundError:
+        return
+    except OSError as problem:
+        raise Fatal(
+            f"{path} is not what Claude Code keeps there, and cannot be"
+            f" removed ({problem.strerror or problem}): remove it for a session"
+            " to start"
+        ) from None
+    what = "a link" if stat.S_ISLNK(mode) else "of another kind"
+    warn(
+        f"{path} was {what}, where Claude Code keeps its {name}, a session"
+        " may have left it: it is made anew, empty"
+    )
 
 
 def prepare_home(host: Host) -> None:
@@ -276,7 +312,14 @@ def prepare_home(host: Host) -> None:
         private_dir(base)
         if not os.access(base, os.R_OK | os.W_OK | os.X_OK):
             raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), base)
-        _put_right(base, MOUNTED_TREES, MOUNTED_FILES)
+        directory = os.open(base, _OPENED)
+        try:
+            for name in MOUNTED_TREES:
+                _put_right(directory, name, stat.S_ISDIR, os.path.join(base, name))
+            for name in MOUNTED_FILES:
+                _put_right(directory, name, stat.S_ISREG, os.path.join(base, name))
+        finally:
+            os.close(directory)
         _make_missing(base, MOUNTED_TREES, MOUNTED_FILES)
         _seed_config(host)
     except OSError as problem:
@@ -328,6 +371,92 @@ def managed(name: str, spelt: Callable[[str], str]) -> bool:
     return spelt(name) in _managed(spelt)
 
 
+# How a file is made by its name in an open directory: not through a
+# link, nor over anything that is there
+_MADE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+# How often what is in the way of a place is removed and the place made
+# before the launch ends on it, see _placed: a session that runs meanwhile
+# can put something there again between the two, as often as it likes
+PLACE_TRIES = 2
+
+
+def _directory_in(directory: int, name: str, path: str, anew: bool) -> int | None:
+    """A directory by a name in an open one of the base, made where
+    nothing is, and opened to be gone into, never through a link (see
+    opened_in of files.py): a descriptor for the caller to close. None
+    where something else has the name. With anew, that is removed first,
+    and said, see _put_right: PLACE_TRIES times, then the launch ends,
+    see moved of withheld.py."""
+    for _ in range(PLACE_TRIES if anew else 1):
+        if anew:
+            _put_right(directory, name, stat.S_ISDIR, path)
+        # Gone is the open directory itself, removed meanwhile
+        with contextlib.suppress(FileExistsError, FileNotFoundError):
+            os.mkdir(name, 0o700, dir_fd=directory)
+        opened = opened_in(name, directory)
+        if not isinstance(opened, Unopened):
+            return opened
+    if anew:
+        raise moved(path, "what is there keeps changing")
+    return None
+
+
+def _file_in(directory: int, name: str, path: str, anew: bool) -> bool:
+    """Whether a plain file is by a name in an open directory of the base,
+    made empty where nothing is, for the user alone. Not where something
+    else has the name. With anew, that is removed first, and said, see
+    _put_right: PLACE_TRIES times, then the launch ends, see moved of
+    withheld.py."""
+    for _ in range(PLACE_TRIES if anew else 1):
+        if anew:
+            _put_right(directory, name, stat.S_ISREG, path)
+        with contextlib.suppress(FileExistsError, FileNotFoundError):
+            os.close(os.open(name, _MADE, 0o600, dir_fd=directory))
+        with contextlib.suppress(FileNotFoundError):
+            found = os.stat(name, dir_fd=directory, follow_symlinks=False)
+            if stat.S_ISREG(found.st_mode):
+                return True
+    if anew:
+        raise moved(path, "what is there keeps changing")
+    return False
+
+
+def _placed(host: Host, inner: str, *, anew: bool) -> bool:
+    """Make the place in the base for one file that is mounted alone over
+    it, named from ~/.claude (inner). Whether it is there, a plain file
+    to mount over. The one way a place is made: by descriptor from the
+    base down. Each directory above it is opened by its name in the one
+    before, no link followed, and what is looked at, made or removed is
+    by a single name in the directory that was opened, see _directory_in
+    and _file_in. The base is every sandboxed session's to write, one
+    that runs meanwhile too: a link it puts where a directory was, at
+    any moment, has nothing of the host looked at, made, removed or
+    given another mode, as a path of several names would.
+
+    What is in the way, anything a session put there that is no plain
+    directory or file, is removed and said with anew, and has the place
+    given up without. OSError with the path for what could not be
+    done."""
+    base = host.state.sandbox_claude_dir
+    *above, name = inner.split(os.sep)
+    path = base
+    current = os.open(base, _OPENED)
+    try:
+        for each in above:
+            path = os.path.join(path, each)
+            below = _directory_in(current, each, path, anew)
+            if below is None:
+                return False
+            os.close(current)
+            current = below
+        path = os.path.join(path, name)
+        return _file_in(current, name, path, anew)
+    except OSError as problem:
+        raise OSError(problem.errno, problem.strerror, path) from None
+    finally:
+        os.close(current)
+
+
 def place_in_base(host: Host, inner: str) -> bool:
     """Make the place in the base for one file of the host's ~/.claude
     that is mounted alone over it, named from ~/.claude. Whether it is
@@ -338,31 +467,21 @@ def place_in_base(host: Host, inner: str) -> bool:
     the history of a project, see managed): what is mounted there is
     there already, and nothing else goes over the rest. Nor through
     anything a session put in the base that is no plain directory or
-    file: a mount over a link would land where the link says."""
+    file: a mount over a link would land where the link says. Nor where
+    it cannot be made, see _placed."""
     names = inner.split(os.sep)
     if managed(names[0], spelling(host)) or not all(names) or ".." in names:
         return False
-    place = host.state.sandbox_claude_dir
     try:
-        for name in names[:-1]:
-            place = os.path.join(place, name)
-            if not os.path.lexists(place):
-                os.mkdir(place, 0o700)
-            if not stat.S_ISDIR(os.lstat(place).st_mode):
-                return False
-        place = os.path.join(place, names[-1])
-        if not os.path.lexists(place):
-            write_whole(place, "", replace=False)
-        return stat.S_ISREG(os.lstat(place).st_mode)
+        return _placed(host, inner, anew=False)
     except OSError:
         return False
 
 
 # No path from ~/.claude that is longer than this is given a place in the
 # base, see base_takes. Within it, each name on the way is one a file
-# system takes, with room for the other name a file is first written
-# under (see write_whole of files.py), and the directories above it are
-# few. What names it can be a session's to write, megabytes of it.
+# system takes, and the directories above it are few. What names it can
+# be a session's to write, megabytes of it.
 LONGEST_PLACED = 200
 # What is said of a path the base has no place for, see base_takes
 NO_PLACE = (
@@ -376,27 +495,23 @@ def base_takes(inner: str) -> bool:
     be mounted over, see place_anew_in_base: one no longer than
     LONGEST_PLACED. Asked before anything is made of it or looked for by
     it: a longer one would end the launch at the first name of it that
-    is longer than a file system takes, and one of short parts first have
-    it hold every directory above the file at once, by the square of its
-    length."""
+    is longer than a file system takes, and one of short parts have it
+    make a directory in the base for each of them."""
     return len(os.fsencode(inner)) <= LONGEST_PLACED
 
 
 def place_anew_in_base(host: Host, inner: str) -> None:
     """Make the place in the base for one file that has to be mounted
     over it, named from ~/.claude, whatever a session put there: what is
-    in its way is made anew and said, see _put_right. place_in_base
-    leaves such a place alone, and the file unmounted, where sessions
-    would go on reading what is there. Not for a name the launcher has
-    its own way with (see managed), nor for a path the base has no place
-    for (see base_takes) or that has a NUL in it, which no file has.
-    Fatal when it cannot be done, see _unprepared."""
+    in its way is made anew and said, see _placed. place_in_base leaves
+    such a place alone, and the file unmounted, where sessions would go
+    on reading what is there. Not for a name the launcher has its own
+    way with (see managed), nor for a path the base has no place for
+    (see base_takes) or that has a NUL in it, which no file has. Fatal
+    when it cannot be done, see _unprepared."""
     base = host.state.sandbox_claude_dir
-    # The directories it is in, the outermost first
-    above = tuple(str(each) for each in reversed(Path(inner).parents[:-1]))
     try:
-        _put_right(base, above, (inner,))
-        _make_missing(base, above, (inner,))
+        _placed(host, inner, anew=True)
     except OSError as problem:
         raise _unprepared(problem, base, "a session may have made it so: ") from None
 

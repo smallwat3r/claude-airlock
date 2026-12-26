@@ -4,6 +4,7 @@ is given of the home, and the socket proxy."""
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import errno
 import itertools
@@ -18,6 +19,8 @@ import sys
 import threading
 import time
 import tracemalloc
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager
 from functools import partial
 from pathlib import Path
 from typing import NamedTuple
@@ -42,6 +45,66 @@ tells_case_apart = pytest.mark.skipif(
 closed_to_its_owner = pytest.mark.skipif(
     os.getuid() == 0, reason="no directory is closed to root"
 )
+
+
+def theirs_in(home_dir: Path) -> Path:
+    """A directory of the user's out of the base, for a link in the base
+    to lead to: a file and a directory by the names a launch makes or
+    removes in the base, neither to be written."""
+    theirs = home_dir / "theirs"
+    (theirs / "x.md").mkdir(parents=True)
+    for file in (theirs / "precious", theirs / "x.md" / "kept"):
+        file.write_text("the user's own\n")
+        file.chmod(0o400)
+    (theirs / "x.md").chmod(0o500)
+    return theirs
+
+
+def kept_in(directory: Path) -> dict[str, tuple[int, bytes | None]]:
+    """What a directory holds, itself among it, each by its name there:
+    its mode, and what a file says."""
+    held = {}
+    for path in (directory, *sorted(directory.rglob("*"))):
+        mode = path.lstat().st_mode
+        said = path.read_bytes() if stat.S_ISREG(mode) else None
+        held[str(path.relative_to(directory))] = (stat.S_IMODE(mode), said)
+    return held
+
+
+@contextlib.contextmanager
+def swapped_once_seen(
+    seen: Path,
+    into: Path,
+    swapped: Path | None = None,
+    kind: Callable[[int], bool] = stat.S_ISDIR,
+) -> Iterator[None]:
+    """A session that runs meanwhile, with the base to write: the moment
+    the launcher finds a directory by a name of the base (seen), looked
+    at or opened, or what is of another kind when told, another name
+    there (swapped, the same one unless told) is moved aside and a link
+    to what is the user's (into) put in its place. A real one exchanges
+    the two names in a loop, the look is made to stand in for the
+    timing."""
+    swapped = swapped or seen
+    real = {call: getattr(os, call) for call in ("lstat", "stat", "open")}
+    done: list[str] = []
+
+    def looked(call: str, target, *args, **kwargs):
+        found = real[call](target, *args, **kwargs)
+        by_name = target == seen.name and kwargs.get("dir_fd") is not None
+        if not done and (by_name or str(target) == str(seen)):
+            about = real["stat"](found) if call == "open" else found
+            if kind(about.st_mode):
+                done.append(call)
+                swapped.rename(swapped.with_name(f"{swapped.name}.aside"))
+                swapped.symlink_to(into)
+        return found
+
+    with contextlib.ExitStack() as patched:
+        for call in real:
+            patched.enter_context(mock.patch.object(os, call, partial(looked, call)))
+        yield
+    assert done, f"the launcher never came by {seen}"
 
 
 class SessionUserTest(LauncherTest):
@@ -1583,6 +1646,26 @@ class HomeTest(LauncherTest):
         assert from_host.mounted == [(str(script), target)]
         assert stat.S_ISREG((self.base / "Hooks" / "line.sh").lstat().st_mode)
 
+    def test_a_statuslines_place_swapped_meanwhile_leads_nothing_out_of_the_base(
+        self,
+    ):
+        # A directory of the base above the statusline's place, swapped
+        # for a link to one of the user's once the launcher has made it
+        # and found it a directory: nothing is made where the link leads
+        script = self.home / ".claude" / "tools" / "sub" / "line.sh"
+        script.parent.mkdir(parents=True)
+        script.write_text("#!/bin/sh\n")
+        line = {"type": "command", "command": str(script)}
+        settings_file = self.home / ".claude" / "settings.json"
+        settings_file.write_text(json.dumps({"statusLine": line}))
+        theirs = theirs_in(self.home)
+        before = kept_in(theirs)
+        home.prepare_home(self.host)
+        from_host = withheld.HostMounts(self.host, roots=(str(self.project),))
+        with swapped_once_seen(self.base / "tools", theirs):
+            session.mount_own_statusline(self.host, [str(self.project)], from_host)
+        assert kept_in(theirs) == before
+
 
 # As long a path from ~/.claude as the base has a place for
 LONGEST = home.LONGEST_PLACED
@@ -1593,9 +1676,8 @@ TOO_LONG = {
     "few characters of many bytes": "é" * (LONGEST // 2) + ".md",
     "many short parts": "d/" * 4000 + "x.md",
 }
-# Odd ones a file system and docker take as any other. The last in one
-# part: a file is first written under another name, a few bytes longer
-# than its own, which the bound has to leave room for
+# Odd ones a file system and docker take as any other, the last as long
+# as one may be, in one part
 ODD_NAMES = {
     "a comma": "a,b.md",
     "an escape sequence": "a\x1b[2Jb.md",
@@ -1638,9 +1720,12 @@ class ImportNamesTest(LauncherTest):
         CLAUDE.md that names those of ~/.claude, see Imports."""
         return self.planned("".join(f"@~/.claude/{name}\n" for name in names))
 
-    def planned(self, text: str) -> Imports:
+    def planned(
+        self, text: str, meanwhile: AbstractContextManager[None] | None = None
+    ) -> Imports:
         """The mounts of a launch planned as far as the imports of a
-        CLAUDE.md of that text, see Imports."""
+        CLAUDE.md of that text, see Imports. With what goes on meanwhile,
+        while the imports are given their places."""
         (self.home / ".claude" / "CLAUDE.md").write_text(text)
         home.prepare_home(self.host)
         mounted = [str(self.project)]
@@ -1648,7 +1733,8 @@ class ImportNamesTest(LauncherTest):
         session.mount_own_statusline(self.host, mounted, from_host)
         ahead = len(from_host.mounted)
         before = set(self.base.rglob("*"))
-        args = session.mount_imports(self.host, mounted, from_host)
+        with meanwhile or contextlib.nullcontext():
+            args = session.mount_imports(self.host, mounted, from_host)
         made = set(self.base.rglob("*")) - before
         own = [target for _, target in from_host.mounted[ahead:]]
         empty = [arg.target for arg in args if isinstance(arg, docker.Mount)]
@@ -1762,6 +1848,53 @@ class ImportNamesTest(LauncherTest):
         assert self.imported(name).stand_ins == [name]
         assert stat.S_ISREG((self.base / name).lstat().st_mode)
         assert f"{self.base / name} was of another kind" in capsys.readouterr().err
+
+    @pytest.mark.parametrize(
+        ("name", "left", "seen", "swapped", "into"),
+        [
+            ("z/precious/x.md", "z", "z", "z", "."),
+            ("z/x.md", "z/x.md/held", "z/x.md", "z", "."),
+            ("top.md", "top.md", "top.md", "top.md", "x.md"),
+            ("top.md", "top.md/held", "top.md/held", "top.md/held", "x.md"),
+        ],
+        ids=[
+            "a directory above the place",
+            "the directory a directory in the way is in",
+            "a directory in the way",
+            "a directory in one in the way, as it is opened up",
+        ],
+    )
+    def test_a_name_swapped_for_a_link_meanwhile_leads_nothing_out_of_the_base(
+        self, name: str, left: str, seen: str, swapped: str, into: str
+    ):
+        # A session left a directory in the base (left). Once the launcher
+        # has found a directory at a name there (seen), it swaps one
+        # (swapped) for a link into a directory of the user's (into): what
+        # the launcher then looks at, removes, makes or gives a mode is by
+        # a name in the directory it opened, never where the link leads
+        theirs = theirs_in(self.home)
+        before = kept_in(theirs)
+        home.prepare_home(self.host)
+        (self.base / left).mkdir(parents=True)
+        meanwhile = swapped_once_seen(
+            self.base / seen, theirs / into, self.base / swapped
+        )
+        assert self.planned(f"@~/.claude/{name}\n", meanwhile).stand_ins == [name]
+        assert kept_in(theirs) == before
+
+    def test_a_place_swapped_for_a_link_once_found_a_file_is_made_anew(self):
+        # What a session left there is a plain file, as a place is, until
+        # the launcher has looked: a mount over the link would land where
+        # it leads
+        theirs = theirs_in(self.home)
+        before = kept_in(theirs)
+        home.prepare_home(self.host)
+        place = self.base / "top.md"
+        place.touch()
+        meanwhile = swapped_once_seen(place, theirs / "precious", kind=stat.S_ISREG)
+        assert self.planned("@~/.claude/top.md\n", meanwhile).stand_ins == ["top.md"]
+        assert stat.S_ISREG(place.lstat().st_mode)
+        assert kept_in(theirs) == before
 
     def test_a_name_under_a_file_of_the_users_does_not_take_its_place(self):
         # Named first, by a file of the project a session can write, and
