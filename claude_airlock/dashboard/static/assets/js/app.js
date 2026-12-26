@@ -773,11 +773,11 @@ function start() {
   // leaves out
   openWhileShown(
     stream,
-    (since) =>
-      store.addNote({
-        project: null,
-        text: `the log has nothing from ${fmt.time(since)} to ${fmt.time(serverNow())}, while this page was out of sight`,
-      }),
+    (since) => {
+      const now = serverNow();
+      const text = `the log has nothing from ${fmt.time(since)} to ${fmt.time(now)}, while this page was out of sight`;
+      store.addAbsence({ project: null, text }, now - since);
+    },
     document,
     serverNow,
   );

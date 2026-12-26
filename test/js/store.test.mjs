@@ -4,7 +4,15 @@
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
-import { activity, addActivity, onActivity, withActivity } from "/assets/js/store.js";
+import {
+  activity,
+  addAbsence,
+  addActivity,
+  addNote,
+  notes,
+  onActivity,
+  withActivity,
+} from "/assets/js/store.js";
 
 // How long the store gathers what the stream tells, and how many it keeps
 const GATHER_MS = 100;
@@ -127,4 +135,22 @@ test("a page is told of each event as the stream tells it, not once the log has 
   addActivity(told(102, 0, "third"));
   assert.deepEqual(heard, ["first", "second"]);
   mock.timers.tick(GATHER_MS);
+});
+
+test("the page was out of sight in one note, the latest, and none for a moment", () => {
+  addNote({ project: "api-1", text: "DATED AHEAD" });
+  // One for each return to the page pushed this one out
+  for (let at = 1; at <= 60; at += 1) addAbsence({ project: null, text: `away ${at}` }, 60);
+  addNote({ project: "api-1", text: "after" });
+  assert.deepEqual(
+    notes.value.map((note) => note.text),
+    ["after", "away 60", "DATED AHEAD"],
+  );
+  addAbsence({ project: null, text: "a moment" }, 0.05);
+  assert.equal(notes.value.length, 3);
+  addAbsence({ project: null, text: "again" }, 60);
+  assert.deepEqual(
+    notes.value.map((note) => note.text),
+    ["again", "after", "DATED AHEAD"],
+  );
 });

@@ -157,3 +157,22 @@ export function addActivity(item) {
 export function addNote(note) {
   notes.value = [{ ...note, at: serverNow() }, ...notes.value].slice(0, MOST_NOTES);
 }
+
+// The note of when the page was last out of sight
+/** @type {KeptNote | undefined} */
+let absence;
+
+/**
+ * Note that the page was out of sight for a while, for what the log has
+ * nothing of. One note of it, the latest in the place of the one before:
+ * one for each return to the page pushed out what the server says once.
+ * None for a moment, no longer than what the stream tells is gathered.
+ * @param {Note} note
+ * @param {number} seconds
+ */
+export function addAbsence(note, seconds) {
+  if (seconds * 1000 <= GATHER_MS) return;
+  notes.value = notes.value.filter((kept) => kept !== absence);
+  addNote(note);
+  absence = notes.value[0];
+}
