@@ -500,7 +500,7 @@ sandbox  net         [n3] tcp/https api.anthropic.com (160.79.104.10):443  left 
 | `(no call running)` | Claude Code itself (the API), or something a command left running |
 | `by:` | The process that made it, see [What ran](#what-ran) |
 | `FLAGGED` | A lookup that stands out (a very long or odd name, or many names under one domain, which can carry data out), or a connection that is not what it looks like |
-| `NEW for this project` | No session of the project before this one reached it, by its name, or by its address when it has none. On the line where it was first reached. A project's first session has none |
+| `NEW for this project` | No session of the project before this one reached it, by its name, or by its address when it has none. Behind the egress filter it is the host the proxy let the session through to. On the line where it was first reached. A project's first session has none |
 
 The name is what the session looked up or asked for, and the address is
 what was actually reached: trust the address where they differ.
@@ -1022,7 +1022,8 @@ files opened, files written outside the project, calls outside the
 sandbox, possible injection, and changes to the transcripts.
 
 - A destination is new when no earlier session of the project was noted
-  reaching it, by its name.
+  reaching it, by its name. Behind the egress filter it is a host the
+  proxy let the session through to, never the proxy itself.
 - What was sent is summed by host from 10 MB, leaving out the model's
   API at Anthropic's published addresses. A line also sums all that was
   sent elsewhere than the model's API, from 10 MB in all, so an upload
@@ -1147,6 +1148,7 @@ you are most likely to meet:
 | What a launcher copies of a transcript | 512 MB, 2 GB of all of a session's | `NOT ALL COPIED` |
 | All the transcripts of a trace | 3 GB and five minutes, the session's own first | `NOT ALL READ`, `NOT COMPARED` |
 | The captures of a trace | 1 GB kept for them, with what the transcripts left of their 3 GB, within the same five minutes | `NOT READ` |
+| Which call each connection was made during | the same five minutes | `NOT ALL WORKED OUT` |
 | Subagents' transcripts of a session | 1000 | `NOT ALL READ` |
 | Lines of a transcript compared | 1,000,000 | `NOT COMPARED` |
 | Secrets files a process opens | 500 noted of each kind | `NOT NOTED` |
