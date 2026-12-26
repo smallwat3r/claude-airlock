@@ -645,14 +645,27 @@ class CountedTest:
             "Glob **/*.py in ../other",
         }
 
-    def test_a_call_under_a_name_that_is_no_text_is_no_search(self):
+    def test_a_call_under_a_name_that_is_no_text_is_of_no_tool_and_still_told(self):
         # A name is the session's to write, and a list is in no set of names
         entries = [
             call("g1", ["Grep"], pattern="TODO"),
             call("g2", {"Grep": "Glob"}, pattern="**"),
             call("g3", "Grep", pattern="key"),
+            call("w1", ["Write"], file_path="/etc/x", content="x"),
+            call("r1", ["Read"], file_path="/etc/hosts"),
         ]
-        assert session_figures(entries, PROJECT).searched.counts == {"Grep key": 1}
+        figures = session_figures(entries, PROJECT)
+        assert figures.searched.counts == {"Grep key": 1}
+        assert not figures.written.counts
+        assert not figures.read.counts
+        # Each is a call all the same, by its name as it was written
+        assert figures.calls == {
+            "Grep": 1,
+            '["Grep"]': 1,
+            '{"Grep": "Glob"}': 1,
+            '["Write"]': 1,
+            '["Read"]': 1,
+        }
 
     def test_the_files_read_outside_the_project_first_never_lost_past_the_most(self):
         inside = Counter({f"/project/f{at}": 9 for at in range(MOST_LISTED)})
