@@ -39,6 +39,7 @@ from ..launcher import Launcher
 from ..notice import warn
 from ..paths import docker_safe_name, is_strictly_under, is_within, overlap
 from ..recording.net.model_api import user_base_hosts
+from ..recording.procwatch.rules import folded
 from ..settings import (
     CONTAINER_CLAUDE,
     CONTAINER_HOME,
@@ -58,8 +59,10 @@ from .claude_args import is_a_command, is_driven, says_option, says_permissions
 from .ending import Ending
 from .image import Image
 from .mounts.home import (
-    MANAGED,
+    NO_PLACE,
+    base_takes,
     home_args,
+    managed,
     place_anew_in_base,
     place_in_base,
     session_state,
@@ -512,25 +515,61 @@ def mount_own_statusline(
 # the name of a file it can have mounted ends, see mount_imports
 INSTRUCTIONS = "CLAUDE.md"
 IMPORTED_ENDING = ".md"
-# Of the files it imports that are not mounted, as many as a launch names
+# Of the files it imports that are not mounted, and of the files that name
+# an import that is passed over, as many as a launch names
 NAMED_NOT_IMPORTED = 3
+
+
+def _first_named(paths: Sequence[str]) -> str:
+    """Some paths as a launch names them on one line: the first few
+    (NAMED_NOT_IMPORTED) and how many more there are, as a session can
+    have written what names them."""
+    named = ", ".join(flat(path) for path in paths[:NAMED_NOT_IMPORTED])
+    more = len(paths) - NAMED_NOT_IMPORTED
+    return f"{named} and {more} more" if more > 0 else named
 
 
 def _say_not_imported(host: Host, files: Sequence[str]) -> None:
     """Say which files the user's CLAUDE.md imports that a session does
     not have, for what they are or where, see mount_imports: on one line,
-    the first few (NAMED_NOT_IMPORTED), as a session can have written
-    what names them. Nothing when there is none."""
+    see _first_named. Nothing when there is none."""
     if not files:
         return
-    named = ", ".join(flat(path) for path in files[:NAMED_NOT_IMPORTED])
-    more = len(files) - NAMED_NOT_IMPORTED
-    listed = f"{named} and {more} more" if more > 0 else named
     warn(
         f"not mounted, though {os.path.join(host.claude_dir, INSTRUCTIONS)} imports"
-        f" {'it' if len(files) == 1 else 'them'}: {listed}. Of what it imports, a"
-        f" session has the Markdown files right in {host.claude_dir}"
+        f" {'it' if len(files) == 1 else 'them'}: {_first_named(files)}. Of what it"
+        f" imports, a session has the Markdown files right in {host.claude_dir}"
     )
+
+
+def _say_passed_over(naming: Sequence[str]) -> None:
+    """Say which files name an import that is passed over, one the base
+    has no place for (see base_takes of home.py): on one line, see
+    _first_named. By the file that names it alone, its own name can be
+    megabytes of what a session wrote. Nothing when there is none."""
+    if not naming:
+        return
+    warn(
+        f"passed over, of what {_first_named(naming)}"
+        f" {'imports' if len(naming) == 1 else 'import'}: {NO_PLACE}. A session"
+        " may have written it"
+    )
+
+
+def _import_mounted(from_host: HostMounts, path: str, inner: str) -> bool:
+    """Whether the host's own is mounted over the place of an import, a
+    Markdown file right in ~/.claude (inner, its name there), through
+    from_host. Not one that is not there, nor one withheld keeps back,
+    which is said: the session has an empty stand-in in the place of
+    either, see mount_imports."""
+    if not os.path.lexists(path):
+        return False
+    refused = from_host.claude_part(inner, "ro,z", takes=Kind.FILE)
+    if refused is not None:
+        warn(
+            f"{flat(path)} is not mounted, the session has an empty one: {refused.said}"
+        )
+    return refused is None
 
 
 def mount_imports(
@@ -561,45 +600,62 @@ def mount_imports(
     name the later ones would follow as the user's word. So has any other
     Markdown file it names in ~/.claude, in a directory there too. What is
     returned is the stand-ins. None of it where CLAUDE.md itself is kept
-    back: the session has an empty one, which names nothing."""
+    back: the session has an empty one, which names nothing.
+
+    A session can have written the names too, so each is asked about
+    before anything is made by it or docker is given it. One the base has
+    no place for (see base_takes of home.py) is passed over, and the file
+    that names it said, see _say_passed_over. Nor is one given a place
+    at, in or above where something of the host is mounted in the session
+    already, the statusline or another import, in whatever case and
+    Unicode form, as for a name the launcher has its own way with (see
+    managed of home.py): made anew there, it would take the place of what
+    is mounted."""
     instructions = os.path.join(host.claude_dir, INSTRUCTIONS)
     if from_host.refused(instructions, (host.claude_dir,)) is not None:
         return []
     args: list[RunArg] = []
+    # Where something of the host is mounted in the session already, the
+    # statusline for one, and where each import is once it has its place:
+    # both as every spelling of a place folds
+    taken = [folded(at) for _, at in from_host.mounted]
     placed: list[str] = []
     not_imported: list[str] = []
+    passed_over: dict[str, None] = {}
     look = Look(check_budget())
-    for path, is_file in named_imports(instructions, host.home, look):
+    for path, is_file, by in named_imports(instructions, host.home, look):
         if len(placed) == MOST_IMPORTED:
             break
         if any(is_within(path, root) for root in mounted):
             continue
         inner = os.path.relpath(path, host.claude_dir)
         in_claude = is_strictly_under(path, host.claude_dir)
-        if in_claude and inner.split(os.sep)[0] in MANAGED:
+        if in_claude and managed(inner.partition(os.sep)[0]):
             # The launcher has its own way with it
             continue
         markdown = in_claude and inner.endswith(IMPORTED_ENDING)
+        if markdown and not base_takes(inner):
+            passed_over[by] = None
+            continue
         wanted = markdown and os.sep not in inner
         if is_file and not wanted and is_strictly_under(path, host.home):
             not_imported.append(path)
-        if not markdown or any(overlap(path, each) for each in placed):
-            # Nor one in another, a file can be mounted over one of them
+        if not markdown:
             continue
-        placed.append(path)
-        place_anew_in_base(host, inner)
-        if wanted and os.path.lexists(path):
-            refused = from_host.claude_part(inner, "ro,z", takes=Kind.FILE)
-            if refused is None:
-                continue
-            warn(
-                f"{flat(path)} is not mounted, the session has an empty one:"
-                f" {refused.said}"
-            )
-        empty = stand_in(host, INSTRUCTIONS)
         target = f"{CONTAINER_CLAUDE}/{inner}"
+        place = folded(target)
+        if any(overlap(place, each) for each in (*placed, *taken)):
+            # Nor one in another, nor in what is mounted already: a file
+            # can be mounted over one of them
+            continue
+        placed.append(place)
+        place_anew_in_base(host, inner)
+        if wanted and _import_mounted(from_host, path, inner):
+            continue
+        empty = stand_in(host, INSTRUCTIONS)
         args.append(bind(empty, target, Origin.LAUNCHER, "ro,z"))
     _say_not_imported(host, not_imported)
+    _say_passed_over(list(passed_over))
     return args
 
 

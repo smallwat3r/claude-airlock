@@ -731,16 +731,17 @@ def _import_text(file: str, look: Look) -> str:
 
 def named_imports(
     instructions: str, home: str, look: Look
-) -> Iterator[tuple[str, bool]]:
+) -> Iterator[tuple[str, bool, str]]:
     """The paths a file of instructions names to be read with it, and
     those the files it names do: each @path in it once, a relative one
     from where the file that names it is and ~ as home, with whether it
-    is a file. As far from it as IMPORT_DEPTH, and no further file read
-    once MOST_IMPORTED were found: taken by the word, which also takes
-    what only looks like one and misses nothing Claude Code would read.
-    Each file read is that many bytes to parse of the work of the look,
-    and each path tried a step of it (see Look): no more once that is
-    spent, which the look says."""
+    is a file, and the file that names it, the first read that does. As
+    far from it as IMPORT_DEPTH, and no further file read once
+    MOST_IMPORTED were found: taken by the word, which also takes what
+    only looks like one and misses nothing Claude Code would read. Each
+    file read is that many bytes to parse of the work of the look, and
+    each path tried a step of it (see Look): no more once that is spent,
+    which the look says."""
     named = {instructions}
     files = 0
     pending = [(instructions, 0)]
@@ -757,7 +758,7 @@ def named_imports(
                     continue
                 named.add(path)
                 is_file = os.path.isfile(path)
-                yield path, is_file
+                yield path, is_file, file
                 if not is_file:
                     continue
                 files += 1
@@ -770,7 +771,8 @@ def imported_files(instructions: str, look: Look) -> list[str]:
     too, no more than MOST_IMPORTED, see named_imports. Changing one of
     those changes what Claude is told, with the CLAUDE.md as it was."""
     named = named_imports(instructions, os.path.expanduser("~"), look)
-    return list(islice((path for path, is_file in named if is_file), MOST_IMPORTED))
+    files = (path for path, is_file, _ in named if is_file)
+    return list(islice(files, MOST_IMPORTED))
 
 
 def _noted_in(tree: str) -> str:

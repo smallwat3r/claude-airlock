@@ -7,6 +7,7 @@ from __future__ import annotations
 import dataclasses
 import errno
 import itertools
+import json
 import os
 import re
 import shutil
@@ -15,6 +16,7 @@ import stat
 import subprocess
 import threading
 import time
+import tracemalloc
 from functools import partial
 from pathlib import Path
 from unittest import mock
@@ -27,7 +29,7 @@ from claude_airlock.recording import sidecar
 from claude_airlock.recording.net import capture
 from claude_airlock.sandbox import session
 from claude_airlock.sandbox.ending import Ending
-from claude_airlock.sandbox.mounts import home
+from claude_airlock.sandbox.mounts import home, withheld
 from claude_airlock.sandbox.net import egress_proxy, shared_proxy, socket_proxy
 
 
@@ -1068,15 +1070,35 @@ class HomeTest(LauncherTest):
         assert "n3.md" not in result.stderr
 
     def test_an_import_in_the_place_of_another_is_left_out(self):
-        # One would be mounted in the other, which docker refuses
+        # One would be mounted in the other, which docker refuses, in
+        # another case of its name too: the same place where the base
+        # folds case
         (self.home / ".claude" / "a.md").write_text("Tabs.\n")
-        result = self.launched_importing("@a.md @a.md/b.md @c.md/d.md @c.md\n")
+        text = "@a.md @a.md/b.md @A.MD/e.md @c.md/d.md @c.md\n"
+        result = self.launched_importing(text)
         targets = {
             flag.split(":")[1].removeprefix(f"{self.CLAUDE}/")
             for flag in result.flags
             if flag.startswith("--volume=") and ".md" in flag.split(":")[1]
         }
         assert targets == {"CLAUDE.md", "loop.md", "a.md", "c.md/d.md"}
+
+    def test_a_name_the_base_has_no_place_for_does_not_end_the_launch(self):
+        # As a session leaves them in a file the user's CLAUDE.md imports,
+        # here one of the project: each ended every later launch
+        claude = self.home / ".claude"
+        (claude / "private.md").write_text("Tabs.\n")
+        notes = self.project / "notes.md"
+        names = ("a\0b.md", "a:b.md", "n" * 300 + ".md", "d/" * 4000 + "x.md")
+        notes.write_text("".join(f"@~/.claude/{name}\n" for name in names))
+        result = self.launched_importing(f"@{notes}\n@private.md\n")
+        target = f"{self.CLAUDE}/private.md"
+        assert self.mounted_at(result.flags, target) == [
+            f"--volume={claude / 'private.md'}:{target}:ro,z"
+        ]
+        assert result.stderr.count("passed over") == 1
+        assert f"passed over, of what {notes} imports: a name with" in result.stderr
+        assert "Traceback" not in result.stderr
 
     def test_a_claude_md_that_is_kept_back_has_nothing_imported(self):
         # The session has an empty one in its place, which names nothing
@@ -1529,6 +1551,129 @@ class HomeTest(LauncherTest):
             home._make_missing(str(base), ("skills",), ())
         home._make_missing(str(base), ("skills",), (), asked=True)
         assert (base / "skills").is_symlink()
+
+
+# Names of an import as only a session writes them, which the base has no
+# place for, by what is wrong with each
+NO_PLACE_FOR = {
+    "a NUL": "a\0b.md",
+    "a colon": "a:b.md",
+    "a colon above it": "a:b/c.md",
+    "one long name": "n" * 300 + ".md",
+    "few characters of many bytes": "é" * 110 + ".md",
+    "many short parts": "d/" * 4000 + "x.md",
+}
+# Odd ones a file system and docker take as any other
+ODD_NAMES = {
+    "a comma": "a,b.md",
+    "an escape sequence": "a\x1b[2Jb.md",
+    "as long as one may be": "n" * 197 + ".md",
+}
+# Those at or under what the launch mounts already, the statusline of
+# ImportNamesTest and the parts of ~/.claude, in any case of their names
+MOUNTED_ALREADY = (
+    "line.sh/x.md",
+    "LINE.SH/x.md",
+    "CLAUDE.MD/x.md",
+    "Settings.JSON/x.md",
+    "Projects/-another/notes.md",
+)
+
+
+class ImportNamesTest(LauncherTest):
+    """What becomes of the names a session can write into what the user's
+    CLAUDE.md imports: none ends a launch, nor takes the place of what is
+    mounted."""
+
+    CLAUDE = "/home/sandbox/.claude"
+
+    @pytest.fixture(autouse=True)
+    def statusline(self, sandbox: None) -> None:
+        # One of the user's own in ~/.claude, mounted ahead of the imports
+        claude = self.home / ".claude"
+        (claude / "line.sh").write_text("#!/bin/sh\n")
+        line = {"type": "command", "command": "~/.claude/line.sh"}
+        (claude / "settings.json").write_text(json.dumps({"statusLine": line}))
+
+    def imported(self, *names: str) -> tuple[list[str], set[str]]:
+        """The mounts of a launch planned as far as the imports of a
+        CLAUDE.md that names those of ~/.claude: which of them have a
+        stand-in, and what was made in the base for them, both by their
+        names there."""
+        claude = self.home / ".claude"
+        lines = "".join(f"@~/.claude/{name}\n" for name in names)
+        (claude / "CLAUDE.md").write_text(lines)
+        home.prepare_home(self.host)
+        mounted = [str(self.project)]
+        from_host = withheld.HostMounts(self.host, roots=tuple(mounted))
+        session.mount_own_statusline(self.host, mounted, from_host)
+        before = set(self.base.rglob("*"))
+        stand_ins = session.mount_imports(self.host, mounted, from_host)
+        made = set(self.base.rglob("*")) - before
+        targets = [flag.split(":")[1] for flag in docker.rendered(stand_ins)]
+        return (
+            [target.removeprefix(f"{self.CLAUDE}/") for target in targets],
+            {str(path.relative_to(self.base)) for path in made},
+        )
+
+    def passed_over(self) -> str:
+        """What a launch says, all it says, of a CLAUDE.md that names what
+        the base has no place for: the file, never the name, megabytes of
+        which are a session's to write."""
+        return (
+            f"claude-airlock: passed over, of what {self.home / '.claude' / 'CLAUDE.md'}"
+            " imports: a name with a NUL or a colon in it, or longer than 200 bytes,"
+            " which a session's ~/.claude has no place for. A session may have"
+            " written it\n"
+        )
+
+    @pytest.mark.parametrize("name", NO_PLACE_FOR.values(), ids=list(NO_PLACE_FOR))
+    def test_a_name_the_base_has_no_place_for_is_passed_over_and_said(
+        self, name: str, capsys
+    ):
+        # Nothing is made by it or mounted over it, and the next is taken
+        assert self.imported(name, "after.md") == (["after.md"], {"after.md"})
+        assert capsys.readouterr().err == self.passed_over()
+
+    def test_a_file_of_the_users_under_such_a_name_is_said_the_same_way(self, capsys):
+        # Once, and not as a file a session does not have as well
+        claude = self.home / ".claude"
+        (claude / "docs").mkdir()
+        for name in ("a:b.md", "docs/a:b.md"):
+            (claude / name).write_text("Tabs.\n")
+        assert self.imported("a:b.md", "docs/a:b.md") == ([], set())
+        assert capsys.readouterr().err == self.passed_over()
+
+    @pytest.mark.parametrize("name", ODD_NAMES.values(), ids=list(ODD_NAMES))
+    def test_an_odd_name_the_base_takes_has_its_stand_in(self, name: str, capsys):
+        assert self.imported(name) == ([name], {name})
+        assert stat.S_ISREG((self.base / name).lstat().st_mode)
+        assert capsys.readouterr().err == ""
+
+    @pytest.mark.parametrize("name", MOUNTED_ALREADY)
+    def test_a_name_where_something_is_mounted_already_is_left_out(
+        self, name: str, capsys
+    ):
+        # Made anew for it, the place of the statusline or of CLAUDE.md
+        # would be a directory, which docker mounts no file over
+        assert self.imported(name) == ([], set())
+        for kept in ("line.sh", "CLAUDE.md", "settings.json"):
+            assert stat.S_ISREG((self.base / kept).lstat().st_mode), kept
+        assert capsys.readouterr().err == ""
+
+    def test_a_name_of_many_parts_takes_no_more_than_its_length(self):
+        # Twice as long a name, twice as much held, not four times: no
+        # directory above it is worked out before the name is asked about
+        def held(parts: int) -> int:
+            tracemalloc.start()
+            try:
+                self.imported("d/" * parts + "x.md")
+                return tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+
+        half = held(4000)
+        assert held(8000) < 3 * half
 
 
 class SharedProxyTest(LauncherTest):

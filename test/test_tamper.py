@@ -1085,11 +1085,17 @@ class TamperingTest(LauncherTest):
         first.write_text("@second.md and @gone.md, and @second.md again\n")
         second.write_text("@~/deep.md\n")
         home = str(self.home)
-        named = dict(watched.named_imports(str(first), home, a_look()))
+        named = list(watched.named_imports(str(first), home, a_look()))
         deep = str(self.home / "deep.md")
         # With what ends the sentence as a part of the name too
         gone = str(self.project / "gone.md")
-        assert named == {str(second): True, f"{gone},": False, gone: False, deep: False}
+        # Each with the file that names it
+        assert named == [
+            (str(second), True, str(first)),
+            (f"{gone},", False, str(first)),
+            (gone, False, str(first)),
+            (deep, False, str(second)),
+        ]
         assert watched.imported_files(str(first), a_look()) == [str(second)]
 
     MEMORY = "changed what Claude remembers of this project"

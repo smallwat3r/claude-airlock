@@ -40,11 +40,12 @@ import shutil
 import stat
 from pathlib import Path
 
-from ...docker import Origin, RunArg, Tmpfs, bind, env_arg
+from ...docker import Origin, RunArg, Tmpfs, bind, env_arg, volume_takes
 from ...errors import Fatal
 from ...events import flat
 from ...files import json_object, private_dir, write_whole
 from ...notice import warn
+from ...recording.procwatch.rules import folded
 from ...settings import (
     CONFIG_FILES,
     CONFIG_TREES,
@@ -100,8 +101,11 @@ MOUNTED_TREES = (
 )
 MOUNTED_FILES = (*CONFIG_FILES, PROMPT_HISTORY)
 # The names of a session's ~/.claude that the launcher has its own way
-# with: those, and the files it keeps in the base
-MANAGED = frozenset((*MOUNTED_TREES, *MOUNTED_FILES, CONFIG, LOGIN))
+# with: those, and the files it keeps in the base. Each as every spelling
+# of it folds, see managed
+_MANAGED = frozenset(
+    folded(name) for name in (*MOUNTED_TREES, *MOUNTED_FILES, CONFIG, LOGIN)
+)
 
 
 def _read_config(path: Path, left_out: tuple[str, ...] = ()) -> str | None:
@@ -282,6 +286,16 @@ def _unprepared(problem: OSError, directory: str, cause: str = "") -> Fatal:
     )
 
 
+def managed(name: str) -> bool:
+    """Whether a name at the top of a session's ~/.claude is one the
+    launcher has its own way with (see _MANAGED), in any case and Unicode
+    form: where the base folds them, as macOS does, Projects there is
+    projects, and what is made or removed by the one name is by the
+    other. Where it does not, a name that differs from one of them by
+    that alone is given no place all the same."""
+    return folded(name) in _MANAGED
+
+
 def place_in_base(host: Host, inner: str) -> bool:
     """Make the place in the base for one file of the host's ~/.claude
     that is mounted alone over it, named from ~/.claude. Whether it is
@@ -289,12 +303,12 @@ def place_in_base(host: Host, inner: str) -> bool:
 
     docker would make it as root otherwise. Not when the launcher has
     its own way with the name it is under (settings.json, hooks, plugins,
-    the history of a project): what is mounted there is there already,
-    and nothing else goes over the rest. Nor through anything a session
-    put in the base that is no plain directory or file: a mount over a
-    link would land where the link says."""
+    the history of a project, see managed): what is mounted there is
+    there already, and nothing else goes over the rest. Nor through
+    anything a session put in the base that is no plain directory or
+    file: a mount over a link would land where the link says."""
     names = inner.split(os.sep)
-    if names[0] in MANAGED or not all(names) or ".." in names:
+    if managed(names[0]) or not all(names) or ".." in names:
         return False
     place = host.state.sandbox_claude_dir
     try:
@@ -312,13 +326,43 @@ def place_in_base(host: Host, inner: str) -> bool:
         return False
 
 
+# No path from ~/.claude that is longer than this is given a place in the
+# base, see base_takes. Within it, each name on the way is one a file
+# system takes, with room for the other name a file is first written
+# under (see write_whole of files.py), and the directories above it are
+# few. What names it can be a session's to write, megabytes of it.
+LONGEST_PLACED = 200
+# What is said of a path the base has no place for, see base_takes
+NO_PLACE = (
+    "a name with a NUL or a colon in it, or longer than"
+    f" {LONGEST_PLACED} bytes, which a session's ~/.claude has no place for"
+)
+
+
+def base_takes(inner: str) -> bool:
+    """Whether a path from ~/.claude can be given a place in the base to
+    be mounted over, see place_anew_in_base. Not one with a NUL in it,
+    which no file has, nor one docker cannot be told to mount over (see
+    volume_takes of docker.py), nor one longer than LONGEST_PLACED. Asked
+    before anything is made of it or looked for by it: each of those
+    would end the launch, and a long one of short parts have it hold
+    every directory above the file at once, by the square of its
+    length."""
+    return (
+        len(os.fsencode(inner)) <= LONGEST_PLACED
+        and "\0" not in inner
+        and volume_takes(inner)
+    )
+
+
 def place_anew_in_base(host: Host, inner: str) -> None:
     """Make the place in the base for one file that has to be mounted
     over it, named from ~/.claude, whatever a session put there: what is
     in its way is made anew and said, see _put_right. place_in_base
     leaves such a place alone, and the file unmounted, where sessions
-    would go on reading what is there. Not for a name in MANAGED. Fatal
-    when it cannot be done, see _unprepared."""
+    would go on reading what is there. Not for a name the launcher has
+    its own way with (see managed), nor for a path the base has no place
+    for (see base_takes). Fatal when it cannot be done, see _unprepared."""
     base = host.state.sandbox_claude_dir
     # The directories it is in, the outermost first
     above = tuple(str(each) for each in reversed(Path(inner).parents[:-1]))
