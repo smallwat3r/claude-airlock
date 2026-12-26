@@ -174,6 +174,36 @@ class FilesTest(LauncherTest):
         assert (shared / "config").is_symlink()
         assert os.listdir(shared) == ["config"]
 
+    def test_a_tree_is_removed_as_far_as_it_goes_and_nothing_a_link_leads_to(self):
+        theirs = self.work / "theirs"
+        (theirs / "kept").mkdir(parents=True)
+        (theirs / "kept" / "file").touch()
+        top = self.work / "top"
+        (top / "a" / "b").mkdir(parents=True)
+        for file in (top / "file", top / "a" / "b" / "file"):
+            file.touch()
+        (top / "a" / "link").symlink_to(theirs / "kept")
+        (top / "a" / "b").chmod(0)
+        deep = top / "deep"
+        for number in range(files.MOST_DEEP_OPENED + 2):
+            deep = deep / str(number)
+        deep.mkdir(parents=True)
+        parent = os.open(self.work, os.O_RDONLY)
+        try:
+            files.remove_in("top", parent, 1000)
+            # What is further down stays, with what is above it alone
+            assert os.listdir(top) == ["deep"]
+            files.remove_in(f"top/deep/{'/'.join(map(str, range(40)))}", parent, 1000)
+            files.remove_in("top", parent, 1000)
+            assert not top.exists()
+            # Of nothing, and of a link by the name itself
+            files.remove_in("top", parent, 1000)
+            top.symlink_to(theirs / "kept")
+            files.remove_in("top", parent, 1000)
+        finally:
+            os.close(parent)
+        assert os.listdir(theirs / "kept") == ["file"]
+
     def test_a_tree_is_opened_up_without_following_a_link(self):
         top = self.work / "drop"
         (top / "a" / "b").mkdir(parents=True)

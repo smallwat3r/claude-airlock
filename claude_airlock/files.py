@@ -376,6 +376,46 @@ def open_up(top: str, most: int, parent: int | None = None) -> None:
             os.close(directory)
 
 
+def remove_in(name: str, parent: int, most: int) -> None:
+    """Remove a directory a session can write, by its name in an open
+    parent, with all that is in it, as far as that goes: opened up first,
+    see open_up, no more of its directories than most. Each is opened by
+    its name as it is gone into, and what is in it removed by its name
+    there: of what a session puts by one meanwhile the name goes, and
+    where it is a link, what that leads to is not so much as opened. As
+    shutil.rmtree would, to look at it: a pipe of the user's lets whoever
+    waits to write to it through then. None deeper than MOST_DEEP_OPENED."""
+    open_up(name, most, parent)
+    _removed_in(name, parent, MOST_DEEP_OPENED)
+
+
+def _removed_in(name: str, parent: int, deep: int) -> None:
+    """Remove a directory by its name in an open parent, and what is in
+    it, so many directories further down at the most, see remove_in."""
+    opened = opened_in(name, parent)
+    if isinstance(opened, Unopened):
+        return
+    try:
+        with contextlib.suppress(OSError):
+            for entry in _entries(opened):
+                with contextlib.suppress(OSError):
+                    if not entry.is_dir(follow_symlinks=False):
+                        os.unlink(entry.name, dir_fd=opened)
+                    elif deep:
+                        _removed_in(entry.name, opened, deep - 1)
+    finally:
+        os.close(opened)
+    with contextlib.suppress(OSError):
+        os.rmdir(name, dir_fd=parent)
+
+
+def _entries(directory: int) -> list[os.DirEntry[str]]:
+    """What is in an open directory as it is listed, before any of it is
+    removed."""
+    with os.scandir(directory) as entries:
+        return list(entries)
+
+
 def _subdirectories(directory: int, most: int) -> list[str]:
     """The names of the directories in an open one, no more than most,
     none when it cannot be listed."""

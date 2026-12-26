@@ -132,6 +132,12 @@ def swapped_once_unlinked(into: Path) -> Iterator[None]:
     assert done, "the launcher never found a directory to remove"
 
 
+def kept_to_name(call: mock._Call) -> bool:
+    """Whether a call of os.open followed no link by the name given."""
+    flags = call.args[1] if len(call.args) > 1 else call.kwargs["flags"]
+    return bool(flags & os.O_NOFOLLOW)
+
+
 @contextlib.contextmanager
 def put_back_once_made(name: str, into: Path, times: int) -> Iterator[None]:
     """A session that runs meanwhile, with the base to write: each time
@@ -2064,6 +2070,23 @@ class ImportNamesTest(LauncherTest):
         assert aside.is_symlink()
         said = f"what a session left in {aside} cannot be removed, it is yours to\n"
         assert capsys.readouterr().err.endswith(said)
+
+    def test_what_was_put_aside_swapped_for_a_link_opens_nothing_of_the_users(self):
+        # A pipe of the user's, which someone waits to write to: opened to
+        # be looked at, as any name would be, it would let them through
+        home.prepare_home(self.host)
+        (self.base / "top.md").mkdir()
+        pipe = self.home / "pipe"
+        os.mkfifo(pipe)
+        with (
+            swapped_once_unlinked(pipe),
+            mock.patch.object(os, "open", wraps=os.open) as opened,
+        ):
+            home.place_anew_in_base(self.host, "top.md")
+        followed = [call for call in opened.call_args_list if not kept_to_name(call)]
+        # The base alone is opened as it is, links too
+        assert [call.args[0] for call in followed] == [str(self.base)]
+        assert stat.S_ISREG((self.base / "top.md").lstat().st_mode)
 
     @pytest.mark.parametrize(
         ("name", "left", "seen", "swapped", "into"),

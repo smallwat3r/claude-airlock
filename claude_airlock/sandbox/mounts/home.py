@@ -38,7 +38,6 @@ import functools
 import json
 import os
 import shlex
-import shutil
 import stat
 import time
 from collections.abc import Callable
@@ -51,9 +50,9 @@ from ...files import (
     Unopened,
     given_back,
     json_object,
-    open_up,
     opened_in,
     private_dir,
+    remove_in,
     write_whole,
 )
 from ...notice import warn
@@ -250,22 +249,16 @@ def _removed(directory: int, name: str) -> str:
     however deep, however many or however closed, and the name is free
     for what belongs there. OSError when that cannot be done. What
     follows goes as far as it goes. A directory goes with what a session
-    left in it, opened up first (see open_up of files.py, no more of its
-    directories than MOST_OPENED_UP, nor any deeper than that goes): a
-    session can take the rights to empty it away. rmtree is given the
-    directory it is in, and holds a descriptor for each directory it is
-    in the middle of, as many as the system lets it. It opens what it
-    finds by a name before it holds that against what it looked at:
-    where a session puts a link there between the two, what the link
-    leads to is opened and closed again, nothing of it listed or removed
-    (shutil.rmtree.avoids_symlink_attacks)."""
+    left in it, opened up first, as a session can take the rights to
+    empty it away: no more of its directories than MOST_OPENED_UP, nor
+    any deeper than that goes, and nothing a link leads to is opened, see
+    remove_in of files.py."""
     aside = f"{name}.{time.time_ns()}{ASIDE_SUFFIX}"
     os.rename(name, aside, src_dir_fd=directory, dst_dir_fd=directory)
     try:
         os.unlink(aside, dir_fd=directory)
     except OSError:
-        open_up(aside, MOST_OPENED_UP, directory)
-        shutil.rmtree(aside, dir_fd=directory, ignore_errors=True)
+        remove_in(aside, directory, MOST_OPENED_UP)
     try:
         os.stat(aside, dir_fd=directory, follow_symlinks=False)
     except OSError:
@@ -495,10 +488,8 @@ def _placed(host: Host, inner: str, *, anew: bool) -> bool:
     by a single name in the directory that was opened, see _directory_in
     and _file_in. The base is every sandboxed session's to write, one
     that runs meanwhile too: a link it puts where a directory was, at
-    any moment, has nothing of the host made, removed or given another
-    mode, as a path of several names would. Nor looked at, but for what
-    is opened and closed again as a directory in the way is removed, see
-    _removed.
+    any moment, has nothing of the host looked at, made, removed or given
+    another mode, as a path of several names would.
 
     What is in the way, anything a session put there that is no plain
     directory or file, is removed and said with anew, and has the place
