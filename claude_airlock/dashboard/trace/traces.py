@@ -15,7 +15,7 @@ of session_trace.py), for its view of it (see views.py):
     RecordTally of tally.py), and how it used its memory and CPU (see
     Tally). Of the record of its own sessions alone: what another
     session of its time did is among its events, and counted here in
-    nothing else (see of_another of report/records/owners.py).
+    nothing else (see Sessions.another of report/records/owners.py).
   - The figures of its transcripts and what of them was flagged, as its
     header says them, each count with the events it counts flagged for
     it (see Flagging of summary.py), which a choice tells them by."""
@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from ...events import Event, Kind, Who, Wrong, flat
-from ...report.records.owners import container_of
+from ...report.records.owners import Sessions
 from ...report.records.predicates import part_of
 from ...report.records.reached import Place
 from ...report.records.tally import Listened, Opened, RecordTally
@@ -316,8 +316,11 @@ class Tally:
     allowable: dict[str, None] = field(default_factory=dict)
     unlistable: int = 0
     record: RecordTally = field(default_factory=RecordTally)
-    # The points of each session's health, by its container
-    health: dict[str, list[dict]] = field(default_factory=dict)
+    # The sessions of the trace's time, and the points of the health of
+    # each (see Sessions.of of owners.py): not by its container, a name
+    # the next session takes again
+    sessions: Sessions = field(default_factory=Sessions)
+    health: dict[object, list[dict]] = field(default_factory=dict)
     out_of_memory: int = 0
     first: float | None = None
     last: float | None = None
@@ -327,7 +330,7 @@ class Tally:
 
     def add(self, event: Event, another: bool = False) -> None:
         """One of the trace's events. another: of another session than
-        the conversation's own (see of_another of owners.py), which is
+        the conversation's own (see Sessions.another of owners.py), which is
         counted among the events, where it is listed, and in nothing the
         record comes to."""
         self.whats[event.what] += 1
@@ -370,7 +373,7 @@ class Tally:
     def _add_health(self, event: Event) -> None:
         point = health_point(event)
         if point is not None:
-            self.health.setdefault(container_of(event), []).append(point)
+            self.health.setdefault(self.sessions.of(event), []).append(point)
         if event.fields.get("out_of_memory") or event.fields.get("gone"):
             self.out_of_memory += 1
 

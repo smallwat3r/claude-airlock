@@ -1,32 +1,41 @@
 """Which of the sessions whose records a conversation's trace holds are its
-own, by the containers they ran in. A trace holds the records of every
-session of its project that ran in its time (see Recorded.between), and
-two sessions side by side each number their processes from 1: what ran in
-the other is not what the conversation's calls ran (see ties.py of the
-dashboard). Whose an event of the record is, is said here once (see
-of_another), by the container the launcher noted or recorded it in (see
-container_of). A request to the model is its session's as the rest of
-what was noted of it, whichever conversation it says it is of: that is
-the session's to write, and its line says it (see place_calls of
-api_events.py).
+own. A trace holds the records of every session of its project that ran in
+its time (see Recorded.between), and two sessions side by side each number
+their processes from 1: what ran in the other is not what the
+conversation's calls ran (see ties.py of the dashboard). Whose an event of
+the record is, is said here once (see Sessions.another): of the session
+that ran in the container the launcher noted or recorded it in (see
+container_of) when it happened. A container's name is not a session, the
+sessions of a project one after another all take the same one. A request
+to the model is its session's as the rest of what was noted of it,
+whichever conversation it says it is of: that is the session's to write,
+and its line says it (see place_calls of api_events.py).
 
-As the launchers noted when each session was over (see note_end of
-started.py): of the transcripts a session's launcher saw written, the
-first that no session begun before it and running then saw written first
-is its own (see own_copy), which a plain --trace picks too. Not known
-while a session that ran then is not noted over, or was noted without
-them: it runs still, its launcher was killed, or it ran before a launcher
-noted them."""
+A session wrote a transcript, as far as the launchers noted when each was
+over (see note_end of started.py), where its launcher saw it written and
+no other session of the project ran with it, or where it was first copied
+in its time while it alone ran (see sessions_of). Of sessions side by
+side each launcher sees what both write, and the order it saw them
+written in is that of the prompts, not of the sessions: a transcript
+begun while two ran is not known to be either's. Nor is any while a
+session that ran then is not noted over, or was noted without what it saw
+written: it runs still, its launcher was killed, or it ran before a
+launcher noted them.
+
+A plain --trace has to pick the transcript of the latest session all the
+same, and goes by that order (see own_copy), saying how it picked."""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from ...events import Event
 from ...projects import projects_dir
 from ...recording.started import NotedStay, noted_stays
-from ...recording.transcripts.copies import copy_path
+from ...recording.transcripts.copies import copied_between, copy_path
 from ...settings import Host
 from .predicates import of_the_record
 
@@ -40,53 +49,128 @@ def container_of(event: Event) -> str:
     return named if of_the_record(event) and isinstance(named, str) else ""
 
 
-def of_another(event: Event, own: frozenset[str] | None) -> bool:
-    """Whether an event is of another session than the conversation's
-    own: one of the record whose container (see container_of) is none of
-    own (see own_containers). Never where own is not known, which takes
-    every container's for its own, nor of an event of no container: what
-    a transcript holds is the conversation's, the lines of it the
-    launcher could not read too."""
-    container = container_of(event)
-    return own is not None and container != "" and container not in own
+def _over(stay: NotedStay) -> float:
+    """When a session was over, never for one not noted to be."""
+    return math.inf if stay.over is None else stay.over
 
 
-def own_containers(
+def _ran_at(stay: NotedStay, when: float) -> bool:
+    """Whether a session ran at a time. One over in the moment another
+    began ran with it, as far as the record tells: its times are of a
+    thousandth of a second."""
+    return stay.start <= when <= _over(stay)
+
+
+def _ran_with(stay: NotedStay, other: NotedStay) -> bool:
+    """Whether two sessions ran at the same time, see _ran_at."""
+    return stay.start <= _over(other) and other.start <= _over(stay)
+
+
+@dataclass(frozen=True)
+class Sessions:
+    """The sessions of a project that ran in a conversation's time, as
+    the record of starts has them, in the order they began, and those of
+    them that wrote the conversation, its own: none where that is not
+    known (see sessions_of)."""
+
+    ran: tuple[NotedStay, ...] = ()
+    own: frozenset[NotedStay] | None = None
+
+    def of(self, event: Event) -> NotedStay | None:
+        """The session an event of the record is of: the one that ran in
+        its container (see container_of) when it happened, one of that
+        container that is not over where no session is noted to have run
+        in it then. None of an event of no container."""
+        container = container_of(event)
+        if not container:
+            return None
+        return next(
+            (
+                stay
+                for stay in self.ran
+                if stay.container == container and _ran_at(stay, event.when)
+            ),
+            NotedStay(container, 0.0, None),
+        )
+
+    def another(self, event: Event) -> bool:
+        """Whether an event is of another session than the conversation's
+        own: one of the record, in a container, that is of none of its
+        own (see of). Never where its own are not known, which takes
+        every session's for its own, nor of an event of no container:
+        what a transcript holds is the conversation's, the lines of it
+        the launcher could not read too."""
+        session = self.of(event)
+        return self.own is not None and session is not None and session not in self.own
+
+
+def sessions_of(
     host: Host, transcript: Path, span: tuple[float, float] | None
-) -> frozenset[str] | None:
-    """The containers of the sessions of a project whose own a transcript
-    of it is, of those that ran from when to when span says, see the
-    module: none where that is not known, or no session noted over is
-    noted to have written it first."""
+) -> Sessions:
+    """The sessions of a project that ran from when to when span says,
+    the time of a transcript of it, and those that wrote the transcript,
+    see the module. Not known where one that may have written it is not
+    known to, its launcher having seen it written while another session
+    ran, or more written than it named, unless one known to have written
+    it ran with that one: what the one wrote, the launcher of the other
+    saw."""
     if span is None:
-        return None
+        return Sessions()
     first, last = span
     stays = noted_stays(host)
+    ran = tuple(stay for stay in stays if stay.start <= last and _over(stay) >= first)
+    if any(stay.over is None or stay.written is None for stay in ran):
+        return Sessions(ran)
+    copied = copied_between(host, transcript)
+    began = None if copied is None else copied[0]
     copy = copy_path(host, transcript)
-    found: set[str] = set()
-    for at, stay in enumerate(stays):
-        if stay.start > last or (stay.over is not None and stay.over < first):
-            continue
-        if stay.over is None or stay.written is None:
-            return None
-        if own_copy(host, stays[:at], stay) == copy:
-            found.add(stay.container)
-    return frozenset(found) or None
+    wrote, may_have = [], []
+    for stay in ran:
+        named = copy in _seen_written(host, stay)
+        if named and _alone(stays, stay, began):
+            wrote.append(stay)
+        elif named or stay.many > len(stay.written or ()):
+            may_have.append(stay)
+    known = all(any(_ran_with(stay, one) for one in wrote) for stay in may_have)
+    return Sessions(ran, frozenset(wrote) if wrote and known else None)
+
+
+def _seen_written(host: Host, stay: NotedStay) -> list[Path]:
+    """The copies of the transcripts the launcher of a session named as
+    seen written, in the order it saw them."""
+    top = projects_dir(host)
+    return [copy_path(host, top / named) for named in stay.written or ()]
+
+
+def _alone(stays: Sequence[NotedStay], stay: NotedStay, began: float | None) -> bool:
+    """Whether what the launcher of a session saw written is the
+    session's for sure, of a transcript first copied at a time: no other
+    session of the project ran with it, or none ran at that time, in its
+    own."""
+    others = [other for other in stays if other is not stay]
+    if not any(_ran_with(stay, other) for other in others):
+        return True
+    return (
+        began is not None
+        and _ran_at(stay, began)
+        and not any(_ran_at(other, began) for other in others)
+    )
 
 
 def own_copy(host: Host, earlier: Sequence[NotedStay], stay: NotedStay) -> Path | None:
-    """The copy of the transcript a session noted over is the own of: the
-    first its launcher saw written that is not the first the launcher of
-    a session begun before it and running then saw written, that one's
-    own, which the later launcher sees written too. One over in the
-    moment the other began ran with it, as far as the record tells, its
-    times are of a thousandth of a second. None where each of them is
-    another's."""
+    """The copy of the transcript a plain --trace takes for the own of a
+    session noted over, by the order its launcher saw them written: the
+    first that is not the first the launcher of a session begun before
+    it and running then saw written, that one's own, which the later
+    launcher sees written too. Not for sure where sessions ran side by
+    side, see the module. One over in the moment the other began ran
+    with it, as far as the record tells, its times are of a thousandth
+    of a second. None where each of them is another's."""
     top = projects_dir(host)
     theirs = {
         copy_path(host, top / other.written[0])
         for other in earlier
         if other.written and (other.over is None or other.over >= stay.start)
     }
-    copies = (copy_path(host, top / named) for named in stay.written or ())
+    copies = _seen_written(host, stay)
     return next((copy for copy in copies if copy not in theirs), None)

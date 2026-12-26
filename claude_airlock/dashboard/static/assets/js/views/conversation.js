@@ -592,16 +592,31 @@ function TraceReading({ brief, embedded, tab, q, onSelect }) {
 }
 
 /**
+ * What is said of the other sessions that ran in a container a session
+ * of the conversation's own ran in too, the sessions of a project one
+ * after another: when each ran, which is all that tells its events
+ * from the conversation's own. Nothing where there is none.
+ * @param {TraceRead["others"]["alike"]} alike
+ */
+function alikeSaid(alike) {
+  if (!alike.length) return "";
+  const when = alike.map((one) => `${one.name} from ${fmt.when(one.from)} to ${fmt.when(one.to)}`);
+  return ` In the events, nothing but its time tells what one did in a container of this conversation's own: ${fmt.listed(when)}.`;
+}
+
+/**
  * What is said once over a conversation's tabs of the other sessions of
  * its project that ran in its time. With its own session known, that the
  * tabs leave their record out: its events and its commands alone list
- * it, each line starting with its container. Where which is its own is
- * not known, that every tab counts what each did. Nothing of a
- * conversation alone in its time.
+ * it, each line starting with its container, and of one that ran in a
+ * container of its own, when: the events do not name a container where
+ * the trace has one alone. Where which is its own is not known, that
+ * every tab counts what each did. Nothing of a conversation alone in its
+ * time.
  * @param {{ others: TraceRead["others"] }} props
  */
 export function OthersSaid({ others }) {
-  const { sessions, counted } = others;
+  const { sessions, alike, counted } = others;
   if (!counted.all) return null;
   const unnamed = counted.all - sessions.length;
   const named = fmt.listed([...sessions, ...(unnamed > 0 ? [`${fmt.count(unnamed)} more`] : [])]);
@@ -614,7 +629,7 @@ export function OthersSaid({ others }) {
     "p",
     { class: "unlisted" },
     others.own_known
-      ? `${named}, ${who}, ${ran}. ${did}, ${fmt.plural(counted.count, "event")}, is in the events and the commands, each starting with its container, and in no other tab.`
+      ? `${named}, ${who}, ${ran}. ${did}, ${fmt.plural(counted.count, "event")}, is in the events and the commands, each starting with its container, and in no other tab.${alikeSaid(alike)}`
       : `${named}, sessions of the project, ${ran}, and which is its own is not known: every tab counts what ${counted.all > 2 ? "all of them" : "both"} did.`,
   );
 }

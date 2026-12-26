@@ -6,18 +6,23 @@ ServedTest)."""
 
 from __future__ import annotations
 
+import math
+import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from harness import LauncherTest
 from test_dashboard_app import AppTest
 
+from claude_airlock import state
 from claude_airlock.docker import Answer as Docker
 from claude_airlock.projects import transcript_dir_name
 from claude_airlock.recording import started
-from claude_airlock.recording.transcripts.copies import copy_path
+from claude_airlock.recording.started import NotedStay
+from claude_airlock.recording.transcripts.copies import FIRST_SUFFIX, copy_path
 from claude_airlock.report.follow import Round
+from claude_airlock.report.records.owners import Sessions
 from claude_airlock.sandbox.runtime import Runtime
 from claude_airlock.sandbox.session import SESSION_LABEL
 from claude_airlock.settings import Settings
@@ -48,6 +53,27 @@ def noted_start(case: LauncherTest, container: str, **given: object) -> None:
         ssh_agent=False,
     )
     started.note_start(case.host, container, start)
+
+
+def first_copied(case: LauncherTest, path: Path) -> None:
+    """The copy a launcher made of a transcript, first added to now by
+    the clock the notes are stamped with: where a check has that tick at
+    each note, between the notes around it."""
+    when = state.stamp_now()
+    copy = copy_path(case.host, path)
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    copy.write_bytes(path.read_bytes())
+    Path(f"{copy}{FIRST_SUFFIX}").write_text(repr(when))
+    os.utime(copy, (when, when))
+
+
+def sessions_all_along(own: Iterable[str] | None, *others: str) -> Sessions:
+    """The sessions of the time of a trace a check makes by hand: one in
+    each of those containers all along, those of own the conversation's,
+    none known for its own without them."""
+    stays = {name: NotedStay(name, 0.0, math.inf) for name in (*(own or ()), *others)}
+    known = None if own is None else frozenset(stays[name] for name in own)
+    return Sessions(tuple(stays.values()), known)
 
 
 def docker_listing(

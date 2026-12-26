@@ -45,7 +45,7 @@ from functools import cached_property
 from ....events import Event, Kind, Who, Wrong, flat
 from ....report.brief import shortened
 from ....report.records.net_events import exit_said
-from ....report.records.owners import container_of, of_another
+from ....report.records.owners import container_of
 from ....report.records.predicates import opens_connection
 from ....report.records.reached import Place, Tells, told_of
 from ....report.unicode_known import known_lower
@@ -393,9 +393,9 @@ class CommandQuery:
 class _Made:
     """A command as it is being made, see _Making: the command of the
     process that started it, by its place among those made, none where it
-    is not known, the container it ran in, as the record names it, and
-    whether that is another session's (see of_another of owners.py), where
-    it connected so far, and when its own process opened a connection and
+    is not known, the container it ran in, as the record names it,
+    whether it is another session's (see Sessions.another of owners.py),
+    where it connected so far, when its own process opened a connection and
     whether that went wrong, the first TREE.opened, with how many it
     opened in all."""
 
@@ -439,7 +439,7 @@ class _Making:
             self.of_process.pop(process, None)
             return
         self.of_process[process] = len(self.made)
-        another = of_another(event, self.tied.own)
+        another = self.tied.sessions.another(event)
         self.made.append(_Made(command, parent, container, another))
 
     def connected(self, event: Event) -> None:
@@ -487,7 +487,7 @@ class _Making:
         """The container a command is said with, see the module: empty
         for one of the conversation's own, and for every one where the
         trace holds one container alone."""
-        several = self.tied.own is None and len(self.containers) > 1
+        several = self.tied.sessions.own is None and len(self.containers) > 1
         return made.container if made.another or several else ""
 
     def commands(self) -> Commands:

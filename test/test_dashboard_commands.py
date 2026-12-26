@@ -9,6 +9,7 @@ import dataclasses
 from pathlib import Path
 
 import pytest
+from dashboard_harness import sessions_all_along
 from fakes import file_size_limit
 
 from claude_airlock.dashboard.trace.sections import commands as commands_section
@@ -215,6 +216,8 @@ def test_the_tree_puts_each_program_under_the_one_that_started_it():
 # conversation's own under the same pids: only the container tells them
 # apart
 OWN, OTHER = "claude-proj", "claude-proj-2"
+# The first known for the conversation's own
+KNOWN = sessions_all_along([OWN], OTHER)
 BESIDE = (
     ran(1, 0, "docker-init", when=1.0, container=OWN),
     ran(7, 1, "claude", when=1.1, container=OWN),
@@ -245,7 +248,7 @@ BESIDE = (
 
 
 def test_of_two_sessions_side_by_side_the_tab_ties_its_own_and_names_the_other():
-    commands = made_commands(list(BESIDE), tied(list(BESIDE), frozenset({OWN})))
+    commands = made_commands(list(BESIDE), tied(list(BESIDE), KNOWN))
     said = [one.said() for one in commands.kept]
     # Each under the program that started it in its own container
     assert [one.up for one in commands.kept] == [None, 0, None, 2, 1, 4, 3, 6]
@@ -275,7 +278,7 @@ def test_where_its_own_session_is_not_known_each_command_is_named_by_its_contain
     # Of one session alone, none is
     (alone,) = made_commands([ran(7, 1, "claude", container=OWN)]).kept
     assert alone.said()["container"] == ""
-    known = made_commands(BESIDE[:2], tied(BESIDE[:2], frozenset({OWN})))
+    known = made_commands(BESIDE[:2], tied(BESIDE[:2], KNOWN))
     assert [one.said()["container"] for one in known.kept] == ["", ""]
 
 
@@ -283,7 +286,7 @@ def test_a_view_ties_its_own_programs_alone_and_names_the_others():
     trace = SessionTrace(
         [], list(BESIDE), session_figures([], "/project"), "", 0, Flagged()
     )
-    view = made_view(Path("c.jsonl"), trace, 9.0, own=frozenset({OWN}))
+    view = made_view(Path("c.jsonl"), trace, 9.0, sessions=KNOWN)
     _, listed = view.commands(CommandQuery(), 0, 100)
     assert [one["container"] for one in listed] == ["", "", OTHER, OTHER] * 2
     assert [(one["call"] or {}).get("why") for one in listed][4:] == [

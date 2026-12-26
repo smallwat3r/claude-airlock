@@ -715,8 +715,10 @@ export interface Tally {
 export interface OtherSessions {
   /** Whether which sessions are the conversation's own is known. */
   own_known: boolean;
-  /** Their containers, those of the most events first, no more than a few. */
+  /** Their containers, those of the most events first, no more than a few, each once: the sessions of a project one after another take the same one. */
   sessions: string[];
+  /** Of those, with its own known, the ones that ran in a container a session of its own ran in too, each with when it ran: in the events nothing else tells what it did from the conversation's own. */
+  alike: { name: string; from: number; to: number }[];
   /** How many sessions, and how many events of them all. */
   counted: Counted;
 }

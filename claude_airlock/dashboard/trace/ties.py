@@ -30,8 +30,8 @@ A trace holds the records of every session of its project that ran in
 its time, each event of them naming the container it ran in, and two
 sessions side by side each number their processes from 1: a process is
 told by its container and its pid. Where the conversation's own
-containers are known (see tied), what ran in another is tied to none of
-its calls, nor is a connection made there (see of_another of
+sessions are known (see tied), what ran in another is tied to none of
+its calls, nor is a connection made there (see Sessions.another of
 report/records/owners.py, which every part of a view asks)."""
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ from dataclasses import dataclass, field
 
 from ...events import Event, Kind, Stage, Who, connection_number, flat
 from ...report.brief import shortened
-from ...report.records.owners import container_of, of_another
+from ...report.records.owners import Sessions, container_of
 from ...report.stream import MOST_DURING, MOST_LOOKED_AT
 from ...report.transcripts.numbers import SUBAGENT_FIELD, agent_of
 
@@ -210,15 +210,14 @@ class Tied:
     another event the one a page follows it by. The calls,
     by their value, and of each program started, the calls it ran under,
     the one started last first. And how many events each value ties, as
-    many as a filter that follows it shows. own: the containers of the
-    conversation's own sessions, none where that is not known (see
-    tied)."""
+    many as a filter that follows it shows. sessions: those of the
+    trace's time, and which are the conversation's own (see tied)."""
 
     ties: list[tuple[str, ...]] = field(default_factory=list)
     calls: dict[str, Ran] = field(default_factory=dict)
     under: dict[int, tuple[str, ...]] = field(default_factory=dict)
     counted: Counter[str] = field(default_factory=Counter)
-    own: frozenset[str] | None = None
+    sessions: Sessions = field(default_factory=Sessions)
 
     def followed(self, place: int) -> str:
         """What a page follows an event by, none where nothing ties it to
@@ -288,11 +287,11 @@ class _Tying:
         """A program runs under what the process that started it runs
         under, and one started by a process that runs under none under
         the calls running then, unless it is another session's (see
-        of_another)."""
+        Sessions.another of owners.py)."""
         values = event.fields
         container = container_of(event)
         under = self.of_process.get((container, _pid(values.get("ppid"))), ())
-        if not under and not of_another(event, self.tied.own):
+        if not under and not self.tied.sessions.another(event):
             under = self.running.at(event.when)
         self.of_process[container, _pid(values.get("pid"))] = under
         self.tied.under[place] = under
@@ -302,10 +301,10 @@ class _Tying:
         """A connection, as all that is told of it is tied, and the calls
         it was opened during, as the trace says (see Timeline of
         stream.py), the one started last first: none of them for one
-        another session made (see of_another)."""
+        another session made (see Sessions.another of owners.py)."""
         number = connection_number(event.link.partition(".")[0])
         own = () if number is None else (event.link.partition(".")[0],)
-        theirs = of_another(event, self.tied.own)
+        theirs = self.tied.sessions.another(event)
         said = None if theirs else event.fields.get("during")
         during = tuple(
             self.values.get(one) or call_value(one)
@@ -331,12 +330,12 @@ def _pid(value: object) -> int:
     return value if type(value) is int else -1
 
 
-def tied(events: Sequence[Event], own: frozenset[str] | None = None) -> Tied:
+def tied(events: Sequence[Event], sessions: Sessions | None = None) -> Tied:
     """What ties the events of a trace, in the order they happened, see
-    the module. own: the containers of the sessions the conversation is
-    the own of, none where that is not known, which takes every
-    container's for its own."""
-    tying = _Tying(Tied(own=own))
+    the module. sessions: those that ran in its time, with which of them
+    are the conversation's own (see sessions_of of owners.py), none for
+    a trace of no session's record, which takes every event for its own."""
+    tying = _Tying(Tied(sessions=sessions or Sessions()))
     for place, event in enumerate(events):
         tying.tied.ties.append(tying.take(place, event))
     found = tying.tied

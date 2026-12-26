@@ -57,9 +57,10 @@ from typing import Any, NamedTuple, Protocol
 from ...budget import Budget, Spent
 from ...errors import Fatal
 from ...events import Event, Wrong
+from ...recording.started import NotedStay
 from ...report.layout import event_json
 from ...report.records.looked import RecordsLooked
-from ...report.records.owners import container_of, of_another, own_containers
+from ...report.records.owners import Sessions, sessions_of
 from ...report.records.predicates import proxied_containers
 from ...report.session_trace import (
     TRACE_STEPS,
@@ -795,34 +796,39 @@ def made_view(
     made: float,
     spent: Spent | None = None,
     deflated: Worked[bytes, bytes] | None = None,
-    own: frozenset[str] | None = None,
+    sessions: Sessions | None = None,
 ) -> TraceView:
     """The view of a trace, its events gone through once (see Tally and
     Section), and why its budget was spent, none where it was not. With
     deflated, the texts of its rows as they were deflated for the last
-    view made with it, kept in it for the next. own: the containers of
-    the sessions the conversation is the own of, none where that is not
-    known (see tied).
+    view made with it, kept in it for the next. sessions: those that ran
+    in its time, and which of them are the conversation's own (see
+    sessions_of of owners.py), none for a trace of no session's record.
 
     A trace holds the record of every session of its project that ran in
     its time. What another session than the conversation's own did (see
-    of_another of owners.py) is listed among its events and its commands,
-    each named with its container, and goes to no collector of a section
-    nor into what its record comes to: the view says which sessions those
-    were. Where its own are not known every session's is counted, and
-    the view says that of them (see _others_said)."""
+    Sessions.another) is listed among its events and its commands, and
+    goes to no collector of a section nor into what its record comes to:
+    the view says which sessions those were. Where its own are not known
+    every session's is counted, and the view says that of them (see
+    _others_said)."""
     db = _new_database()
     session = path.stem
-    tally = Tally(proxied_containers(traced.events))
+    sessions = sessions or Sessions()
+    tally = Tally(proxied_containers(traced.events), sessions=sessions)
     timeline = Timeline()
     sections = collectors(traced.figures.cost, timeline)
-    ties = tied(traced.events, own)
+    ties = tied(traced.events, sessions)
+    # How many events of the record each session has
+    recorded: Counter[NotedStay] = Counter()
     rows: list[tuple[object, ...]] = []
     kept = 0
     with nullcontext() if deflated is None else deflated.making():
         for place, event in enumerate(traced.events):
-            another = of_another(event, own)
+            another = sessions.another(event)
             tally.add(event, another)
+            if (ran := sessions.of(event)) is not None:
+                recorded[ran] += 1
             if not another:
                 for collector in sections.values():
                     collector.add(place, event)
@@ -857,7 +863,7 @@ def made_view(
         "timed": timeline.timed(),
         "commands": commands.said(),
         Section.PROCESSES.value: commands.tree(),
-        "others": _others_said(traced.events, own),
+        "others": _others_said(recorded, sessions.own),
         "settled": traced.settled,
         "span": None if traced.span is None else list(traced.span),
         "spent": None if spent is None else spent.name,
@@ -866,23 +872,36 @@ def made_view(
     return _finished(path, db, about)
 
 
-def _others_said(events: Sequence[Event], own: frozenset[str] | None) -> dict:
+def _others_said(
+    recorded: Counter[NotedStay], own: frozenset[NotedStay] | None
+) -> dict:
     """The sessions of a trace's time that are not known for the
-    conversation's own, by their containers, the MOST_OTHERS of the most
-    events, with how many sessions there are and how many events of them
-    all. With its own known, the others (see of_another of owners.py),
-    whose record a view leaves out of what it says of its own. Where
-    they are not and the record is of several sessions, all of those:
-    any may be its own, and a view counts what every one did."""
+    conversation's own, of how many events of the record each has: their
+    containers, those of the MOST_OTHERS of the most events, with how
+    many sessions there are and how many events of them all. With its
+    own known, the others, whose record a view leaves out of what it
+    says of its own, and of them those that ran in a container one of
+    its own ran in too, the sessions of a project one after another:
+    the name of a container does not tell those from its own, when they
+    ran does. Where its own are not known and the record is of several
+    sessions, all of those: any may be its own, and a view counts what
+    every one did."""
     if own is None:
-        sessions = Counter(filter(None, map(container_of, events)))
-        others = sessions if len(sessions) > 1 else Counter()
+        others = recorded if len(recorded) > 1 else Counter()
     else:
-        named = (container_of(event) for event in events if of_another(event, own))
-        others = Counter(named)
+        others = Counter(
+            {one: count for one, count in recorded.items() if one not in own}
+        )
+    most = [one for one, _ in others.most_common(MOST_OTHERS)]
+    taken = {stay.container for stay in own or ()}
     return {
         "own_known": own is not None,
-        "sessions": [cut(name) for name, _ in others.most_common(MOST_OTHERS)],
+        "sessions": list(dict.fromkeys(cut(one.container) for one in most)),
+        "alike": [
+            {"name": cut(one.container), "from": one.start, "to": one.over}
+            for one in most
+            if one.container in taken and one.over is not None
+        ],
         "counted": counted_of(others),
     }
 
@@ -985,8 +1004,8 @@ def made_trace(
     except Fatal as problem:
         return MadeTrace(unmade_view(path, now, str(problem), _spent(budget)))
     deflated = None if remade is None else remade.deflated
-    own = own_containers(host, path, traced.span)
-    view = made_view(path, traced, now, _spent(budget), deflated, own)
+    sessions = sessions_of(host, path, traced.span)
+    view = made_view(path, traced, now, _spent(budget), deflated, sessions)
     return MadeTrace(view, traced.looked)
 
 

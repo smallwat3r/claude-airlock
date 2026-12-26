@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from dashboard_harness import sessions_all_along
+
 from claude_airlock.dashboard.api import links_of
 from claude_airlock.dashboard.trace.sections.commands import CommandQuery, made_commands
 from claude_airlock.dashboard.trace.ties import (
@@ -294,7 +296,7 @@ def tied_to(ties: list[tuple[str, ...]], value: str) -> list[int]:
 
 def test_of_two_sessions_side_by_side_a_call_has_what_ran_in_its_own_alone():
     value = call_value("toolu_1")
-    ties = tied(BESIDE, frozenset({OWN}))
+    ties = tied(BESIDE, sessions_all_along([OWN], OTHER))
     assert tied_to(ties.ties, value) == [2, 3, 6]
     assert ties.under == {0: (), 1: (), 3: (value,), 4: (), 5: ()}
     assert ties.ties[7:] == [("n2",), ("n2",)]
