@@ -39,6 +39,9 @@ from claude_airlock.sandbox.net import egress_proxy, shared_proxy, socket_proxy
 tells_case_apart = pytest.mark.skipif(
     sys.platform == "darwin", reason="the temporary directories fold case"
 )
+closed_to_its_owner = pytest.mark.skipif(
+    os.getuid() == 0, reason="no directory is closed to root"
+)
 
 
 class SessionUserTest(LauncherTest):
@@ -1730,6 +1733,35 @@ class ImportNamesTest(LauncherTest):
             f"claude-airlock: {file} is not mounted, the session has an empty one:"
             " docker takes no path with a colon\n"
         )
+
+    @closed_to_its_owner
+    def test_a_place_under_a_directory_a_session_closed_is_made_all_the_same(
+        self, capsys
+    ):
+        # mkdir ~/.claude/z && chmod 000 ~/.claude/z in a session, with a
+        # line of its own in what CLAUDE.md imports: every later launch
+        # ended on it
+        home.prepare_home(self.host)
+        (self.base / "z").mkdir()
+        (self.base / "z").chmod(0)
+        assert self.imported("z/x.md") == Imports([], ["z/x.md"], {"z/x.md"})
+        assert capsys.readouterr().err == ""
+
+    @closed_to_its_owner
+    @pytest.mark.parametrize("name", ["z/x.md", "top.md"])
+    def test_a_directory_in_its_place_is_removed_whatever_it_holds(
+        self, name: str, capsys
+    ):
+        # One a session left there with a directory in it that it took
+        # the right to write away from: nothing of it could be removed
+        home.prepare_home(self.host)
+        kept = self.base / name / "kept"
+        kept.mkdir(parents=True)
+        (kept / "file").touch()
+        kept.chmod(0o500)
+        assert self.imported(name).stand_ins == [name]
+        assert stat.S_ISREG((self.base / name).lstat().st_mode)
+        assert f"{self.base / name} was of another kind" in capsys.readouterr().err
 
     def test_a_name_under_a_file_of_the_users_does_not_take_its_place(self):
         # Named first, by a file of the project a session can write, and

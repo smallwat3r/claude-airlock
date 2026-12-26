@@ -45,7 +45,7 @@ from pathlib import Path
 from ...docker import Origin, RunArg, Tmpfs, bind, env_arg, standing_in
 from ...errors import Fatal
 from ...events import flat
-from ...files import json_object, private_dir, write_whole
+from ...files import given_back, json_object, open_up, private_dir, write_whole
 from ...notice import warn
 from ...recording.procwatch.rules import folded
 from ...settings import (
@@ -196,17 +196,32 @@ def _make_missing(
         write_whole(path, "{}\n" if name.endswith(".json") else "", replace=False)
 
 
+# No more directories of what is in the way of a mount are opened up for
+# it to be removed than this, see _put_right: a session can make any
+# number of them
+MOST_OPENED_UP = 10_000
+
+
 def _put_right(base: str, trees: tuple[str, ...], files: tuple[str, ...]) -> None:
     """Remove what is in the base where a mount goes and is not what it
     goes over, a directory (trees) or a plain file (files), see
-    MOUNTED_TREES and MOUNTED_FILES, for _make_missing to make it anew. The base is every
-    sandboxed session's to write. A link there would have the mount land
-    where it leads, settings.json as a link into plugins for one: the
-    host's, read-only, would go under the plugins mounted after it, and
-    every later session of every project would read what a session wrote
-    in its place. Anything else would leave docker nothing to mount over.
-    Said when it is done, by the launcher that does it: what another one
-    removed first is left to it."""
+    MOUNTED_TREES and MOUNTED_FILES, for _make_missing to make it anew.
+    The base is every sandboxed session's to write. A link there would
+    have the mount land where it leads, settings.json as a link into
+    plugins for one: the host's, read-only, would go under the plugins
+    mounted after it, and every later session of every project would
+    read what a session wrote in its place. Anything else would leave
+    docker nothing to mount over. Said when it is done, by the launcher
+    that does it: what another one removed first is left to it.
+
+    A session owns what it makes there as the user does, and can take
+    the rights to it away. So a directory that stays is the user's to go
+    into and to write again first (see given_back of files.py), for what
+    is in it to be looked at and made, the directories above the place
+    of an import (see place_anew_in_base). And one that goes is opened
+    up with those in it (see open_up there, no more of them than
+    MOST_OPENED_UP), for all of it to be removed. Neither through a
+    link, as nothing here is."""
     for names, kind in ((trees, stat.S_ISDIR), (files, stat.S_ISREG)):
         for name in names:
             path = os.path.join(base, name)
@@ -215,9 +230,12 @@ def _put_right(base: str, trees: tuple[str, ...], files: tuple[str, ...]) -> Non
             except FileNotFoundError:
                 continue
             if kind(mode):
+                if stat.S_ISDIR(mode) and mode & stat.S_IRWXU != stat.S_IRWXU:
+                    given_back(path, None, stat.S_IRWXU)
                 continue
             try:
                 if stat.S_ISDIR(mode):
+                    open_up(path, MOST_OPENED_UP)
                     shutil.rmtree(path)
                 else:
                     os.unlink(path)
