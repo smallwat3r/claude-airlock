@@ -243,10 +243,10 @@ conversation's events and commands too, and its programs are not put
 under this conversation's calls. What a session beside it did starts
 with its container (`[claude-api-2]`). The tabs that say what the
 conversation did leave the other session out, and a line above them
-names it and says when it ran. Where the dashboard cannot tell which
-session is this conversation's, as while one of them still runs or when
-the conversation was begun while two were running, that line says so
-instead, and the tabs count both.
+names it, with when it ran for one between two of its own. Where the
+dashboard cannot tell which session is this conversation's, as when two
+were running as it began, that line says so instead, and the tabs count
+both.
 
 A conversation that is still being written follows its session: calls,
 files and programs show a second or two after they happen, the timeline
