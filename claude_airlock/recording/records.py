@@ -20,7 +20,7 @@ import dataclasses
 import hashlib
 import math
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -251,7 +251,7 @@ def _noted_as(session: TracedSession) -> tuple[str, str, float, str, str, str]:
     )
 
 
-def every_recorded_session(host: Host) -> list[TracedSession]:
+def _each_until(host: Host) -> Iterator[tuple[TracedSession, float]]:
     """Every session of the record, of every project, each with until
     when it ran as far as the record tells. A filtered one, known by its
     address, ran until a later session was given the same address, a
@@ -263,24 +263,31 @@ def every_recorded_session(host: Host) -> list[TracedSession]:
             starts.setdefault(session.ip, []).append(session.start)
     for same_address in starts.values():
         same_address.sort()
-    found = []
     for session in sessions:
         until = session.end
         if until is None:
             later = starts.get(session.ip, [])
             at = bisect.bisect_right(later, session.start)
             until = later[at] if at < len(later) else math.inf
-        found.append(dataclasses.replace(session, until=until))
-    return found
+        yield session, until
+
+
+def every_recorded_session(host: Host) -> list[TracedSession]:
+    """Every session of the record, of every project, each with until
+    when it ran, see _each_until."""
+    return [
+        dataclasses.replace(session, until=until)
+        for session, until in _each_until(host)
+    ]
 
 
 def recorded_sessions(host: Host, start: float, end: float) -> list[TracedSession]:
     """The sessions of this project in the record that ran at some point
-    between start and end, see every_recorded_session."""
+    between start and end, see _each_until."""
     return [
-        session
-        for session in every_recorded_session(host)
+        dataclasses.replace(session, until=until)
+        for session, until in _each_until(host)
         if session.project == host.project_dir
         and session.start <= end
-        and session.until >= start
+        and until >= start
     ]
