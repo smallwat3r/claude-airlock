@@ -152,6 +152,28 @@ class FilesTest(LauncherTest):
         assert file.read_text() == "first"
         assert list(self.work.glob("record*")) == [file]
 
+    def test_what_was_written_gets_the_name_not_what_its_other_name_leads_to(self):
+        # Where a session can write the directory, the other name is a
+        # link to a file of the user's by the time the file gets its own
+        key = self.work / "key"
+        key.write_text("the user's own\n")
+        shared = self.work / "shared"
+        shared.mkdir()
+        link = os.link
+
+        def swapped(source: str, named: str, **how: bool) -> None:
+            os.unlink(source)
+            os.symlink(key, source)
+            link(source, named, **how)
+
+        with unittest.mock.patch.object(os, "link", swapped):
+            files.write_whole(str(shared / "config"), "{}", replace=False)
+        # The user's file has no name more: what is there is the link, as
+        # a session could have left it itself
+        assert key.stat().st_nlink == 1
+        assert (shared / "config").is_symlink()
+        assert os.listdir(shared) == ["config"]
+
     def test_a_tree_is_opened_up_without_following_a_link(self):
         top = self.work / "drop"
         (top / "a" / "b").mkdir(parents=True)

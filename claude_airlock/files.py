@@ -165,8 +165,11 @@ def write_whole(
             os.replace(partial, path)
             return True
         try:
-            # A link fails where a rename would write over
-            os.link(partial, path)
+            # A link fails where a rename would write over. To the file
+            # that was written, by its other name itself: where a session
+            # can write the directory that name may be a link by now, and
+            # what it leads to is not to be given this one
+            os.link(partial, path, follow_symlinks=False)
         except FileExistsError:
             return False
         finally:
