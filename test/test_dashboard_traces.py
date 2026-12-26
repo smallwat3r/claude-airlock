@@ -66,6 +66,7 @@ from claude_airlock.report.records.net_events import (
     capture_events,
     name_container,
     proxy_event,
+    say_new,
 )
 from claude_airlock.report.records.predicates import proxied_containers, stands_out
 from claude_airlock.report.records.recorded import CAPTURE_HELD
@@ -179,6 +180,29 @@ class TallyTest:
         assert (network["connections"], network["denied"]) == (4, 1)
         # Of a container that asked the proxy for nothing, as it is
         assert listed["egress-proxy", EGRESS_PORT]["bytes_in"] == 9000
+
+    def test_a_host_new_behind_the_filter_is_new_where_the_proxy_was_asked_for_it(self):
+        # What a filtered session reached is what the proxy let it through
+        # to: the place says new, and the proxy is none of its own
+        request = ProxyRequest(
+            10.0, 0.5, "172.20.0.5", False, "CONNECT", "paste.test:443", 4000, 300
+        )
+        asked = proxy_event(request)
+        name_container([asked], "claude-proj", True)
+        over = connection(
+            "egress-proxy", EGRESS_PORT, container="claude-proj", outcome=Went.CLOSED
+        )
+        events = [over, asked]
+        say_new(events, lambda key: True, set(), filtered=True)
+        tally = Tally(proxied_containers(events))
+        for event in events:
+            tally.add(event)
+        network = tally.said()["network"]
+        assert [(one["name"], one["port"]) for one in network["listed"]] == [
+            ("paste.test", 443)
+        ]
+        assert network["listed"][0]["new"]
+        assert network["new"] == 1
 
     def test_a_connection_refused_by_the_session_is_not_its_failure(self):
         tally = Tally()
