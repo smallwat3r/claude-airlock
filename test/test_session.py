@@ -1078,7 +1078,8 @@ class HomeTest(LauncherTest):
         assert "n3.md" not in result.stderr
 
     def test_an_import_in_the_place_of_another_is_left_out(self):
-        # One would be mounted in the other, which docker refuses
+        # One would be mounted in the other, which docker refuses: the
+        # file right in ~/.claude has its place, whichever is named first
         (self.home / ".claude" / "a.md").write_text("Tabs.\n")
         result = self.launched_importing("@a.md @a.md/b.md @c.md/d.md @c.md\n")
         targets = {
@@ -1086,7 +1087,7 @@ class HomeTest(LauncherTest):
             for flag in result.flags
             if flag.startswith("--volume=") and ".md" in flag.split(":")[1]
         }
-        assert targets == {"CLAUDE.md", "loop.md", "a.md", "c.md/d.md"}
+        assert targets == {"CLAUDE.md", "loop.md", "a.md", "c.md"}
 
     def test_a_name_the_base_has_no_place_for_does_not_end_the_launch(self):
         # As a session leaves them in a file the user's CLAUDE.md imports,
@@ -1624,9 +1625,12 @@ class ImportNamesTest(LauncherTest):
     def imported(self, *names: str) -> Imports:
         """The mounts of a launch planned as far as the imports of a
         CLAUDE.md that names those of ~/.claude, see Imports."""
-        claude = self.home / ".claude"
-        lines = "".join(f"@~/.claude/{name}\n" for name in names)
-        (claude / "CLAUDE.md").write_text(lines)
+        return self.planned("".join(f"@~/.claude/{name}\n" for name in names))
+
+    def planned(self, text: str) -> Imports:
+        """The mounts of a launch planned as far as the imports of a
+        CLAUDE.md of that text, see Imports."""
+        (self.home / ".claude" / "CLAUDE.md").write_text(text)
         home.prepare_home(self.host)
         mounted = [str(self.project)]
         from_host = withheld.HostMounts(self.host, roots=tuple(mounted))
@@ -1677,6 +1681,18 @@ class ImportNamesTest(LauncherTest):
         assert self.imported(name) == Imports([], [name], {name})
         assert stat.S_ISREG((self.base / name).lstat().st_mode)
         assert capsys.readouterr().err == ""
+
+    def test_a_name_under_a_file_of_the_users_does_not_take_its_place(self):
+        # Named first, by a file of the project a session can write, and
+        # read ahead of the file that names the user's own
+        claude = self.home / ".claude"
+        (claude / "index.md").write_text("@private.md\n")
+        (claude / "private.md").write_text("Never push to main.\n")
+        notes = self.project / "notes.md"
+        notes.write_text("@~/.claude/private.md/x.md\n")
+        own = ["index.md", "private.md"]
+        assert self.planned(f"@index.md\n@{notes}\n") == Imports(own, [], set(own))
+        assert stat.S_ISREG((self.base / "private.md").lstat().st_mode)
 
     def test_a_name_under_the_statusline_is_left_out(self, capsys):
         # Made anew for it, the statusline's place would be a directory,
