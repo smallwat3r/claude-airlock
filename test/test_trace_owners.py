@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import os
 import time
 import unittest.mock
 from pathlib import Path
@@ -24,6 +25,7 @@ from claude_airlock.events import Event, Kind, Who
 from claude_airlock.projects import transcript_dir_name
 from claude_airlock.recording import started
 from claude_airlock.recording.started import NotedStay
+from claude_airlock.recording.transcripts.copies import copy_path
 from claude_airlock.report import trace
 from claude_airlock.report.records.owners import Sessions, container_of, sessions_of
 
@@ -85,9 +87,12 @@ def test_a_container_s_name_is_not_a_session():
     ran = [named(Who.SANDBOX, Kind.EXEC, FIRST, when) for when in (10.0, 25.0, 39.0)]
     assert [known.of(event) for event in ran] == [monday, tuesday, wednesday]
     assert [known.another(event) for event in ran] == [False, True, False]
-    # One no session is noted to have run in its container then is of
-    # none of its own
-    stray = named(Who.SANDBOX, Kind.EXEC, FIRST, 50.0)
+    # What is of the time of none of them is of the next to begin, a
+    # capture is started before its start is noted, else of the last
+    odd = [named(Who.SANDBOX, Kind.EXEC, FIRST, when) for when in (5.0, 19.5, 50.0)]
+    assert [known.of(event) for event in odd] == [monday, tuesday, wednesday]
+    # Of a container no session is noted of, none of its own
+    stray = named(Who.SANDBOX, Kind.EXEC, SECOND, 25.0)
     assert known.another(stray)
     assert known.of(stray) not in known.ran
     assert not Sessions(known.ran).another(stray)
@@ -199,6 +204,22 @@ class OwnersTest(LauncherTest):
         started.note_end(self.host, FIRST, [first_named], 2)
         assert self.own(first) == {FIRST}
         assert self.own(unnamed) is None
+
+    def test_one_carried_on_in_a_session_that_runs_alone_is_that_ones_too(self):
+        noted_start(self, FIRST)
+        path, named = self.transcript("aaaa")
+        started.note_end(self.host, FIRST, [named], 1)
+        # Begun again, nothing written yet: no word of this one
+        noted_start(self, FIRST)
+        first, again = started.noted_stays(self.host)
+        assert sessions_of(self.host, path, ALL_ALONG).own == {first}
+        # Its launcher adds to the copy: no other session to write it
+        added = state.stamp_now()
+        os.utime(copy_path(self.host, path), (added, added))
+        assert sessions_of(self.host, path, ALL_ALONG).own == {first, again}
+        # Next to another that runs, either may have
+        noted_start(self, SECOND)
+        assert self.own(path) is None
 
     def test_not_known_while_a_session_of_its_time_is_not_noted_over(self):
         path, named = self.transcript("aaaa", copied=False)

@@ -27,9 +27,10 @@ filter would show that event and no other. The next of its values is,
 as the subagent of a subagent's call, where it has one.
 
 A trace holds the records of every session of its project that ran in
-its time, each event of them naming the container it ran in, and two
-sessions side by side each number their processes from 1: a process is
-told by its container and its pid. Where the conversation's own
+its time, each event of them naming the container it ran in, and each
+session numbers its processes from 1, two side by side and those of one
+container one after another: a process is told by its session (see
+Sessions.of of owners.py) and its pid. Where the conversation's own
 sessions are known (see tied), what ran in another is tied to none of
 its calls, nor is a connection made there (see Sessions.another of
 report/records/owners.py, which every part of a view asks)."""
@@ -45,8 +46,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from ...events import Event, Kind, Stage, Who, connection_number, flat
+from ...recording.started import NotedStay
 from ...report.brief import shortened
-from ...report.records.owners import Sessions, container_of
+from ...report.records.owners import Sessions
 from ...report.stream import MOST_DURING, MOST_LOOKED_AT
 from ...report.transcripts.numbers import SUBAGENT_FIELD, agent_of
 
@@ -69,8 +71,9 @@ _AGENT = re.compile(r"a[0-9]{1,12}")
 # that failed, as Claude Code writes it: the exit code, where it is said
 _EXIT = re.compile(r"\A(?:Error: )?Exit code (-?[0-9]{1,9})\b")
 
-# A process of a trace: the container it ran in and its pid
-type Process = tuple[str, int]
+# A process of a trace: the session it ran in, none of an event of no
+# container, and its pid
+type Process = tuple[NotedStay | None, int]
 
 
 def call_value(said: str) -> str:
@@ -235,7 +238,7 @@ class Tied:
 class _Tying:
     """The ties of the events of a trace as they are gone through, see
     tied: the calls running, what each call is followed by by its id,
-    the calls each process runs under by its container and its id, and
+    the calls each process runs under by its session and its id, and
     the calls each connection was opened during by its link."""
 
     tied: Tied = field(default_factory=Tied)
@@ -289,11 +292,11 @@ class _Tying:
         the calls running then, unless it is another session's (see
         Sessions.another of owners.py)."""
         values = event.fields
-        container = container_of(event)
-        under = self.of_process.get((container, _pid(values.get("ppid"))), ())
+        session = self.tied.sessions.of(event)
+        under = self.of_process.get((session, _pid(values.get("ppid"))), ())
         if not under and not self.tied.sessions.another(event):
             under = self.running.at(event.when)
-        self.of_process[container, _pid(values.get("pid"))] = under
+        self.of_process[session, _pid(values.get("pid"))] = under
         self.tied.under[place] = under
         return _with_agents(under)
 

@@ -249,6 +249,54 @@ def test_each_part_of_a_view_is_as_of_the_conversation_alone_in_its_time(
     assert own_said(beside(later), where, name) == own_said(alone, where, name)
 
 
+@pytest.mark.parametrize(("where", "name"), PARTS)
+def test_what_no_noted_session_accounts_for_in_its_own_container_is_its_own(
+    where: str, name: str
+):
+    # Its session is noted to start after its first events and to end
+    # before its last: a capture is started before the note, and the
+    # recorders of a session can have another clock than its launcher.
+    # Each part is as of a session noted all along, nothing another's
+    events = [*CONVERSATION, *recorded(OWN, *OURS)]
+    noted_late = NotedStay(OWN, 20.0, 40.0)
+    sessions = Sessions((noted_late,), frozenset({noted_late}))
+    said = [
+        view.section(Section(name)) if where == "section" else view.summary()[name]
+        for view in (view_of(events, sessions), view_of(events))
+    ]
+    assert said[0] == said[1]
+
+
+def ran(when: float, pid: int, ppid: int, name: str) -> Event:
+    """A program started in the container the project's sessions take."""
+    values = {"pid": pid, "ppid": ppid, "exe": f"/usr/bin/{name}", "container": OWN}
+    return Event(when, Who.SANDBOX, Kind.EXEC, [name], values)
+
+
+def test_a_session_between_two_of_its_own_numbers_its_processes_anew():
+    # Each session numbers its processes from 1: a program of the one
+    # between, started by a process its record never noted, under the
+    # pid of a shell the conversation's call ran
+    events = [
+        *CONVERSATION,
+        ran(5.0, 7, 1, "claude"),
+        ran(12.0, 30, 7, "ours-shell"),
+        ran(13.0, 31, 30, "ours-make"),
+        ran(120.0, 44, 30, "theirs-curl"),
+    ]
+    view = view_of(events, BETWEEN)
+    programs = view.section(Section.PROCESSES)["programs"]
+    under = {one["name"]: (one["container"], bool(one["call"])) for one in programs}
+    assert under == {
+        "claude": ("", False),
+        "ours-shell": ("", True),
+        "ours-make": ("", True),
+        "theirs-curl": (OWN, False),
+    }
+    _, commands = view.commands(CommandQuery(), 0, 100)
+    assert [bool(one["call"]) for one in commands] == [False, True, True, False]
+
+
 def test_what_its_own_session_did_is_said_whatever_the_other_did_after():
     view = beside(Beside(after=100.0))
     tally = view.summary()["tally"]
@@ -579,3 +627,43 @@ class NotedTest(LauncherTest):
         ]
         assert summary["tally"]["doors"] == {"uses": {}, "denied": 0}
         assert summary["troubles"] == {"events": 0}
+
+    def test_its_session_whose_start_went_by_its_age_is_not_another(self):
+        # A line of the record goes by when it was added: the start of a
+        # long session before the rest of what was noted of it. The
+        # conversation is carried on in a second session of that container
+        began = time.time()
+        own = self.write_transcript("aaaa", prompts_at(began, began + 3600))
+        noted_start(self, OWN)
+        first_copied(self, own)
+        self.refused(OWN)
+        started.note_end(self.host, OWN, self.written(own), 1)
+        noted_start(self, OWN)
+        added = state.stamp_now()
+        os.utime(copy_path(self.host, own), (added, added))
+        self.refused(OWN)
+        started.note_end(self.host, OWN, self.written(own), 1)
+        first, _ = started.noted_stays(self.host)
+        for record in self.host.state.aged_records():
+            record.let_go_of_older(first.start + 0.5 + state.DAY, 1)
+        assert len(started.noted_stays(self.host)) == 1
+        summary = views.made_trace(self.host, own).view.summary()
+        assert summary["others"]["counted"] == {"all": 0, "count": 0}
+        # The signature each of its sessions was refused
+        assert summary["tally"]["doors"]["denied"] == 2
+
+    def test_one_carried_on_in_a_session_that_runs_alone_says_no_other(self):
+        began = time.time()
+        own = self.write_transcript("aaaa", prompts_at(began, began + 3600))
+        noted_start(self, OWN)
+        first_copied(self, own)
+        started.note_end(self.host, OWN, self.written(own), 1)
+        # The second runs, its launcher adds to the copy
+        noted_start(self, OWN)
+        added = state.stamp_now()
+        os.utime(copy_path(self.host, own), (added, added))
+        self.refused(OWN)
+        others = views.made_trace(self.host, own).view.summary()["others"]
+        # Both are its own, and there is no other session
+        assert (others["own_known"], others["sessions"]) == (True, [])
+        assert others["counted"] == {"all": 0, "count": 0}

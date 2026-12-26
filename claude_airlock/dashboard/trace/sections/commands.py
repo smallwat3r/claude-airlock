@@ -26,11 +26,11 @@ one that started it, is what a page draws of all of them at once (see
 Commands.tree), with when each opened its connections.
 
 A trace holds what every session of its project did in its time, and
-two sessions side by side each number their processes from 1: a process
-is told by the container it ran in and its pid (see ties.py). A command
-of a container that is not the conversation's own is said with its
-name, as the lines of a trace are, and of every container where which
-is its own is not known and the trace holds several."""
+each numbers its processes from 1: a process is told by the session it
+ran in and its pid (see ties.py). A command of a session that is not
+the conversation's own is said with its container, as the lines of a
+trace are, and of every container where which is its own is not known
+and the trace holds several."""
 
 from __future__ import annotations
 
@@ -425,8 +425,9 @@ class _Making:
     def started(self, place: int, event: Event) -> None:
         command = _started(place, event)
         container = container_of(event)
-        process = (container, command.pid)
-        parent = self.of_process.get((container, command.ppid))
+        session = self.tied.sessions.of(event)
+        process = (session, command.pid)
+        parent = self.of_process.get((session, command.ppid))
         if parent is not None:
             was = self.made[parent].command
             if (was.program, was.argv) == (command.program, command.argv):
@@ -448,7 +449,8 @@ class _Making:
         process = event.fields.get("process")
         if not isinstance(process, dict):
             return
-        at = self.of_process.get((container_of(event), _int(process.get("pid"))))
+        session = self.tied.sessions.of(event)
+        at = self.of_process.get((session, _int(process.get("pid"))))
         if at is None:
             return
         if told_of(event) is Tells.CONNECTION and opens_connection(event):
