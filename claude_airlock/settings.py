@@ -6,6 +6,7 @@ from __future__ import annotations
 import dataclasses
 import enum
 import math
+import operator
 import os
 import re
 import textwrap
@@ -391,19 +392,22 @@ def _days(value: str) -> int | None:
     return days if 1 <= days <= MOST_DAYS else None
 
 
-# Whether a value of a setting restricts a session less than another,
-# for Setting.loosens
-type Loosens = Callable[[str, str], bool]
+@dataclass(frozen=True)
+class Loosens:
+    """When a value of a setting takes back what another restricts or
+    keeps, given the two, and what is then said of the first against the
+    second. By default also where the config file does not set it, against
+    its default: for what no user needs to have set to rely on."""
+
+    when: Callable[[str, str], bool]
+    says: str = "restricts this session less than"
+    by_default: bool = False
 
 
 def _ranked(strictness: Callable[[str], float]) -> Loosens:
     """Whether a value restricts a session less than another, by how much
     each does, the more the higher."""
-
-    def loosens(said: str, kept: str) -> bool:
-        return strictness(said) < strictness(kept)
-
-    return loosens
+    return Loosens(lambda said, kept: strictness(said) < strictness(kept))
 
 
 def _names_more(said: str, kept: str) -> bool:
@@ -439,6 +443,12 @@ def _strict_memory(value: str) -> float:
     """The same of a memory limit: the lower the more, none the least."""
     megabytes = memory_megabytes(value)
     return -megabytes if megabytes else -math.inf
+
+
+def _fewer_days(said: str, kept: str) -> bool:
+    """Whether a number of days is lower than another, as _days reads
+    them."""
+    return int(said) < int(kept)
 
 
 def _strict_count(value: str) -> float:
@@ -561,10 +571,11 @@ class Setting:
     # a limit without a word, or fail a launch late
     reads: Callable[[str], object | None] | None = None
     wanted: str = ""
-    # Whether a value of it restricts a session less than another, none
-    # for a setting that restricts nothing: what the config file sets and
-    # the environment loosens is said, see loosened
-    loosens: Loosens | None = None
+    # When a value of it takes back what another restricts or keeps, None
+    # for a setting that does neither: what the environment loosens is
+    # said, see loosened. No default, for a setting added here to say
+    # which it is
+    loosens: Loosens | None = dataclasses.field(kw_only=True)
 
     @property
     def variable(self) -> str:
@@ -580,7 +591,12 @@ class Setting:
 # row for each and docker/CLAUDE-airlock.md tells a session of those
 # it can run into, test/test_settings.py holds both to this list.
 SETTINGS = (
-    Setting("FEATURES", Kind.NAME, "features to build in, space or comma separated"),
+    Setting(
+        "FEATURES",
+        Kind.NAME,
+        "features to build in, space or comma separated",
+        loosens=None,
+    ),
     Setting(
         "NET_FILTER",
         Kind.SWITCH,
@@ -591,6 +607,7 @@ SETTINGS = (
         "NET_ASK",
         Kind.SWITCH,
         "1 has line mode ask before the filter refuses a host",
+        loosens=None,
     ),
     Setting(
         "NET_LOG",
@@ -643,7 +660,7 @@ SETTINGS = (
         " are set, colon separated",
         reads=_passable,
         wanted="names of variables of your own, not of the sandbox or of Claude Code",
-        loosens=_names_more,
+        loosens=Loosens(_names_more, by_default=True),
     ),
     Setting(
         "RW_CONFIG",
@@ -662,11 +679,13 @@ SETTINGS = (
         Kind.MERGED,
         "extra file name globs to hide, colon separated",
         globs=True,
+        loosens=None,
     ),
     Setting(
         "PROTECT",
         Kind.MERGED,
         "paths that are read-only wherever they are mounted, colon separated",
+        loosens=None,
     ),
     Setting(
         "CASE_FOLDING",
@@ -700,7 +719,12 @@ SETTINGS = (
         wanted="a number of CPUs (4, 1.5), or 0 for all of them",
         loosens=_ranked(_strict_count),
     ),
-    Setting("CACHE", Kind.SWITCH, "0 keeps ~/.cache on a tmpfs, nothing persists"),
+    Setting(
+        "CACHE",
+        Kind.SWITCH,
+        "0 keeps ~/.cache on a tmpfs, nothing persists",
+        loosens=None,
+    ),
     Setting(
         "KEEP_DAYS",
         Kind.TEXT,
@@ -708,8 +732,21 @@ SETTINGS = (
         " the transcript is gone",
         reads=_days,
         wanted=f"a number of days, from 1 to {MOST_DAYS}",
+        # The records of every project past them go at the launch, for good
+        loosens=Loosens(
+            _fewer_days,
+            "removes what sessions left sooner than",
+            by_default=True,
+        ),
     ),
-    Setting("RUNTIME", Kind.TEXT, "container runtime, e.g. runsc-hostnet for gVisor"),
+    Setting(
+        "RUNTIME",
+        Kind.TEXT,
+        "container runtime, e.g. runsc-hostnet for gVisor",
+        # Which of two isolates a session better is not known by their
+        # names: any other than the one of the file is said
+        loosens=Loosens(operator.ne, "runs this session otherwise than"),
+    ),
     Setting(
         "ASK",
         Kind.CHOICE,
@@ -723,13 +760,17 @@ SETTINGS = (
         "MODEL",
         Kind.NAME,
         "model Claude Code starts with, empty for its own",
+        loosens=None,
     ),
     Setting(
         "EFFORT",
         Kind.NAME,
         "effort Claude Code starts with, empty for its own",
+        loosens=None,
     ),
-    Setting("LINE_MODE", Kind.SWITCH, "0 runs Claude Code with its native UI"),
+    Setting(
+        "LINE_MODE", Kind.SWITCH, "0 runs Claude Code with its native UI", loosens=None
+    ),
     Setting(
         "INJECTION_STOP",
         Kind.SWITCH,
@@ -742,11 +783,13 @@ SETTINGS = (
         "0 shows claude's progress notes alone in line mode, 1 its thinking whole",
         choices=tuple(shown.value for shown in ThinkingShown),
         of=ThinkingShown,
+        loosens=None,
     ),
     Setting(
         "TMUX",
         Kind.SWITCH,
         "1 runs a session in tmux, for --attach to reach it from another terminal",
+        loosens=None,
     ),
     Setting(
         "DASHBOARD",
@@ -755,23 +798,27 @@ SETTINGS = (
         " always leaves it up after the last session",
         choices=tuple(runs.value for runs in DashboardRuns),
         of=DashboardRuns,
+        loosens=None,
     ),
     Setting(
         "SHARED_DIR",
         Kind.NAME,
         "scratch directory shared between sessions, empty for none",
+        loosens=None,
     ),
     Setting(
         "EXTRA_DIRS",
         Kind.LIST,
         "directories to mount next to the project, colon separated",
         config_file=False,
+        loosens=None,
     ),
     Setting(
         "EXTRA_DIRS_RO",
         Kind.LIST,
         "the same, mounted read-only",
         config_file=False,
+        loosens=None,
     ),
 )
 # The settings a config file may hold, without their prefix
@@ -907,6 +954,34 @@ def _text(setting: Setting, value: str) -> object:
     return taken
 
 
+def _said(setting: Setting, values: Mapping[str, str]) -> str | None:
+    """What an environment or the config file says of a setting, None where
+    that is nothing: also for one that is set but empty, unless it is a
+    list or a name, of which that says none."""
+    value = values.get(setting.variable)
+    says_none = setting.kind in (Kind.LIST, Kind.NAME)
+    return value if value or says_none else None
+
+
+def _taken(setting: Setting, value: str) -> Any:
+    """A value as its setting takes it, see Kind. Fatal for one it does
+    not."""
+    if setting.kind is Kind.NAME:
+        return value
+    if setting.kind in (Kind.LIST, Kind.MERGED):
+        return _items(setting, value)
+    if setting.kind is Kind.TEXT:
+        return _text(setting, value)
+    # Not just ignored: "true" for a restriction would otherwise leave
+    # it off without a word
+    if value not in setting.choices:
+        wanted = " or ".join(setting.choices)
+        raise Fatal(f"{setting.variable} must be {wanted}, got: {value}")
+    if setting.kind is Kind.SWITCH:
+        return value == "1"
+    return setting.of(value) if setting.of else value
+
+
 def load_settings(env: Mapping[str, str], config_file: str) -> Settings:
     """Settings from the environment, then the config file, then the
     defaults, each read as its kind says (see Kind). A list or a name in
@@ -918,7 +993,10 @@ def load_settings(env: Mapping[str, str], config_file: str) -> Settings:
     What is hidden and what is protected are the lists of both, for the
     same reason: what one hides or protects, the other does not take
     back. A name of the environment that starts as a setting does and
-    is none aborts, as it does in the config file."""
+    is none aborts, as it does in the config file. So does a value of the
+    file its setting does not take, also where the environment wins: it
+    is as wrong at the next launch, and what the environment loosens is
+    told against it, see loosened."""
     file_values = _read_config_file(config_file)
     defaults = Settings()
     known = {setting.variable for setting in SETTINGS} | SESSION_SAID
@@ -930,30 +1008,16 @@ def load_settings(env: Mapping[str, str], config_file: str) -> Settings:
         raise Fatal(f"not a known setting: {', '.join(unknown)}, see {NAME} --help")
 
     def read(setting: Setting) -> Any:
-        key, kind = setting.variable, setting.kind
-        in_file = file_values.get(key)
+        said, in_file = _said(setting, env), _said(setting, file_values)
+        if setting.kind is Kind.MERGED:
+            return _taken(setting, f"{in_file or ''}:{said or ''}")
         default = getattr(defaults, setting.field)
-        if kind is Kind.NAME:
-            return env.get(key, default if in_file is None else in_file)
-        if kind is Kind.LIST:
-            said = env.get(key, in_file)
-            return default if said is None else _items(setting, said)
-        if kind is Kind.MERGED:
-            return _items(setting, f"{in_file or ''}:{env.get(key, '')}")
-        if kind is Kind.SWITCH:
-            default = "1" if default else "0"
-        elif isinstance(default, enum.Enum):
-            default = default.value
-        value = env.get(key) or in_file or str(default)
-        if kind is Kind.TEXT:
-            return _text(setting, value)
-        # Not just ignored: "true" for a restriction would otherwise leave
-        # it off without a word
-        if value not in setting.choices:
-            raise Fatal(f"{key} must be {' or '.join(setting.choices)}, got: {value}")
-        if kind is Kind.SWITCH:
-            return value == "1"
-        return setting.of(value) if setting.of else value
+        try:
+            kept = default if in_file is None else _taken(setting, in_file)
+        except Fatal as problem:
+            # The environment may say another of the same setting
+            raise Fatal(f"{config_file}: {problem}") from None
+        return kept if said is None else _taken(setting, said)
 
     # Each as its kind gives it, which the fields of Settings are typed for
     values = {setting.field: read(setting) for setting in SETTINGS}
@@ -964,30 +1028,34 @@ def loosened(env: Mapping[str, str], config_file: str) -> list[str]:
     """What is said of each setting the environment loosens against the
     user's config file, a line each, none where it loosens none: a
     restriction the file sets, the filter on, the SSH agent off or a
-    limit, which a variable of the environment switches off or widens,
-    and a list of what a session is given, which it names more of (see
-    Setting.loosens). Of such a list also where the file does not set
-    it, against its default: what it names is passed from the host, its
-    secrets. The environment wins, see load_settings, and it is not
-    always the user's own word: a tool that loads the .env of a project
-    into a terminal sets what that file says, and a session writes that
-    file. Of values load_settings has read: one it refuses never gets
-    here."""
+    limit, which a variable of the environment switches off or widens, a
+    list of what a session is given, which it names more of, the days the
+    records are kept, which it shortens, and another runtime (see
+    Setting.loosens). Some also where the file does not set them, against
+    their default (see Loosens): what a list names is passed from the
+    host, its secrets, and records removed are gone. The environment
+    wins, see load_settings, and it is not always the user's own word: a
+    tool that loads the .env of a project into a terminal sets what that
+    file says, and a session writes that file. Of values load_settings has
+    read: one it refuses never gets here."""
     file_values = _read_config_file(config_file)
     defaults = Settings()
     lines = []
     for setting in SETTINGS:
-        said, kept = env.get(setting.variable), file_values.get(setting.variable)
-        of = f"of {config_file}"
-        if kept is None and setting.kind is Kind.LIST:
-            kept, of = ":".join(getattr(defaults, setting.field)), "by default"
-        if setting.loosens is None or not said or kept is None:
+        loosens = setting.loosens
+        if loosens is None:
             continue
-        if setting.loosens(said, kept):
+        said, kept = _said(setting, env), _said(setting, file_values)
+        of = f"of {config_file}"
+        if kept is None and loosens.by_default:
+            default = getattr(defaults, setting.field)
+            kept = ":".join(default) if setting.kind is Kind.LIST else str(default)
+            of = "by default"
+        if said and kept is not None and loosens.when(said, kept):
             lines.append(
-                f"{setting.variable}={said} of the environment restricts this"
-                f" session less than {setting.variable}={kept} {of},"
-                " and wins: unset it if it is not yours"
+                f"{setting.variable}={said} of the environment {loosens.says}"
+                f" {setting.variable}={kept} {of}, and wins: unset it if it is"
+                " not yours"
             )
     return lines
 

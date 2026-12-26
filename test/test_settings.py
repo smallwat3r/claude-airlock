@@ -61,6 +61,8 @@ class SettingsListTest(LauncherTest):
             "CLAUDE_AIRLOCK_NET_LOG=1",
             "CLAUDE_AIRLOCK_LINE_MODE=1",
             "CLAUDE_AIRLOCK_PASS_ENV=GH_TOKEN:GITLAB_TOKEN",
+            "CLAUDE_AIRLOCK_KEEP_DAYS=365",
+            "CLAUDE_AIRLOCK_RUNTIME=runsc-hostnet",
         )
         config = str(self.home / ".config" / "claude-airlock" / "config")
         planted = {
@@ -73,13 +75,21 @@ class SettingsListTest(LauncherTest):
             "CLAUDE_AIRLOCK_NET_LOG": "0",
             # A secret the file does not pass, though it names fewer
             "CLAUDE_AIRLOCK_PASS_ENV": "AWS_SECRET_ACCESS_KEY",
+            # The records of every project older than a day go at a launch
+            "CLAUDE_AIRLOCK_KEEP_DAYS": "1",
+            # The kernel of the host, where the file has one of its own
+            "CLAUDE_AIRLOCK_RUNTIME": "runc",
         }
         settings.load_settings(planted, config)
         said = settings.loosened(planted, config)
         assert len(said) == len(planted)
         for name, value in planted.items():
             [line] = [line for line in said if line.startswith(f"{name}={value} ")]
-            assert "of the environment restricts this session less than" in line
+            says = {
+                "CLAUDE_AIRLOCK_KEEP_DAYS": "removes what sessions left sooner than",
+                "CLAUDE_AIRLOCK_RUNTIME": "runs this session otherwise than",
+            }.get(name, "restricts this session less than")
+            assert f" of the environment {says} {name}=" in line
             assert f" of {config}, and wins" in line
         # Not what it tightens, or leaves as the file has it, nor a
         # variable set but empty, which says nothing, nor a setting that
@@ -94,16 +104,47 @@ class SettingsListTest(LauncherTest):
             "CLAUDE_AIRLOCK_LINE_MODE": "0",
             "CLAUDE_AIRLOCK_RW_CONFIG": "1",
             "CLAUDE_AIRLOCK_PASS_ENV": "GITLAB_TOKEN::GH_TOKEN",
+            "CLAUDE_AIRLOCK_KEEP_DAYS": "400",
+            "CLAUDE_AIRLOCK_RUNTIME": "runsc-hostnet",
         }
         settings.load_settings(kept, config)
         assert settings.loosened(kept, config) == []
-        # Without the file, what the environment passes beyond the default
-        # alone: what it names is passed from the host
+        # Without the file, what the environment passes beyond the default,
+        # and fewer days than it, alone: what is passed is from the host,
+        # and records removed are gone
         missing = str(self.work / "no-config")
-        [line] = settings.loosened(planted, missing)
-        assert line.startswith("CLAUDE_AIRLOCK_PASS_ENV=AWS_SECRET_ACCESS_KEY ")
-        assert "=ANTHROPIC_API_KEY:GH_TOKEN by default, and wins" in line
-        assert settings.loosened({"CLAUDE_AIRLOCK_PASS_ENV": "GH_TOKEN"}, missing) == []
+        passed, days = settings.loosened(planted, missing)
+        assert passed.startswith("CLAUDE_AIRLOCK_PASS_ENV=AWS_SECRET_ACCESS_KEY ")
+        assert "=ANTHROPIC_API_KEY:GH_TOKEN by default, and wins" in passed
+        assert days.startswith("CLAUDE_AIRLOCK_KEEP_DAYS=1 ")
+        assert "=30 by default, and wins" in days
+        for said in ({"PASS_ENV": "GH_TOKEN"}, {"KEEP_DAYS": "30"}):
+            env = {f"CLAUDE_AIRLOCK_{name}": value for name, value in said.items()}
+            assert settings.loosened(env, missing) == []
+
+    def test_a_value_of_the_config_file_is_read_whoever_wins(
+        self, subtests: pytest.Subtests
+    ):
+        # What the environment loosens is told against it: one that is none
+        # of its setting's ended a launch in a traceback, or was not said
+        config = self.work / "config"
+        for name, in_file, said in (
+            ("ASK", "yes", "1"),
+            ("DOCKER_SOCKET", "on", "1"),
+            ("PIDS", "many", "256"),
+            ("NET_FILTER", "yes", "0"),
+            ("KEEP_DAYS", "lots", "7"),
+            ("PASS_ENV", "PATH", "GH_TOKEN"),
+        ):
+            config.write_text(f"CLAUDE_AIRLOCK_{name}={in_file}\n")
+            env = {f"CLAUDE_AIRLOCK_{name}": said}
+            with subtests.test(name=name):
+                with pytest.raises(errors.Fatal, match=f"^{config}: .*got: {in_file}"):
+                    settings.load_settings(env, str(config))
+                # One that is empty says nothing, or none of a list
+                config.write_text(f"CLAUDE_AIRLOCK_{name}=\n")
+                settings.load_settings(env, str(config))
+                settings.loosened(env, str(config))
 
     def test_a_launch_says_what_the_environment_loosens_of_the_config_file(self):
         self.write_config("CLAUDE_AIRLOCK_NET_FILTER=1")
