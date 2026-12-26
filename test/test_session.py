@@ -36,7 +36,12 @@ from claude_airlock.recording.net import capture
 from claude_airlock.sandbox import session
 from claude_airlock.sandbox.ending import Ending
 from claude_airlock.sandbox.mounts import home, withheld
-from claude_airlock.sandbox.net import egress_proxy, shared_proxy, socket_proxy
+from claude_airlock.sandbox.net import (
+    egress_proxy,
+    proxy_use,
+    shared_proxy,
+    socket_proxy,
+)
 
 # Where the temporary directories tell one case of a name from another, as
 # those of macOS do not (see FOLDS_CASE of harness.py)
@@ -2430,6 +2435,25 @@ class SharedProxyTest(LauncherTest):
         said = capsys.readouterr().err
         assert f"{self.NAME} is slow to start" in said
         assert "connection refused" in said
+
+    def test_a_launcher_says_that_it_waits_for_another_at_the_proxies(self, capsys):
+        # The other can fetch an image, and waits for a proxy: sessions
+        # restored together sat silent behind the first
+        def at_the_proxies() -> None:
+            with proxy_use.sidecars_locked(self.host):
+                pass
+
+        other = threading.Thread(target=at_the_proxies)
+        with proxy_use.sidecars_locked(self.host):
+            assert capsys.readouterr().err == ""
+            other.start()
+            said, patience = "", time.monotonic() + 10
+            while not said and time.monotonic() < patience:
+                time.sleep(0.01)
+                said = capsys.readouterr().err
+        other.join(10)
+        assert not other.is_alive()
+        assert "waiting for another launcher to see to the proxies" in said
 
     def test_a_proxy_reads_copies_of_its_files_as_they_were_when_it_started(self):
         sidecar = self.start({"/etc/one.conf": b"one\n", "/etc/two": b"two\n"})

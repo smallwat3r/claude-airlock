@@ -14,6 +14,7 @@ from contextlib import contextmanager
 
 from ...docker import docker_ok, running_containers
 from ...files import private_dir, try_lock_file
+from ...notice import warn
 from ...settings import Host, Settings
 from ...state import Lock
 from .networks import (
@@ -32,8 +33,16 @@ def sidecars_locked(host: Host) -> Iterator[None]:
     sessions of every project share, and to the networks they are on: two
     that start together would each remove and start the same proxy, and
     one of them fail, and one would remove a network that is the other's,
-    made and yet to be joined."""
-    with host.state.locked(Lock.SIDECARS):
+    made and yet to be joined. It can take a while: docker fetches an
+    image it does not have, and a proxy is waited for."""
+
+    def waiting() -> None:
+        warn(
+            "waiting for another launcher to see to the proxies and the"
+            " networks of the sessions"
+        )
+
+    with host.state.locked(Lock.SIDECARS, waiting):
         yield
 
 
