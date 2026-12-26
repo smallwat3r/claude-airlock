@@ -586,8 +586,9 @@ class TraceView:
 
     @property
     def cut_by_time(self) -> bool:
-        """Whether its budget was spent by the clock: what a busy machine
-        has to do with as much as the conversation."""
+        """Whether the time of its budget was up as it was made, whatever
+        else of it was spent (see made_trace): what a busy machine has to
+        do with as much as the conversation."""
         return self._about.get("spent") == Spent.TIME.name
 
     def noted(self, name: str) -> Any:
@@ -982,8 +983,18 @@ def made_trace(
             path, host, True, budget, remembered=remembered, ongoing=ongoing
         )
     except Fatal as problem:
-        return MadeTrace(unmade_view(path, now, str(problem), budget.spent))
+        return MadeTrace(unmade_view(path, now, str(problem), _spent(budget)))
     deflated = None if remade is None else remade.deflated
     own = own_containers(host, path, traced.span)
-    view = made_view(path, traced, now, budget.spent, deflated, own)
+    view = made_view(path, traced, now, _spent(budget), deflated, own)
     return MadeTrace(view, traced.looked)
+
+
+def _spent(budget: Budget) -> Spent | None:
+    """Why the budget of a trace is spent once the trace is made, as its
+    view notes it: what its time alone says first (see Budget.by_time),
+    then what else spent it. The events of a trace are put in order
+    within its time alone (see placed_in_order of session_trace.py), so
+    the clock cuts one whose captures spent its bytes too, and the view
+    is to say so: none the clock cut is kept, see TraceView.cut_by_time."""
+    return budget.by_time().spent or budget.spent

@@ -20,6 +20,7 @@ import uuid
 import zlib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from dashboard_harness import (
@@ -472,6 +473,60 @@ class StoredTest(LauncherTest):
         path = recorded_session(self, "claude-proj", CONVERSATION)
         assert not stored.store_view(self.host, path, 0.0)
         assert not stored.view_file(self.host, path).exists()
+
+    def test_nor_one_the_clock_cut_once_its_captures_spent_its_bytes(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Two sessions ran with the conversation, and the capture of one
+        # is a packet past what the trace may hold: its budget says its
+        # bytes from then on, whatever the clock cuts after
+        path = recorded_session(self, "claude-proj", CONVERSATION)
+        capture = a_capture(self, path)
+        beside = capture.with_name("claude-other.pcap")
+        beside.write_bytes(capture.read_bytes())
+        copied = copy_path(self.host, path).stat().st_mtime
+        other = TracedSession(
+            "claude-other",
+            str(self.project),
+            copied - 20,
+            capture=beside.name,
+            end=copied + 40,
+        )
+        records.record_traced_session(self.host, other)
+        ample = 1 << 40
+        whole = Budget(600, most_bytes=ample)
+        session_trace.traced_session(path, self.host, True, whole)
+        left = whole.bytes_left()
+        assert left is not None
+        most = ample - left - 1
+        clock = [0.0]
+
+        def budget(_seconds: float | None = None) -> Budget:
+            return Budget(60, most_bytes=most, clock=lambda: clock[0])
+
+        placed = session_trace.placed_in_order
+
+        def late(*given: Any) -> tuple[list[Event], list[str]]:
+            clock[0] += 61.0
+            return placed(*given)
+
+        monkeypatch.setattr(views, "trace_budget", budget)
+        # Its time is up as its events are put in order: what they say of
+        # the calls is what a busier hour left of it
+        with monkeypatch.context() as meanwhile:
+            meanwhile.setattr(session_trace, "placed_in_order", late)
+            cut = views.made_trace(self.host, path).view
+            for said in (
+                "its capture is NOT READ, the trace is past its limit of",
+                "NOT ALL WORKED OUT, past its limit of 60 seconds: the last",
+            ):
+                assert any(said in line for line in cut.header), said
+            assert cut.cut_by_time
+            assert not stored.store_view(self.host, path, 30.0)
+        assert not stored.view_file(self.host, path).exists()
+        # Within its time, the one its bytes cut is the same made again
+        assert not views.made_trace(self.host, path).view.cut_by_time
+        assert stored.store_view(self.host, path, 30.0)
 
     def test_the_dashboard_gives_the_view_kept_and_makes_none(
         self, sandbox: None, monkeypatch: pytest.MonkeyPatch
