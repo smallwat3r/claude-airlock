@@ -130,24 +130,33 @@ class Room:
         # all of it is: nothing more is written then
         self._full = False
         self._ended = False
+        # The word that the record is full, as it was last given in the
+        # place of a line, and whether that line was reserved
+        self._word: tuple[str, bool] | None = None
 
     def fitted(self, line: str, reserved: bool) -> str | None:
         """What to write of a line of a part: the line while there is
         room for it, the word that the record is full in its place once
-        that part has filled, and nothing after that."""
+        that part has filled, and nothing once that was written, see
+        took."""
         if self._ended or (self._full and not reserved):
             return None
-        if reserved and self._written + len(line) > MOST_BYTES - LAST_WORD:
-            self._ended = True
-            return stamped(note=Note.FULL)
-        if not reserved and self._written + len(line) > MOST_BYTES - RESERVED:
-            self._full = True
-            return stamped(note=Note.FULL)
-        return line
+        most = MOST_BYTES - (LAST_WORD if reserved else RESERVED)
+        if self._written + len(line) <= most:
+            return line
+        word = stamped(note=Note.FULL)
+        self._word = word, reserved
+        return word
 
     def took(self, line: str) -> None:
-        """Count a line that was written."""
+        """Count a line that was written. The word that a part is full
+        too: given and not written, on a disk that was full just then, it
+        is given again for the next line there is no room for, or the
+        record would stop without a word."""
         self._written += len(line)
+        word, reserved = self._word or (None, False)
+        if line is word:
+            self._full, self._ended = True, reserved
 
 
 class Lines(Protocol):

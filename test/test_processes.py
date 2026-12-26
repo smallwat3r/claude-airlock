@@ -58,6 +58,17 @@ def noted(*lines: dict) -> processes.ProcessRecord:
     return record
 
 
+class FullDisk(io.StringIO):
+    """A record on a disk that is full while told to be."""
+
+    full = False
+
+    def write(self, line: str) -> int:
+        if self.full:
+            raise OSError(28, "No space left on device")
+        return super().write(line)
+
+
 @contextlib.contextmanager
 def a_disk_that_fills() -> Iterator[None]:
     """A write to a file as it goes on a disk that fills, for as long as
@@ -182,16 +193,32 @@ class WatcherTest:
         assert len(out.getvalue().splitlines()) == len(said)
         assert len(out.getvalue()) <= procwatch.record.MOST_BYTES
 
+    def test_the_word_that_a_record_is_full_is_written_once_it_can_be(
+        self, subtests: pytest.Subtests
+    ):
+        # Either part of it fills while the disk is full, which a build
+        # that runs away brings about: that it stopped there was in no line
+        big = "x" * (procwatch.record.MOST_BYTES // 4)
+        for reserved in (False, True):
+            with subtests.test(reserved=reserved):
+                out = FullDisk()
+                watch = watcher.Watch(out, aloud=io.StringIO())
+                watch.note(reserved, pid=2, argv=[big])
+                watch.note(reserved, pid=3, argv=[big])
+                watch.note(reserved, pid=4, argv=[big])
+                out.full = True
+                watch.note(reserved, pid=5, argv=[big])
+                out.full = False
+                assert not noted(*map(json.loads, out.getvalue().splitlines())).full
+                for pid in (6, 7):
+                    watch.note(reserved, pid=pid, argv=[big])
+                said = [json.loads(line) for line in out.getvalue().splitlines()]
+                notes = [line.get("note") or line["pid"] for line in said]
+                assert notes == [2, 3, 4, "unwritten", "full"]
+                assert noted(*said).full
+
     def test_a_record_that_could_not_be_written_for_a_while_says_so(self):
-        class Full(io.StringIO):
-            full = False
-
-            def write(self, line: str) -> int:
-                if self.full:
-                    raise OSError(28, "No space left on device")
-                return super().write(line)
-
-        out = Full()
+        out = FullDisk()
         watch = watcher.Watch(out, aloud=io.StringIO())
         watch.note(pid=2, ppid=1, exe="/bin/sh", argv=["sh"])
         out.full = True
