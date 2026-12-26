@@ -321,6 +321,9 @@ class Tally:
     out_of_memory: int = 0
     first: float | None = None
     last: float | None = None
+    # From when to when the conversation's own events happened, another
+    # session's left out: what the traffic of its places is drawn over
+    own: tuple[float, float] | None = None
 
     def add(self, event: Event, another: bool = False) -> None:
         """One of the trace's events. another: of another session than
@@ -335,7 +338,11 @@ class Tally:
         self.wrong += event.wrong > Wrong.NO
         self.first = min(self.first or event.when, event.when)
         self.last = max(self.last or event.when, event.when)
-        if event.who is Who.SANDBOX and not another:
+        if another:
+            return
+        first, last = self.own or (event.when, event.when)
+        self.own = (min(first, event.when), max(last, event.when))
+        if event.who is Who.SANDBOX:
             self._add_recorded(event)
 
     def _add_recorded(self, event: Event) -> None:
@@ -413,10 +420,7 @@ class Tally:
                 "new": sum(one.new for one in destinations),
                 "bytes_out": sum(one.bytes_out for one in destinations),
                 "bytes_in": sum(one.bytes_in for one in destinations),
-                "listed": [
-                    one.said((self.first, self.last))
-                    for one in destinations[:MOST_LISTED]
-                ],
+                "listed": [one.said(self.own) for one in destinations[:MOST_LISTED]],
             },
             "dns": {
                 "lookups": record.lookups,

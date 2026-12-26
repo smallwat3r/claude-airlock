@@ -178,6 +178,43 @@ def test_no_part_of_a_view_says_another_sessions_record_as_its_own(
     assert not marked(said, THEIRS)
 
 
+# The parts that list what every session did, each line of the other's
+# named with its container, and what the summary says of the others
+OF_BOTH = {
+    ("section", "processes"),
+    ("summary", "events"),
+    ("summary", "commands"),
+    ("summary", "others"),
+}
+# Of the tally, what counts the events as their list has them
+OF_THE_LIST = ("kinds", "who", "wrong", "last")
+
+
+def own_said(view: TraceView, where: str, name: str) -> object:
+    """A part of what a view says, but for what of the tally counts the
+    events of every session, as their list has them."""
+    if where == "section":
+        return view.section(Section(name))
+    said = view.summary()[name]
+    if name != "tally":
+        return said
+    counted = {**said["counted"], "kinds": None}
+    return {**said, **dict.fromkeys(OF_THE_LIST), "counted": counted}
+
+
+@pytest.mark.parametrize(
+    ("where", "name"), [part for part in PARTS if part not in OF_BOTH]
+)
+def test_each_part_of_a_view_is_as_of_the_conversation_alone_in_its_time(
+    where: str, name: str
+):
+    # The other's events after its own: each of its own is at the place
+    # it has alone. Names are not all a part can take of them: a count,
+    # a time that runs on, a span its own are drawn over
+    alone = view_of([*CONVERSATION, *recorded(OWN, *OURS)], frozenset({OWN}))
+    assert own_said(beside(after=100.0), where, name) == own_said(alone, where, name)
+
+
 def test_what_its_own_session_did_is_said_whatever_the_other_did_after():
     view = beside(after=100.0)
     tally = view.summary()["tally"]

@@ -298,7 +298,8 @@ class Destination:
 
     def said(self, span: tuple[float | None, float | None] | None = None) -> dict:
         """What it is, and what it carried over a span, of a trace from
-        its first event to its last, as drawn."""
+        the first of the conversation's own events to the last (see
+        Tally.own of traces.py), as drawn."""
         return {
             "protocol": self.protocol,
             "name": self.name,
