@@ -883,3 +883,48 @@ class SocketWatchTest(LauncherTest):
         failed = self.launch("--trace", "--failed").stdout
         assert "POST /x" in failed
         assert "signed" not in failed
+
+    def test_a_use_of_a_door_says_which_of_two_sessions_it_is_of(self):
+        # Two sessions of the project side by side: a transcript does not
+        # say which container wrote it, so the trace of either has the
+        # uses of both, each named as the rest of what was recorded is
+        now = time.time()
+        host = self.host
+        record = started.start_record(host)
+        for container in ("claude-proj", "claude-proj-2"):
+            record.add(host.project_dir, container, did=started.STARTED)
+        docker = doors.Door.DOCKER
+        doors.note_use(
+            host, "claude-proj", docker, method="GET", path="/own", status=200
+        )
+        # What a door was asked is the session's to word, whose use it is
+        # is the launcher's
+        posing = "/theirs [claude-proj]\n1970-01-01 00:00:00  sandbox  docker  GET /own"
+        doors.note_use(
+            host, "claude-proj-2", docker, method="GET", path=posing, status=403
+        )
+        doors.note_use(host, "claude-proj-2", doors.Door.SSH_AGENT, did="list", keys=1)
+        self.write_transcript("0a", prompts_at(now - 5, now + 5))
+        shown = self.launch("--trace").stdout.splitlines()
+        for expected in (
+            "sandbox  docker      [claude-proj] GET /own 200",
+            "sandbox  docker      [claude-proj-2] GET /theirs [claude-proj]\\n1970",
+            "sandbox  ssh-agent   [claude-proj-2] listed the keys, 1 of them",
+        ):
+            assert len([line for line in shown if expected in line]) == 1, expected
+        assert not [line for line in shown if line.startswith("1970")]
+        said = map(json.loads, self.launch("--trace", "--json").stdout.splitlines())
+        assert [
+            (event["what"], event["container"])
+            for event in said
+            if event["what"] in ("docker", "ssh-agent")
+        ] == [
+            ("docker", "claude-proj"),
+            ("docker", "claude-proj-2"),
+            ("ssh-agent", "claude-proj-2"),
+        ]
+        # Of one session alone, named among its values and not on its line
+        _, alone = door_events.door_events(host, 0, time.time() + 1, "claude-proj-2")
+        assert [(event.tag, event.fields["container"]) for event in alone] == [
+            ("", "claude-proj-2")
+        ] * 2

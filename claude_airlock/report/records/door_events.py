@@ -1,7 +1,8 @@
 """The uses of the SSH agent and of the Docker socket that doors.py
-noted, as --trace and the lines said when a session ends show them. How
-many uses an event stands for, and how many of them were refused, is
-predicates.py's to say."""
+noted, as --trace and the lines said when a session ends show them, each
+with the container of the session that made it, as the launcher noted
+it. How many uses an event stands for, and how many of them were
+refused, is predicates.py's to say."""
 
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ from collections import Counter
 from collections.abc import Callable
 
 from ...events import COUNT_COMES, Event, Who, Wrong, flat
-from ...recording.api_calls import count
+from ...recording.api_calls import count, shown_text
 from ...recording.doors import (
     BY_ENDING,
     BY_LAUNCHER,
@@ -23,7 +24,9 @@ from ...recording.doors import (
     Past,
     read_uses,
 )
+from ...recording.started import stays_between
 from ...settings import Host
+from .net_events import name_container
 from .predicates import unnoted_uses
 
 
@@ -159,16 +162,24 @@ DOOR_EVENTS: dict[str, Callable[[float, dict], Event]] = {
 def use_event(said: dict) -> Event | None:
     """A use of a door as an event, none for a line that is not one. The
     record is the launcher's own, what it holds was still chosen by a
-    session: it is cleaned like the rest."""
+    session: it is cleaned like the rest. Whose use it is was not: the
+    launcher notes each with the container of its session, where
+    nothing a door was asked stands in for it (see Notes.add), and the
+    event names that container as every event of what was recorded
+    does, see name_container."""
     door = str(said.get("door"))
     shown = DOOR_EVENTS.get(door)
     if shown is None:
         return None
     when = float(said["t"])
     counted = unrecorded(said)
-    if counted is not None:
-        return _unrecorded_event(when, door, said, counted)
-    return shown(when, said)
+    event = (
+        shown(when, said)
+        if counted is None
+        else _unrecorded_event(when, door, said, counted)
+    )
+    event.fields["container"] = shown_text(said, "session")
+    return event
 
 
 def door_events(
@@ -177,9 +188,17 @@ def door_events(
     """What this project's sessions did through the doors between two
     times, as summary rows (each door with what it was used for) and as
     events. Of one session when it is named: a transcript does not say
-    which container wrote it, the launcher of a session knows."""
+    which container wrote it, the launcher of a session knows. Of all of
+    them, each use says on its line which container it is of where more
+    than one session ran then, as the rest of what the launcher recorded
+    does (see name_container)."""
     uses = read_uses(host, start, end, session)
     events = [event for event in map(use_event, uses) if event]
+    ran = {stay.container for stay in stays_between(host, start, end)}
+    several = session is None and len(ran) > 1
+    for event in events:
+        container = event.fields["container"]
+        name_container([event], container, several and bool(container))
     one_by_one = [event for event in events if UNRECORDED not in event.fields]
     by_door = Counter(event.what for event in one_by_one)
     # What was counted and not noted, by the door
