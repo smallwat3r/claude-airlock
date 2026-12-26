@@ -524,6 +524,8 @@ class CaptureTail:
         # What it has read so far, for what places a request on the wire
         self.capture = Capture()
         self.filtered = filtered
+        # Whether it was told how its session was started, see started
+        self._started = False
         # What its lines are tied by, and what it saw go to the model's
         # API as given out to the requests that are noted, see wire.py:
         # for as long as the capture is, whose uploads that knows by
@@ -550,6 +552,17 @@ class CaptureTail:
         # How many bytes the last look took in, of all the parts, for
         # whoever reads it to know how often to (see Pace of follow.py)
         self.taken = 0
+
+    def started(self, filtered: bool, places: ModelPlaces) -> None:
+        """Tell it how its session was started, as the start noted:
+        whether behind the egress filter, where its connections all go
+        to the proxy, and where its model's API is besides Anthropic's
+        own. Once: a start of its container noted later is the next
+        session's, which takes the name while this capture is still
+        followed, until its last look."""
+        if not self._started:
+            self._started = True
+            self.filtered, self.places = filtered, places
 
     @property
     def seen(self) -> Sent:

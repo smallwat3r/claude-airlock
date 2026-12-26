@@ -1374,15 +1374,14 @@ class NetworkFollower:
 
 def _as_started(tail: CaptureTail, filtered: bool, model_hosts: Iterable[str]) -> None:
     """Tell the capture of a session how the session was started, as its
-    start noted: whether behind the egress filter, where its connections
-    all go to the proxy, and where its model's API is besides Anthropic's
-    own, by the hosts of its base URLs (see Recorded.places). The start
-    is noted after the capture is started and before anything of the
-    session's is in it: told as the capture begins to be followed where
-    it is noted by then, else from the note as it comes, ahead of the
-    next read of the capture."""
-    tail.filtered = filtered
-    tail.places = ModelPlaces(frozenset(model_hosts))
+    start noted (see CaptureTail.started): whether behind the egress
+    filter, and where its model's API is besides Anthropic's own, by the
+    hosts of its base URLs (see Recorded.places). The start is noted
+    after the capture is started and before anything of the session's is
+    in it: told as the capture begins to be followed where it is noted by
+    then, else from the note as it comes, ahead of the next read of the
+    capture."""
+    tail.started(filtered, ModelPlaces(frozenset(model_hosts)))
 
 
 def _cut_short(tail: CaptureTail) -> str:

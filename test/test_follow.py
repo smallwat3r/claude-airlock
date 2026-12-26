@@ -1260,6 +1260,32 @@ class FollowNetworkTest(LauncherTest):
         network.poll_notes(follow.Round())
         assert behind() == {"claude-proj": True, "claude-new": True}
 
+    def test_the_next_start_of_a_container_is_not_told_to_the_capture_before(self):
+        # A session ends and the next takes the name of its container,
+        # started another way, while the capture of the first waits for
+        # its last look: what is read of it then is still of a session
+        # started as the first was
+        gateway = "llm-gw.corp.test"
+        for filtered in (True, False):
+            first = Start.of(
+                Settings(net_filter=filtered), DOCKERS_OWN, "", [], ssh_agent=False
+            )
+            note_start(self.host, "claude-proj", first)
+            network = follow.Follower(self.host, verbose=False).network
+            # A note is of the thousandth of a second it was added in
+            time.sleep(0.002)
+            sidecar = (capture_module.CaptureSidecar.name_for("claude-proj"), self.now)
+            network._follow_captures([sidecar], follow.Round())
+            (tail,) = network._captures.values()
+            note_end(self.host, "claude-proj")
+            later = Start.of(
+                Settings(net_filter=not filtered), DOCKERS_OWN, "", [], ssh_agent=False
+            )
+            note_start(self.host, "claude-proj", later.with_model_hosts([gateway]))
+            network.poll_notes(follow.Round())
+            assert (tail.filtered, tail.places.hosts) == (filtered, frozenset())
+            note_end(self.host, "claude-proj")
+
     def test_a_start_noted_is_told_to_its_capture_ahead_of_the_read(self):
         # A start is noted once the capture of its session is started, and
         # before anything of the session is in it: the capture is told of
