@@ -44,8 +44,7 @@ FULL_SEGMENT = 1200
 # times). A number further behind than this is no such packet, see
 # Stream.reach
 MOST_IN_FLIGHT = 1 << 30
-# The highest port there is, and none is 0: what a session writes for a
-# port is read as a number no further than the digits this one has
+# The highest port there is, and none is 0, see port_of
 HIGHEST_PORT = 0xFFFF
 # How long after a reset came in what the session's network stack had put
 # on its way can still go out: a queue of a thousand packets of 64 kB
@@ -498,17 +497,25 @@ def asked_place(asked: str) -> tuple[str, int] | None:
     """The host and port a connection asked a proxy to connect it to, by
     what it asked (host:port, see Connection.asked): the host as it is
     written, an address of IPv6 without its brackets. None where that
-    names no host, one of dots alone is none, or no port there is. The
-    one reading of it for all that go by it: the host is all there is
-    ahead of the last colon, whatever else a session wrote there, so
+    names no host, one of dots alone is none, or no port (see port_of).
+    The one reading of it for all that go by it: the host is all there
+    is ahead of the last colon, whatever else a session wrote there, so
     nothing in it has another host read, and brackets come off an
     address alone, which has a colon in it."""
     host, _, port = asked.rpartition(":")
     if host.startswith("[") and host.endswith("]") and ":" in host:
         host = host[1:-1]
-    digits = port.isascii() and port.isdigit()
-    numbered = digits and len(port) <= len(str(HIGHEST_PORT))
-    number = int(port) if numbered else 0
-    if not host.strip(".") or not 0 < number <= HIGHEST_PORT:
+    number = port_of(port)
+    if not host.strip(".") or number is None:
         return None
     return host, number
+
+
+def port_of(written: str) -> int | None:
+    """The port a text names, as a session wrote it for one, none where
+    it names none there is: digits of ASCII, from 1 to HIGHEST_PORT.
+    Read as a number from the digits past the zeros it starts with, and
+    no further than the highest port has digits."""
+    digits = written.lstrip("0") if written.isascii() and written.isdigit() else ""
+    number = int(digits) if 0 < len(digits) <= len(str(HIGHEST_PORT)) else 0
+    return number if 0 < number <= HIGHEST_PORT else None

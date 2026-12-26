@@ -38,7 +38,7 @@ from ...sandbox.net.egress_proxy import (
 from ...sandbox.net.networks import EGRESS_PROXY
 from ..procwatch import unmapped
 from ..records import TracedSession
-from .connection import asked_place
+from .connection import asked_place, port_of
 
 # The fields of a line that says how much the session sent, the last of them
 SENT_FIELDS = 11
@@ -102,29 +102,34 @@ def requested_place(method: str, url: str) -> tuple[str, int] | None:
     or no port. Of a request to be connected, whose URL is host:port, as
     what a connection asks a proxy for is read (see asked_place): the
     one reading of it, whatever a session wrote there. Of any other, the
-    host of its URL as it is written and its port, the usual one of its
-    scheme where it names none, held to what a place is the same way."""
+    host of its URL and its port as they are written, the usual port of
+    its scheme where it names none, each held to what it is the same
+    way (see port_of)."""
     if method == CONNECT:
         return asked_place(url)
     try:
         target = urlsplit(url if "//" in url else f"//{url}")
-        port = target.port
     except ValueError:
         return None
-    if port is None:
-        port = 443 if target.scheme == "https" else 80
-    return asked_place(f"{_host_written(target.netloc)}:{port}")
+    host, port = _written(target.netloc)
+    usual = 443 if target.scheme == "https" else 80
+    number = port_of(port) if port else usual
+    return None if number is None else asked_place(f"{host}:{number}")
 
 
-def _host_written(netloc: str) -> str:
-    """The host of the place a URL names, as the hostname of urlsplit
-    has it but as it is written: that is in small letters, by the Unicode
-    of the Python that reads it."""
+def _written(netloc: str) -> tuple[str, str]:
+    """The host and the port of the place a URL names, as they are
+    written, the port empty where it names none. Told apart as urlsplit
+    tells them, whose hostname is in small letters, by the Unicode of
+    the Python that reads it, and whose port is a number read its own
+    way."""
     _, _, place = netloc.rpartition("@")
     _, bracketed, within = place.partition("[")
     if bracketed:
-        return within.partition("]")[0]
-    return place.partition(":")[0]
+        host, _, after = within.partition("]")
+        return host, after.partition(":")[2]
+    host, _, port = place.partition(":")
+    return host, port
 
 
 def _as_recorded(address: str) -> str:

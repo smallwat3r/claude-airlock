@@ -3309,9 +3309,10 @@ class CaptureSessionTest(LauncherTest):
         def place(name: str, port: int = 443) -> str:
             return net_events.destination_key("tcp", name, "", port)
 
-        # The dot a name can end with names the same host
-        assert asked(b"paste.test.:443") == place("paste.test")
-        assert logged("paste.test.:443") == place("paste.test")
+        # The dot a name can end with names the same host, and the
+        # zeros a port can start with the same port
+        for written in ("paste.test.:443", "paste.test:000443"):
+            assert asked(written.encode()) == logged(written) == place("paste.test")
         assert asked(b"[2001:DB8::1]:443") == place("2001:db8::1")
         # The host is all there is ahead of the last colon, in what a
         # connection asks for and in the line the proxy logs of it alike,
@@ -3344,9 +3345,18 @@ class CaptureSessionTest(LauncherTest):
         # number is read from, which the log has as the session sent them
         for nowhere in ("paste.test:\u0664\u0664\u0663", f"paste.test:{'9' * 5000}"):
             assert logged(nowhere) is None, nowhere[:20]
-        # A page asked of the proxy is the place its URL names
-        assert logged("http://Paste.test./x", "GET") == place("paste.test", 80)
-        for nowhere in ("http:///x", "http://[@paste.test/", "http://.../x"):
+        # A page asked of the proxy is the place its URL names, its
+        # port read as one asked for is
+        for page in ("http://Paste.test./x", "http://paste.test:000080/x"):
+            assert logged(page, "GET") == place("paste.test", 80), page
+        for nowhere in (
+            "http:///x",
+            "http://[@paste.test/",
+            "http://.../x",
+            "http://paste.test:0/",
+            "http://paste.test:65536/",
+            "http://paste.test:80:90/",
+        ):
             assert logged(nowhere, "GET") is None, nowhere
         # Nor is what the proxy writes of a request it could not read
         assert logged("error:invalid-request", "NONE") is None
