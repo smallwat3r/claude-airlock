@@ -20,7 +20,7 @@ from ...events import Event, Kind, Stage, Who, Wrong, clean, flat, labelled
 from ...oldest import forget_oldest
 from ...recording.net.capture import parts_cut_short
 from ...recording.net.connection import asked_place
-from ...recording.net.egress_log import ProxyRequest
+from ...recording.net.egress_log import ProxyRequest, requested_place
 from ...recording.net.model_api import LONGEST_HOST
 from ...recording.net.payloads import Lookup
 from ...recording.net.pcap import (
@@ -70,7 +70,7 @@ from ..shown import (
 )
 from ..unicode_known import known_lower
 from .links import Links, links_of
-from .predicates import asked_host, made_connection, opens_connection, proxy_request
+from .predicates import made_connection, opens_connection, proxy_request
 from .recorded import Recorded, Traced
 
 # Of the command line of a process seen to run
@@ -114,11 +114,12 @@ def destination_key(transport: str, name: str | None, address: str, port: int) -
 
     A name is the session's to write, in what it looks up, in a hello
     and in what it asks a proxy for. It is known without the dot it can
-    end with, which names the same host, and by no more of it than a
-    host name can be long: the record of what a project reached is
-    sized for that many names of that length, and one that could not be
-    written would have nothing a session reached said new."""
-    known = known_lower(name or address).rstrip(".")[:LONGEST_HOST]
+    end with, which names the same host, one of dots alone is no name,
+    and by no more of it than a host name can be long: the record of
+    what a project reached is sized for that many names of that length,
+    and one that could not be written would have nothing a session
+    reached said new."""
+    known = known_lower((name or "").rstrip(".") or address)[:LONGEST_HOST]
     return f"{transport} {known} {port}"
 
 
@@ -148,22 +149,22 @@ def reached_key(event: Event, filtered: bool) -> str | None:
     as a connection straight to that host by its name is known: a
     project knows a place the same with the filter and without. A
     request of the log reaches one when the proxy did not refuse it and
-    it names a host and a port: what a line of the log has in the place
-    of a URL is the session's doing, and the proxy writes other things
-    there of a request it could not read."""
+    it names a host and a port (see requested_place): what a line of
+    the log has in the place of a URL is the session's doing, and the
+    proxy writes other things there of a request it could not read."""
     fields = event.fields
     if proxy_request(event):
-        host, port = asked_host(fields), fields["port"]
-        if fields["denied"] or not (host and port):
+        if fields["denied"]:
             return None
-        return destination_key("tcp", host, "", port)
-    if not (made_connection(event) and opens_connection(event)):
+        place = requested_place(fields["method"], fields["url"])
+    elif not (made_connection(event) and opens_connection(event)):
         return None
-    if not through_proxy(fields["port"], filtered):
+    elif through_proxy(fields["port"], filtered):
+        place = asked_place(fields.get("asked", ""))
+    else:
         return destination_key(
             fields["transport"], fields["name"], fields["address"], fields["port"]
         )
-    place = asked_place(fields.get("asked", ""))
     return None if place is None else destination_key("tcp", place[0], "", place[1])
 
 

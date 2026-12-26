@@ -167,10 +167,11 @@ class Sent:
     def to_model(self, upload: Upload) -> bool:
         """Whether an upload among those sent anywhere else went to the
         model's API all the same, see Sent."""
-        if self.filtered:
-            asked = asked_for(self.capture, upload)
-            return tunnel_to_model(upload.key[2], asked, self.filtered, self.places)
-        return self.by_lookup(upload) is not None
+        asked = asked_for(self.capture, upload)
+        return (
+            tunnel_to_model(upload.key[2], asked, self.filtered, self.places)
+            or self.by_lookup(upload) is not None
+        )
 
     def by_lookup(self, upload: Upload) -> Named | None:
         """The name a lookup gave the address an upload went to as the

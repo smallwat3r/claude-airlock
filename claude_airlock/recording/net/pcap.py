@@ -801,14 +801,13 @@ def _asked_told(connection: Connection) -> bool:
 
 def _to_named_https(connection: Connection) -> bool:
     """Whether a connection is one HTTPS is spoken on to a name, whose
-    hello names its server: on the port of HTTPS, or through a proxy it
-    asked for that port of a host by its name. A client gives no name
-    for an address, it has none to give."""
-    if not connection.asked:
-        return connection.port == HTTPS_PORT
+    hello names its server: through a proxy it asked for the port of
+    HTTPS of a host by its name, and where it asked a proxy for no
+    place, on that port itself. A client gives no name for an address,
+    it has none to give."""
     place = asked_place(connection.asked)
     if place is None:
-        return False
+        return connection.port == HTTPS_PORT
     host, port = place
     try:
         ipaddress.ip_address(host)

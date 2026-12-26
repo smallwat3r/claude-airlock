@@ -3300,38 +3300,64 @@ class CaptureSessionTest(LauncherTest):
             made, *_ = net_events.capture_events(read_parts(tunnel), verbose=False)
             return net_events.reached_key(made, filtered=True)
 
-        def logged(url: str, result: str = "TCP_TUNNEL/200") -> str | None:
-            line = f"12.000 5 172.20.0.5 {result} 50 GET {url} - HIER_DIRECT/- - 9"
+        def logged(url: str, method: str = "CONNECT") -> str | None:
+            line = f"12.000 5 172.20.0.5 TCP_TUNNEL/200 50 {method} {url} - - - 9"
             request = egress_log.parse_proxy_request(line.encode())
             assert request is not None
             return net_events.reached_key(net_events.proxy_event(request), True)
 
-        def place(name: str) -> str:
-            return net_events.destination_key("tcp", name, "", 443)
+        def place(name: str, port: int = 443) -> str:
+            return net_events.destination_key("tcp", name, "", port)
 
         # The dot a name can end with names the same host
         assert asked(b"paste.test.:443") == place("paste.test")
         assert logged("paste.test.:443") == place("paste.test")
         assert asked(b"[2001:DB8::1]:443") == place("2001:db8::1")
-        # The host is all there is ahead of the last colon
+        # The host is all there is ahead of the last colon, in what a
+        # connection asks for and in the line the proxy logs of it alike,
+        # and brackets come off an address alone
         for written in (
             "http://known.test/",
             "known.test#@paste.test",
+            "known.test#.paste.test",
             "known.test/@paste.test",
             "[known.test",
+            "[known.test]",
         ):
-            assert asked(f"{written}:443".encode()) == place(written)
-            assert asked(f"{written}:443".encode()) != place("known.test")
-        # What names no host or no port is no place
-        for nowhere in (b":443", b"paste.test", b"paste.test:", b"paste.test:x"):
-            assert asked(nowhere) is None, nowhere
-        for nowhere in ("http:///x", "http://[@paste.test/", "paste.test:x"):
+            target = f"{written}:443"
+            assert asked(target.encode()) == logged(target) == place(written)
+            assert place(written) != place("known.test")
+        # What names no host or no port there is, is no place
+        for nowhere in (
+            ":443",
+            "...:443",
+            "paste.test",
+            "paste.test:",
+            "paste.test:x",
+            "paste.test:0",
+            "paste.test:65536",
+            "paste.test:99999999999",
+        ):
+            assert asked(nowhere.encode()) is None, nowhere
             assert logged(nowhere) is None, nowhere
+        # Nor digits that are not those of ASCII, or more of them than a
+        # number is read from, which the log has as the session sent them
+        for nowhere in ("paste.test:\u0664\u0664\u0663", f"paste.test:{'9' * 5000}"):
+            assert logged(nowhere) is None, nowhere[:20]
+        # A page asked of the proxy is the place its URL names
+        assert logged("http://Paste.test./x", "GET") == place("paste.test", 80)
+        for nowhere in ("http:///x", "http://[@paste.test/", "http://.../x"):
+            assert logged(nowhere, "GET") is None, nowhere
         # Nor is what the proxy writes of a request it could not read
-        assert logged("error:invalid-request", "NONE_NONE/400") is None
+        assert logged("error:invalid-request", "NONE") is None
+        # A name of dots alone is none, its place is known by its address
+        there = "203.0.113.9"
+        assert net_events.destination_key(
+            "tcp", "..", there, 443
+        ) == net_events.destination_key("tcp", None, there, 443)
         # A name longer than a host name can be is known by that much
         longest = len(place("n" * model_api.LONGEST_HOST))
-        assert len(logged(f"http://{'n' * 20_000}.test:443/") or "") == longest
+        assert len(logged(f"http://{'n' * 20_000}.test:443/", "GET") or "") == longest
 
     def test_a_place_reached_through_the_proxy_and_straight_is_new_where_first(self):
         # A session behind the filter reaches what is on its own network

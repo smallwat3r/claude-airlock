@@ -38,9 +38,13 @@ from ...sandbox.net.egress_proxy import (
 from ...sandbox.net.networks import EGRESS_PROXY
 from ..procwatch import unmapped
 from ..records import TracedSession
+from .connection import asked_place
 
 # The fields of a line that says how much the session sent, the last of them
 SENT_FIELDS = 11
+# The method of a request that asks the proxy to connect it, whose URL
+# is host:port, see requested_place
+CONNECT = "CONNECT"
 # No more of the log is read than this, its end: of the rotated file and
 # the current one together, which hold less as a rule (see EGRESS_LOG_LIMIT
 # of egress_proxy.py). A session can have the proxy log faster than a
@@ -74,24 +78,53 @@ class ProxyRequest:
         return self.ended - self.seconds
 
     @property
+    def place(self) -> tuple[str, int] | None:
+        """The host and port asked for, see requested_place."""
+        return requested_place(self.method, self.url)
+
+    @property
     def host(self) -> str:
-        """The host asked for, empty for a URL that cannot be read."""
-        try:
-            target = urlsplit(self.url if "://" in self.url else "//" + self.url)
-            return target.hostname or ""
-        except ValueError:
-            return ""
+        """The host asked for, in small letters, empty for a request
+        that names no place."""
+        place = self.place
+        return place[0].lower() if place else ""
 
     @property
     def port(self) -> int:
-        """The port asked for, the usual one of the scheme when the URL
-        names none, 0 for a URL that cannot be read."""
-        try:
-            # CONNECT names host:port, the other methods a whole URL
-            target = urlsplit(self.url if "://" in self.url else "//" + self.url)
-            return target.port or (443 if target.scheme == "https" else 80)
-        except ValueError:
-            return 0
+        """The port asked for, 0 for a request that names no place."""
+        place = self.place
+        return place[1] if place else 0
+
+
+def requested_place(method: str, url: str) -> tuple[str, int] | None:
+    """The host and port a request to the egress proxy was for, by its
+    method and its URL as the log has them, none where they name no host
+    or no port. Of a request to be connected, whose URL is host:port, as
+    what a connection asks a proxy for is read (see asked_place): the
+    one reading of it, whatever a session wrote there. Of any other, the
+    host of its URL as it is written and its port, the usual one of its
+    scheme where it names none, held to what a place is the same way."""
+    if method == CONNECT:
+        return asked_place(url)
+    try:
+        target = urlsplit(url if "//" in url else f"//{url}")
+        port = target.port
+    except ValueError:
+        return None
+    if port is None:
+        port = 443 if target.scheme == "https" else 80
+    return asked_place(f"{_host_written(target.netloc)}:{port}")
+
+
+def _host_written(netloc: str) -> str:
+    """The host of the place a URL names, as the hostname of urlsplit
+    has it but as it is written: that is in small letters, by the Unicode
+    of the Python that reads it."""
+    _, _, place = netloc.rpartition("@")
+    _, bracketed, within = place.partition("[")
+    if bracketed:
+        return within.partition("]")[0]
+    return place.partition(":")[0]
 
 
 def _as_recorded(address: str) -> str:

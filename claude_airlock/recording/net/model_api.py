@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
@@ -36,6 +37,11 @@ BASE_URLS = (
 )
 # As long as a host name can be, and no longer is one taken
 LONGEST_HOST = 253
+# A name under the model's domain: labels of letters, digits and hyphens
+# ahead of it. What a session wrote for a host with anything else in it
+# is not taken for one under it, whatever it ends with: where a proxy
+# asked for such a text goes is the proxy's reading, not this one
+UNDER_MODEL_DOMAIN = re.compile(rf"(?:[a-z0-9-]+\.)*{re.escape(MODEL_DOMAIN)}")
 
 
 def is_model_api(address: str) -> bool:
@@ -52,11 +58,7 @@ def is_model_host(host: str, elsewhere: Collection[str] = ()) -> bool:
     one under Anthropic's domain, or the host of a base URL the user
     gave Claude Code (elsewhere, see user_base_hosts)."""
     known = host.lower().rstrip(".")
-    return (
-        known == MODEL_DOMAIN
-        or known.endswith("." + MODEL_DOMAIN)
-        or known in elsewhere
-    )
+    return UNDER_MODEL_DOMAIN.fullmatch(known) is not None or known in elsewhere
 
 
 def base_hosts(environment: object) -> frozenset[str]:

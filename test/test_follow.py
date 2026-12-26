@@ -995,7 +995,7 @@ class FollowNetworkTest(LauncherTest):
             )
         add(self.file, self.last)
         shown = following.until(DONE)
-        assert "net         proxy CONNECT [31mevil.test:443 DENIED 300 B" in shown
+        assert "net         proxy/https CONNECT [31mevil.test:443 DENIED 300 B" in shown
         for absent in ("before.test", "theirs.test", "half", "\x1b"):
             assert absent not in shown
 

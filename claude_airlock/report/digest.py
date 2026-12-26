@@ -81,7 +81,6 @@ from .records.net_events import (
     through_proxy,
 )
 from .records.noted import noted_events
-from .records.predicates import asked_host
 from .records.recorded import Recorded, Traced
 from .records.wire import BY_LOOKUP, on_the_wire
 from .shown import LOG_SHORT, reached, sidecar_ended, silence, size
@@ -232,9 +231,8 @@ def _let_through(recorded: Recorded) -> dict[TracedSession, dict[str, Reach]]:
         key = reached_key(asked, filtered=True)
         if key is None:
             continue
-        said = asked.fields
-        host = asked_host(said)
-        shown = flat(f"{said['protocol']} {host}:{said['port']}")
+        host = known_lower(request.host)
+        shown = flat(f"{asked.fields['protocol']} {host}:{request.port}")
         reach = found.setdefault(by, {}).setdefault(key, Reach(shown, name=host))
         reach.sent += request.sent or 0
     return found
@@ -657,8 +655,8 @@ def _denied_lines(recorded: Recorded) -> list[str]:
             continue
         # Of the session's model, as its start noted where that was
         if not recorded.places(session).host(request.host):
-            shown = flat(f"{request.host}:{request.port}")
-            hosts.add(shown, None, request.host, request.sent)
+            place = f"{request.host}:{request.port}" if request.place else request.url
+            hosts.add(flat(place), None, request.host, request.sent)
     return [
         *_sent_lines(hosts, " through the egress filter"),
         *_headed(

@@ -44,6 +44,9 @@ FULL_SEGMENT = 1200
 # times). A number further behind than this is no such packet, see
 # Stream.reach
 MOST_IN_FLIGHT = 1 << 30
+# The highest port there is, and none is 0: what a session writes for a
+# port is read as a number no further than the digits this one has
+HIGHEST_PORT = 0xFFFF
 # How long after a reset came in what the session's network stack had put
 # on its way can still go out: a queue of a thousand packets of 64 kB
 # takes half a second to drain at a gigabit. What the session sends later
@@ -495,12 +498,17 @@ def asked_place(asked: str) -> tuple[str, int] | None:
     """The host and port a connection asked a proxy to connect it to, by
     what it asked (host:port, see Connection.asked): the host as it is
     written, an address of IPv6 without its brackets. None where that
-    names no host or no port. The one reading of it for all that go by
-    it: the host is all there is ahead of the last colon, whatever else
-    a session wrote there, so nothing in it has another host read."""
+    names no host, one of dots alone is none, or no port there is. The
+    one reading of it for all that go by it: the host is all there is
+    ahead of the last colon, whatever else a session wrote there, so
+    nothing in it has another host read, and brackets come off an
+    address alone, which has a colon in it."""
     host, _, port = asked.rpartition(":")
-    if host.startswith("[") and host.endswith("]"):
+    if host.startswith("[") and host.endswith("]") and ":" in host:
         host = host[1:-1]
-    if not host or not (port.isascii() and port.isdigit()):
+    digits = port.isascii() and port.isdigit()
+    numbered = digits and len(port) <= len(str(HIGHEST_PORT))
+    number = int(port) if numbered else 0
+    if not host.strip(".") or not 0 < number <= HIGHEST_PORT:
         return None
-    return host, int(port)
+    return host, number

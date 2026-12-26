@@ -417,6 +417,31 @@ class DigestTest(LauncherTest):
         assert "tcp paste.test 80" in known
         assert sum(key.startswith("tcp n") for key in known) == len(long)
 
+    def test_what_was_sent_with_a_request_that_names_no_place_is_said_as_logged(self):
+        # What the proxy logs of a request it could not read names no
+        # host and no port: what the session sent with it is said by
+        # what the log has in the place of a URL
+        now = time.time()
+        filtered = records.TracedSession(
+            "claude-proj", str(self.project), now - 60, ip="172.20.0.5"
+        )
+        unread = egress_log.ProxyRequest(
+            now - 9,
+            1.0,
+            filtered.ip,
+            False,
+            "NONE",
+            "error:invalid-request",
+            0,
+            20 << 20,
+        )
+        recorded = self.recorded(filtered)
+        recorded.__dict__["requests"] = [(unread, filtered)]
+        recorded.__dict__["proxy_log"] = None
+        assert digest._denied_lines(recorded) == [
+            "sent 21 MB to error:invalid-request through the egress filter"
+        ]
+
     def test_what_a_session_reached_new_is_noted_with_its_capture_line(self):
         # Long names, as many as a session likes
         found = {

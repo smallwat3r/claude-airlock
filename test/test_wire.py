@@ -1065,10 +1065,20 @@ class WireTest(LauncherTest):
         # reaches for any name: the model's API is told by its addresses
         open_ = wire.Sent(capture)
         assert (open_.model, open_.others) == ([], [asking, upload])
-        # And another host is no model
-        main, frames = self.tunnelled(now, "evil.test")
-        other = wire.Sent(self.captured(main, None, [main[2], *frames]), filtered=True)
-        assert (other.model, len(other.others)) == ([], 2)
+        # And another host is no model, whatever of the model's it is
+        # written with: only a name under its domain is one, where a
+        # proxy goes for anything else is the proxy's reading
+        for host in (
+            "evil.test",
+            "evil.test:443:x.anthropic.com",
+            "evil.test/x.anthropic.com",
+            "evil.test#.anthropic.com",
+            "[api.anthropic.com]",
+        ):
+            main, frames = self.tunnelled(now, host)
+            captured = self.captured(main, None, [main[2], *frames])
+            other = wire.Sent(captured, filtered=True)
+            assert (other.model, len(other.others)) == ([], 2), host
 
     def test_behind_the_filter_requests_are_looked_for_among_those_to_the_model(self):
         # Told apart once for all the requests placed: what went elsewhere
