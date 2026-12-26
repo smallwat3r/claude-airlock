@@ -442,15 +442,17 @@ class WireTest(LauncherTest):
         for part, frames in parts:
             file = captures / f"{name}.{part}"
             file.write_bytes(pcap_file(list(frames), asked=False))
-        session = records.TracedSession(
-            CONTAINER,
-            self.host.project_dir,
-            self.now - 60,
-            ip=ip,
-            capture=name,
-            end=self.now + 60,
-        )
-        records.record_traced_session(self.host, session)
+        project, start = self.host.project_dir, self.now - 60
+        noted = [
+            records.TracedSession(
+                CONTAINER, project, start, capture=name, end=self.now + 60
+            )
+        ]
+        if ip:
+            # A line of its own, as the launcher of a filtered session notes it
+            noted.append(records.TracedSession(CONTAINER, project, start, ip=ip))
+        for line in noted:
+            records.record_traced_session(self.host, line)
 
     def note(self, asked: float, length: int, **more: object) -> None:
         call = api_calls.Call(answered=True, asked=asked, sent=length, model="m")

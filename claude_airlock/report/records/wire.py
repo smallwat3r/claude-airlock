@@ -483,7 +483,7 @@ def on_the_wire(
             found.session,
             Sent(
                 found.capture,
-                bool(found.session.ip),
+                recorded.behind_filter(found.session),
                 found.links,
                 recorded.places(found.session),
             ),
