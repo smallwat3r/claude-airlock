@@ -997,6 +997,32 @@ class HomeTest(LauncherTest):
             " session to start"
         )
 
+    @closed_to_its_owner
+    def test_what_cannot_be_put_aside_in_the_base_ends_the_launch_in_words(self):
+        # A link where a file goes, and the base closed to writing the
+        # moment the launcher gives the link another name
+        home.prepare_home(self.host)
+        place = self.base / "settings.json"
+        place.unlink()
+        place.symlink_to("plugins/x/settings.json")
+        real = os.rename
+
+        def renamed(*args, **kwargs):
+            self.base.chmod(0o500)
+            return real(*args, **kwargs)
+
+        with (
+            mock.patch.object(os, "rename", renamed),
+            pytest.raises(errors.Fatal) as refused,
+        ):
+            home.prepare_home(self.host)
+        self.base.chmod(0o700)
+        assert str(refused.value) == (
+            f"{place} is not a file, where one is to be, and cannot be removed"
+            f" ({os.strerror(errno.EACCES)}): remove it for a session to start"
+        )
+        assert place.is_symlink()
+
     @pytest.mark.parametrize(
         "inner",
         [
