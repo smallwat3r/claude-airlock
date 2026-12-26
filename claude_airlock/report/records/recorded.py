@@ -286,23 +286,14 @@ class Recorded:
         """Whether a session ran behind the egress filter, by any line
         of the record of it, that of its capture for one: its container
         had an address noted while it ran, see filtered."""
-        return any(
-            noted.name == session.name
-            and noted.start <= session.until
-            and noted.until >= session.start
-            for noted in self.filtered
-        )
+        return any(_of_one_session(noted, session) for noted in self.filtered)
 
     def processes_of(self, session: TracedSession) -> ProcessRecord | None:
         """The record of the processes of a session, none when there is
         no such record or it is no longer kept: the one of the same
         container that ran at the same time."""
         for noted, record in self.watched:
-            if (
-                noted.name == session.name
-                and noted.start <= session.until
-                and noted.until >= session.start
-            ):
+            if _of_one_session(noted, session):
                 return record
         return None
 
@@ -323,6 +314,17 @@ class Recorded:
         if stay is None:
             return ANTHROPIC_ONLY
         return ModelPlaces(frozenset(stay.model_hosts))
+
+
+def _of_one_session(noted: TracedSession, session: TracedSession) -> bool:
+    """Whether two lines of the record are of one session, which has a
+    line for each thing recorded of it (see Traced): of the same
+    container, and of times that meet."""
+    return (
+        noted.name == session.name
+        and noted.start <= session.until
+        and noted.until >= session.start
+    )
 
 
 def session_files(host: Host, session: TracedSession) -> list[Path]:
