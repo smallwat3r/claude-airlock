@@ -549,7 +549,7 @@ def opened_in(name: str, parent: int, *, give_back: bool = False) -> int | Unope
     directory that was opened, wherever its own name leads by then. With
     give_back, one the session closed to the launcher is given back the
     rights to read it and go into it, see given_back."""
-    child = _opened_in(name, parent, _GONE_INTO, give_back, READ_DIRECTORY)
+    child = _opened_or_why(name, parent, _GONE_INTO, give_back, READ_DIRECTORY)
     if give_back and not isinstance(child, Unopened):
         _searchable(child)
     return child
@@ -569,7 +569,7 @@ def plain_below(
     if isinstance(parent, Unopened):
         return parent
     try:
-        opened = _opened_in(where.name, parent, _READ_PLAIN, give_back, READ_FILE)
+        opened = _opened_or_why(where.name, parent, _READ_PLAIN, give_back, READ_FILE)
     finally:
         os.close(parent)
     if isinstance(opened, Unopened):
@@ -602,7 +602,7 @@ def _plain(descriptor: int) -> BinaryIO | Unopened:
     return os.fdopen(descriptor, "rb")
 
 
-def _opened_in(
+def _opened_or_why(
     name: str, parent: int, flags: int, give_back: bool, bits: int
 ) -> int | Unopened:
     """A name opened in an open parent, or why it was not. With
