@@ -16,12 +16,7 @@ from ...recording.api_calls import call_record
 from ...recording.changes import change_event, change_events, change_record
 from ...recording.doors import door_record
 from ...recording.notes import NewNotes, Notes
-from ...recording.started import (
-    start_event,
-    start_events,
-    start_record,
-    stays_between,
-)
+from ...recording.started import start_event, start_events, start_record
 from ...settings import Host
 from .api_events import call_event, call_events
 from .door_events import door_events, use_event
@@ -87,14 +82,15 @@ def noted_events(
     end: float,
     session: str | None = None,
     noted_over: tuple[float, float] | None = None,
+    several: bool = False,
 ) -> Noted:
     """What was noted of this project's sessions between two times, as
     summary rows and as events. Of one session when it is named, by its
     container. With a row for each record that does not tell all of what
     was noted over that time (see NoteKind.not_whole), or over noted_over
     where given: a trace reads what was noted of the sessions that ran
-    from start on, from when each began (see Recorded.lines_span). Of
-    all of them, each says which it is of, see name_on_their_lines."""
+    from start on, from when each began (see Recorded.lines_span). With
+    several, each says which session it is of, see name_on_their_lines."""
     rows: list[tuple[str, str]] = []
     events: list[Event] = []
     over = (start, end) if noted_over is None else noted_over
@@ -102,30 +98,24 @@ def noted_events(
         some_rows, some_events = kind.between(host, start, end, session)
         rows += some_rows + kind.not_whole(host, *over)
         events += some_events
-    if session is None:
-        name_on_their_lines(host, start, end, events)
+    name_on_their_lines(events, several)
     return rows, events
 
 
-def name_on_their_lines(
-    host: Host, start: float, end: float, events: list[Event]
-) -> None:
+def name_on_their_lines(events: list[Event], several: bool) -> None:
     """Have what the launchers noted of the sessions say on its line
     which container it is of, a use of a door, a request to the model
-    or what a chat found changed, where more than one session of the
-    project ran between two times: a trace has those of every session
-    of its time, and what follows the sessions those of all that run,
-    as each has the rest of what the launcher recorded (see
-    name_container). By the record of starts, not by what was recorded
-    of the sessions: one of which nothing is recorded uses the doors
-    all the same. Not a start, whose line says which container it is
-    of."""
-    if len({stay.container for stay in stays_between(host, start, end)}) < 2:
-        return
+    or what a chat found changed, where there are several sessions to
+    tell apart: a trace has those of every session of its time, and
+    what follows the sessions those of all that run. As the rest of
+    what the launcher recorded says it (see name_container), and by
+    the one count of sessions that goes by, see Recorded.several and
+    what follows them. Not a start, whose line says which container it
+    is of."""
     for event in events:
         container = container_of(event)
         if container and event.kind is not Kind.STARTED:
-            name_container([event], container, True)
+            name_container([event], container, several)
 
 
 class NewlyNoted:

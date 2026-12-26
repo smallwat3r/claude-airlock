@@ -41,7 +41,7 @@ from transcribed import at, call, prompt, result
 from claude_airlock import docker as docker_module
 from claude_airlock import files, projects
 from claude_airlock.events import Event, Kind, Stage, Who, labelled
-from claude_airlock.recording import changes, notes, records
+from claude_airlock.recording import changes, doors, notes, records
 from claude_airlock.recording.net import capture as capture_module
 from claude_airlock.recording.net import pcap
 from claude_airlock.recording.net.model_api import ModelPlaces
@@ -1092,6 +1092,47 @@ class FollowNetworkTest(LauncherTest):
             ("paste.test:443", False),
         ]
 
+    def test_a_session_started_beside_has_every_line_followed_say_which(self):
+        # Two sessions of the project run by the record of starts, one
+        # behind the egress filter and the other with nothing recorded of
+        # it: what the proxy logs of the first says which container it is
+        # of as a use of a door does, by the one count of sessions. What
+        # follows the first alone has nothing to tell apart
+        mine = "172.20.0.5"
+        session = {"name": "claude-proj", "project": str(self.project), "ip": mine}
+        self.state.mkdir(parents=True)
+        (self.state / "net-sessions.jsonl").write_text(
+            json.dumps({**session, "start": self.now}) + "\n"
+        )
+        for name, filtered in (("claude-proj", True), ("claude-proj-2", False)):
+            start = Start.of(
+                Settings(net_filter=filtered), DOCKERS_OWN, "", [], ssh_agent=False
+            )
+            note_start(self.host, name, start)
+        log = self.work / "access.log"
+        log.write_text("")
+        mounted = dataclasses.replace(self.host, egress_log=str(log))
+        asked = f"0 {mine} TCP_TUNNEL/200 50 CONNECT good.test:443 - -"
+
+        def followed(container: str | None) -> dict[str, str]:
+            follower = follow.Follower(
+                mounted, verbose=True, container=container, into_sidecars=False
+            )
+            follower.poll()
+            with open(log, "a") as logged:
+                logged.write(f"{self.now:.3f} {asked}\n")
+            # A note is of the thousandth of a second it was added in
+            with mock.patch.object(time, "time", return_value=time.time() + 5):
+                doors.note_use(self.host, "claude-proj", doors.Door.DOCKER, path="/x")
+            return {event.what: event.tag for _, event in follower.poll().events}
+
+        with mock.patch.dict(
+            os.environ, {"FAKE_PS": "claude-proj\nclaude-egress-proxy"}
+        ):
+            tagged = {"net": "[claude-proj]", "docker": "[claude-proj]"}
+            assert followed(None) == tagged
+            assert followed("claude-proj") == {"net": "", "docker": ""}
+
     def test_sessions_followed_together_are_told_apart_by_container(self):
         mine, other = "172.20.0.5", "172.20.0.9"
         sessions = [
@@ -2052,6 +2093,27 @@ class CaptureTailTest:
         timeline.take(event)
         assert event.notes == []
 
+    def test_a_tunnel_still_open_is_the_model_s_behind_the_filter_alone(self):
+        # Behind the filter a tunnel to the model's host is not said to
+        # be still open, each thing sent there has a line of its own. A
+        # session without the filter can ask any proxy it reaches for
+        # any name, one on the port of the egress proxy too: what it
+        # holds open there is said like any other connection
+        proxy, step = "172.20.0.2", tails.PROGRESS_STEP
+        ask = b"CONNECT api.anthropic.com:443 HTTP/1.1\r\n\r\n"
+        opened = [
+            (10.0, tcp(proxy, EGRESS_PORT, sequence=100), True),
+            (10.0, answer(proxy, EGRESS_PORT, sequence=500, acknowledged=101), False),
+            (10.1, tcp(proxy, EGRESS_PORT, 0x18, ask, 101, 501), True),
+        ]
+        came = answer(proxy, EGRESS_PORT, 0x18, 501 + step, payload=b"y" * 100)
+        said = {}
+        for filtered in (True, False):
+            tail = self.tail(filtered=filtered)
+            tail.capture = read_parts(opened, downloads=[(11.0, came, False)])
+            said[filtered] = len(tail._still_open())
+        assert said == {True: 0, False: 1}
+
     def test_what_the_session_did_on_the_network_is_summed_since_it_was_asked(self):
         tail = self.tail()
         there, them = self.THERE, "172.20.0.9"
@@ -2192,6 +2254,7 @@ class CaptureTailTest:
             ),
             mock.patch.object(follow, "known_destinations", side_effect=known),
             mock.patch.object(follow, "running_stay", return_value=None),
+            mock.patch.object(follow, "stays_between", return_value=[]),
             mock.patch.object(follow, "read_traced_sessions", return_value=[]),
         ):
             follower.network.look(follow.Round(), first=True)
@@ -2219,6 +2282,7 @@ class CaptureTailTest:
             ),
             mock.patch.object(follow, "known_destinations", return_value=None),
             mock.patch.object(follow, "running_stay", return_value=None),
+            mock.patch.object(follow, "stays_between", return_value=[]),
             mock.patch.object(follow, "read_traced_sessions") as noted,
         ):
             running.return_value, noted.return_value = sidecar, []
@@ -2303,6 +2367,7 @@ class CaptureTailTest:
             ),
             mock.patch.object(follow, "known_destinations", return_value=None),
             mock.patch.object(follow, "running_stay", return_value=None),
+            mock.patch.object(follow, "stays_between", return_value=[]),
             mock.patch.object(follow, "read_traced_sessions", return_value=[noted]),
         ):
             follower.network.look(follow.Round(), first=True)
@@ -2368,6 +2433,7 @@ class CaptureTailTest:
             ),
             mock.patch.object(follow, "known_destinations", return_value=None),
             mock.patch.object(follow, "running_stay", return_value=None),
+            mock.patch.object(follow, "stays_between", return_value=[]),
             mock.patch.object(follow, "read_traced_sessions", return_value=[]),
             mock.patch.object(follow, "LAST_LOOK_WAIT", 0.0),
         ):
@@ -2400,6 +2466,7 @@ class CaptureTailTest:
             ),
             mock.patch.object(follow, "known_destinations", return_value=None),
             mock.patch.object(follow, "running_stay", return_value=None),
+            mock.patch.object(follow, "stays_between", return_value=[]),
             mock.patch.object(follow, "read_traced_sessions") as noted,
         ):
             # That of a session of the same name before it says nothing of it

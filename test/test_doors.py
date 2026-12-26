@@ -27,10 +27,17 @@ from harness import (
 
 from claude_airlock import docker, errors, settings, state
 from claude_airlock.events import COUNT_COMES
-from claude_airlock.recording import doors, socket_watch, ssh_agent, started
+from claude_airlock.recording import (
+    doors,
+    records,
+    socket_watch,
+    ssh_agent,
+    started,
+)
 from claude_airlock.report import follow
 from claude_airlock.report.records import door_events
 from claude_airlock.sandbox.net import networks, socket_proxy
+from claude_airlock.sandbox.runtime import DOCKERS_OWN
 
 # How long a check waits for what a busy machine can be slow to do
 PATIENCE = 30.0
@@ -945,8 +952,39 @@ class SocketWatchTest(LauncherTest):
             ("docker", "claude-proj-2"),
             ("ssh-agent", "claude-proj-2"),
         ]
+        # A start says which container it is of in its own words
+        starts = [line.split() for line in shown if "  started  " in line]
+        named = [said[4] for said in starts if "under" in said]
+        assert named == ["claude-proj", "claude-proj-2"]
         # Of one session alone, named among its values and not on its line
         _, alone = door_events.door_events(host, 0, time.time() + 1, "claude-proj-2")
         assert [(event.tag, event.fields["container"]) for event in alone] == [
             ("", "claude-proj-2")
         ] * 2
+
+    def test_what_was_recorded_of_a_session_says_which_as_what_was_noted_does(self):
+        # Two sessions side by side by the record of starts, one behind
+        # the egress filter and the other with nothing recorded of it:
+        # what the proxy logged of the first says which container it is
+        # of as a use of a door does, by the one count of sessions
+        now = time.time()
+        host = self.host
+        filtered = started.Start.of(
+            settings.Settings(net_filter=True), DOCKERS_OWN, "", [], ssh_agent=False
+        )
+        started.note_start(host, "claude-proj", filtered)
+        started.start_record(host).add(
+            host.project_dir, "claude-proj-2", did=started.STARTED
+        )
+        address = records.TracedSession(
+            "claude-proj", host.project_dir, now - 1, ip="172.20.0.5"
+        )
+        records.record_traced_session(host, address)
+        log = self.work / "access.log"
+        asked = "TCP_TUNNEL/200 50 CONNECT good.test:443 - -"
+        log.write_text(f"{now + 1:.3f} 0 172.20.0.5 {asked}\n")
+        doors.note_use(host, "claude-proj-2", doors.Door.DOCKER, path="/_ping")
+        self.write_transcript("0a", prompts_at(now - 5, now + 5))
+        shown = self.launch("--trace", FAKE_ACCESS_LOG=str(log)).stdout
+        assert "net         [claude-proj] proxy/https CONNECT good.test:443" in shown
+        assert "docker      [claude-proj-2] None /_ping" in shown

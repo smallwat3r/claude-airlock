@@ -59,6 +59,7 @@ import contextlib
 import dataclasses
 import functools
 import itertools
+import math
 import os
 import sys
 import time
@@ -90,7 +91,7 @@ from ..recording.records import (
     read_traced_sessions,
     recorded_sessions,
 )
-from ..recording.started import Start, running_stay
+from ..recording.started import Start, running_stay, stays_between
 from ..recording.transcripts.copies import copy_path, copy_rank
 from ..settings import Host
 from .digest import known_destinations
@@ -855,6 +856,10 @@ class NetworkFollower:
         self._failing = ""
         self._unanswered = False
         self._said_failed = False
+        # The containers of the project's sessions that run by the
+        # record of starts, of those followed: as of the last look, and
+        # those whose start was noted since, see _several
+        self._started: set[str] = set()
         # What the launchers note of the sessions, shown from now: how
         # the sandbox of one was started, the uses of the SSH agent and
         # the Docker socket, and what a chat found changed in what Claude
@@ -918,6 +923,7 @@ class NetworkFollower:
         self._reads += 1
         if looked:
             self._failing, self._unanswered = "", False
+            self._started = self._running_by_starts()
             with patient(FOLLOW_SECONDS):
                 if self._proxy.mounted:
                     self._addresses = self._filtered_addresses()
@@ -993,6 +999,7 @@ class NetworkFollower:
         as it was, see _asked."""
         project_dir = self._host.project_dir
         listed = self._listed(lambda: CaptureSidecar.running(project_dir))
+        self._started = self._running_by_starts()
         self._addresses = self._filtered_addresses()
         watched = self._health_sources()
         running = self._follow_captures(listed, found)
@@ -1202,12 +1209,28 @@ class NetworkFollower:
             self._timeline.began(session.name, session.start)
         return {session.ip: session.name for session in filtered}
 
+    def _running_by_starts(self) -> set[str]:
+        """The containers of the project's sessions the record of starts
+        has running now, of those followed."""
+        running = stays_between(self._host, time.time(), math.inf)
+        return {
+            stay.container
+            for stay in running
+            if stay.over is None and self.ours(stay.container)
+        }
+
     def _several(self) -> bool:
-        """Whether more than one of the project's sessions is followed on
-        the network, so that each line has to say which it is of."""
+        """Whether more than one of the project's sessions is followed,
+        so that each line has to say which it is of, what is read of the
+        network and what the launchers noted alike: those followed on
+        the network, and those the record of starts has running (see
+        _started). By the starts too, as a trace goes (see
+        Recorded.several): a session of which nothing is recorded uses
+        the doors all the same."""
         names = {capture.session for capture in self._captures.values()}
         names.update(health.session for health in self._health.values())
-        return len(names.union(self._addresses.values())) > 1
+        names.update(self._addresses.values())
+        return len(names | self._started) > 1
 
     def poll(self, found: Round, read: bool = True) -> bool:
         """What the sessions followed did on the network since the last
@@ -1335,8 +1358,12 @@ class NetworkFollower:
         noted = self._noted.poll()
         captures = {tail.session: tail for tail in self._captures.values()}
         for event in noted:
-            tail = captures.get(str(event.fields.get("container")))
-            if event.kind is Kind.STARTED and tail:
+            if event.kind is not Kind.STARTED:
+                continue
+            container = str(event.fields.get("container"))
+            self._started.add(container)
+            tail = captures.get(container)
+            if tail:
                 start = Start.from_note(event.fields)
                 _as_started(tail, start.net_filter, start.model_hosts)
         self._taken += noted
@@ -1345,10 +1372,9 @@ class NetworkFollower:
         """What the launchers of the project's sessions noted since the
         last time: the starts, the uses of the doors, the changes chats
         found and the requests to the model, each of those with where
-        the capture of its session saw it go. Of all the project's
-        sessions, each says on its line which it is of where more than
-        one ran since the first of them was noted, as a trace has them
-        (see name_on_their_lines)."""
+        the capture of its session saw it go. Each says on its line
+        which session it is of where several are followed, as what is
+        read of the network does, see _several."""
         self._take_notes()
         noted, self._taken = self._taken, []
         captures = {tail.session: tail for tail in self._captures.values()}
@@ -1356,9 +1382,7 @@ class NetworkFollower:
             tail = captures.get(str(event.fields.get("container")))
             if event.kind is Kind.REQUEST and tail:
                 tail.wire.place(event, tail.seen)
-        if noted and self._container is None:
-            first = min(event.when for event in noted)
-            name_on_their_lines(self._host, first, time.time(), noted)
+        name_on_their_lines(noted, self._several())
         found.events += [(None, event) for event in noted]
 
     def traffic(self) -> Traffic:

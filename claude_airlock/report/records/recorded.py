@@ -276,11 +276,17 @@ class Recorded:
             (found.session, found.processes) for found in self.traced if found.processes
         ]
 
-    @property
+    @cached_property
     def several(self) -> bool:
-        """Whether more than one container is among them, so that what
-        each did has to say which it is of."""
-        return len({session.name for session in self.sessions}) > 1
+        """Whether more than one container is among them, or among the
+        sessions the record of starts has over their stay (see starts),
+        so that each line has to say which it is of: what was recorded
+        of them and what the launchers noted alike. By the starts too: a
+        session of which nothing was recorded uses the doors all the
+        same, and one not noted to be over is taken to run, here as in
+        the rest of what is told of that time."""
+        names = {session.name for session in self.sessions}
+        return len(names.union(stay.container for stay in self.starts)) > 1
 
     def behind_filter(self, session: TracedSession) -> bool:
         """Whether a session ran behind the egress filter, by any line

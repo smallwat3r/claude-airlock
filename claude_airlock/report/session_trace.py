@@ -674,7 +674,10 @@ def _traced(
         # Ahead of the walk, which flags calls on files of secrets in
         # the directories they were started with.
         noted_rows, noted = noted_events(
-            host, *recorded.stay, noted_over=recorded.lines_span
+            host,
+            *recorded.stay,
+            noted_over=recorded.lines_span,
+            several=recorded.several,
         )
     secrets = traced_secrets(host, _mounted(noted))
     walked = WalkOptions(verbose, lines=lines, secrets=secrets, budget=transcripts)
