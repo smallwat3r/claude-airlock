@@ -44,6 +44,7 @@ from pathlib import Path
 
 from ...events import Event, Kind
 from ...report.follow import INTERVAL, Follower
+from ...report.records.owners import container_of
 from ...report.stream import DATED_AHEAD
 from ...report.transcripts.entries import DATED_AHEAD_WITHIN, short_id
 from ..trace.alerts import alert_of
@@ -237,9 +238,7 @@ def _known_by(slug: str, path: Path | None, event: Event) -> str:
     Nor what the following adds: its link, the call it was made during,
     the time it is told with (see LiveFeed._dated)."""
     whose, says = (
-        (event.fields.get("container"), None)
-        if path is None
-        else (path.stem, event.details)
+        (container_of(event), None) if path is None else (path.stem, event.details)
     )
     known = [slug, whose, event.when, event.who.value, event.what, says]
     return hashlib.blake2b(json.dumps(known).encode(), digest_size=16).hexdigest()
@@ -454,14 +453,15 @@ class LiveFeed:
 
     def _run_of(self, slug: str, path: Path | None, event: Event) -> Run | None:
         """The running run an event is of: by the container the launcher
-        recorded it in, or the one run of its project that runs. None
-        where several run and the event is of a transcript, which does
-        not say which container wrote it."""
+        recorded it in (see container_of of owners.py), or the one run
+        of its project that runs. None where several run and the event
+        is of a transcript, which does not say which container wrote
+        it."""
         snapshot = self._snapshot
         if snapshot is None:
             return None
         runs = [run for run in snapshot.running if run.project.slug == slug]
-        container = event.fields.get("container")
-        if isinstance(container, str):
+        container = container_of(event)
+        if container:
             return next((run for run in runs if run.container == container), None)
         return runs[0] if len(runs) == 1 else None

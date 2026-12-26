@@ -148,10 +148,13 @@ def _fields(call: Call, container: str, gone: bool) -> dict[str, object]:
     }
 
 
-def _unrecorded_event(when: float, number: int, most: int | None) -> Event:
+def _unrecorded_event(
+    when: float, number: int, most: int | None, container: str
+) -> Event:
     """That a session made more requests than are noted one by one: as
     it began, past how many when the line says it, or how many there
-    were once the session was over."""
+    were once the session was over. With its container, as a request
+    has."""
     if number:
         detail = f"{number} more requests NOT RECORDED one by one"
     else:
@@ -163,7 +166,11 @@ def _unrecorded_event(when: float, number: int, most: int | None) -> Event:
         detail = f"{began}: {COUNT_COMES}"
     # By kind, as a door's are: requests are of one
     counted = {Kind.REQUEST.value: number} if number else {}
-    fields = {UNRECORDED: counted, "error": "not recorded one by one"}
+    fields = {
+        "container": container,
+        UNRECORDED: counted,
+        "error": "not recorded one by one",
+    }
     return Event(
         when, Who.SANDBOX, Kind.REQUEST, [detail], fields, wrong=Wrong.THROUGHOUT
     )
@@ -175,11 +182,13 @@ def call_event(said: dict, still_kept: StillKept | None = None) -> Event | None:
     what it holds was still written by a session: it is read as a Call,
     which takes nothing as it is. With still_kept, the bodies of a
     request are said to be gone when their directory no longer is kept:
-    not asked of a request that was just noted."""
+    not asked of a request that was just noted. Either names the
+    container of its session, as the launcher noted it."""
     when = float(said["t"])
+    container = shown_text(said, "session")
     counted = unrecorded(said)
     if counted is not None:
-        return _unrecorded_event(when, counted, count(said.get(MOST)))
+        return _unrecorded_event(when, counted, count(said.get(MOST)), container)
     call = Call.from_note(said)
     origin = Origin.of(call.source)
     gone = bool(
@@ -188,7 +197,7 @@ def call_event(said: dict, still_kept: StillKept | None = None) -> Event | None:
     detail = "  ".join(
         (call.model or NO_MODEL, _sent(call), _used(call), _kept(call, gone))
     )
-    fields = _fields(call, shown_text(said, "session"), gone)
+    fields = _fields(call, container, gone)
     event = Event(when, origin.who, Kind.REQUEST, [detail], fields)
     made_for = origin.said(call.source)
     if made_for:

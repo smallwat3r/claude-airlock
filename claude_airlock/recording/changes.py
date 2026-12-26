@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from ..events import Event, Kind, Who, clean
 from ..settings import Host
+from .api_calls import shown_text
 from .notes import Notes
 
 
@@ -25,9 +26,11 @@ def change_event(said: dict) -> Event:
     """A note of the record as an event. The record is the launcher's
     own, what it holds still comes from a session: it is cleaned like the
     rest. What changed is among its values as the change, the record's
-    name for it is the one an event has for what it is."""
+    name for it is the one an event has for what it is, with the
+    container of the session whose chat found it, as the launcher noted
+    it."""
     change = clean(said.get("what", ""))
-    fields = {"change": change}
+    fields = {"container": shown_text(said, "session"), "change": change}
     return Event(float(said["t"]), Who.CLAUDE, Kind.CHANGED, [change], fields)
 
 

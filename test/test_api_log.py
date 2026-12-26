@@ -427,6 +427,8 @@ class ApiLogTest(LauncherTest):
         assert events[-2].details == [
             f"past 2 requests, the next ones are only counted: {COUNT_COMES}"
         ]
+        # Each names the container of its session, those two as a request
+        assert {event.fields["container"] for event in events} == {CONTAINER}
         # Of a record of before it said past how many
         began = api_events.call_event({"t": 1.0, api_calls.UNRECORDED: True})
         assert began

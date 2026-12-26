@@ -26,10 +26,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
-from ..events import Event, Kind, Who, Wrong
+from ..events import Event, Kind, Wrong
 from .records.predicates import (
     asked_for,
     made_connection,
+    of_the_record,
     opens_connection,
     proxied_containers,
     proxy_request,
@@ -62,12 +63,6 @@ NOT_WHOLE = re.compile(
 NETWORK_LABEL = "network"
 # The tool whose calls are commands, counted by the programs they run
 COMMAND_TOOL = "Bash"
-# Who what the transcripts give is of. The rest is what the launcher
-# recorded, in the trace of every session that ran at the time, and so
-# are the events of these kinds, which the launchers noted of claude or
-# a subagent: the requests to the model, what a chat found changed.
-FROM_TRANSCRIPTS = frozenset({Who.USER, Who.CLAUDE, Who.AGENT})
-NOTED_OF_CLAUDE = frozenset({Kind.REQUEST, Kind.CHANGED})
 
 
 # What names are put in order by, the highest first: what their counts
@@ -359,10 +354,10 @@ class Stats:
         # requests the trace has of them
         proxied = proxied_containers(traced.events)
         for event in traced.events:
-            if event.who in FROM_TRANSCRIPTS and event.kind not in NOTED_OF_CLAUDE:
-                self._add_command(event)
-            else:
+            if of_the_record(event):
                 self.network.add(event, proxied)
+            else:
+                self._add_command(event)
         self.sessions.append(
             SessionLine(
                 session,

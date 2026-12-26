@@ -2,7 +2,8 @@
 own (see report/records/owners.py): by what their launchers noted as each
 was over, the first transcript each saw written that a session begun
 before it did not write first, and none while one of them is not noted
-over. A plain --trace picks the latest session's by the same rule."""
+over. A plain --trace picks the latest session's by the same rule. And
+whose an event of the trace is, by the container the launcher names."""
 
 from __future__ import annotations
 
@@ -18,14 +19,52 @@ from harness import LauncherTest, prompts_at
 
 from claude_airlock import state
 from claude_airlock.dashboard.trace import views
+from claude_airlock.events import Event, Kind, Who
 from claude_airlock.projects import transcript_dir_name
 from claude_airlock.recording import started
 from claude_airlock.report import trace
-from claude_airlock.report.records.owners import own_containers
+from claude_airlock.report.records.owners import (
+    container_of,
+    of_another,
+    own_containers,
+)
 
 # All the time there is, for the sessions that ran in it
 ALL_ALONG = (0.0, math.inf)
 FIRST, SECOND = "claude-proj", "claude-proj-2"
+
+
+def test_an_event_is_another_sessions_by_the_container_the_launcher_names():
+    def named(who: Who, what: str, container: str, call: bool = False) -> Event:
+        return Event(1.0, who, what, ["x"], {"container": container}, call=call)
+
+    own = frozenset({FIRST})
+    # What the launcher recorded or noted in the other's container: of
+    # the sandbox, and of its claude or a subagent of it
+    for theirs in (
+        named(Who.SANDBOX, Kind.EXEC, SECOND),
+        named(Who.SANDBOX, Kind.REQUEST, SECOND),
+        named(Who.CLAUDE, Kind.REQUEST, SECOND),
+        named(Who.AGENT, Kind.REQUEST, SECOND),
+        named(Who.CLAUDE, Kind.CHANGED, SECOND),
+    ):
+        assert of_another(theirs, own)
+        # None where its own are not known, nor one of its own
+        assert not of_another(theirs, None)
+        assert not of_another(theirs, frozenset({FIRST, SECOND}))
+    # What a transcript holds is the conversation's, whatever a session
+    # has it name: a call of a tool named as a kind the launchers note is
+    # of no kind
+    for forged in (
+        named(Who.CLAUDE, Kind.REQUEST, SECOND, call=True),
+        named(Who.CLAUDE, Kind.REPLY, SECOND),
+        named(Who.USER, Kind.PROMPT, SECOND),
+    ):
+        assert container_of(forged) == ""
+        assert not of_another(forged, own)
+    # So is what names no container, a line the launcher could not read
+    unreadable = Event(1.0, Who.SANDBOX, Kind.TRANSCRIPT, ["x"], {})
+    assert not of_another(unreadable, own)
 
 
 class OwnersTest(LauncherTest):

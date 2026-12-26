@@ -1,6 +1,7 @@
 """What an event of the launcher's record of a sandbox is, and what it
-stands for, as whatever counts or shows the record asks it: a connection
-the session made or one made to it, a request it made through the egress
+stands for, as whatever counts or shows the record asks it: whether it
+is of the record at all and not of a transcript, a connection the
+session made or one made to it, a request it made through the egress
 proxy and where that asked to go, which part of a connection a line is
 and whether it is the one the connection is counted by, what stands out,
 a file of secrets opened that was not the opener's to read, and how many
@@ -23,6 +24,21 @@ from ...recording.doors import REFUSED, UNRECORDED
 from ...recording.net.connection import Went
 from ...settings import EGRESS_PORT
 from ..unicode_known import known_lower
+
+# Who what the transcripts give is of. The rest is what the launcher
+# recorded, in the trace of every session that ran at the time, and so
+# are the events of these kinds, which the launchers noted of claude or
+# a subagent: the requests to the model, what a chat found changed.
+FROM_TRANSCRIPTS = frozenset({Who.USER, Who.CLAUDE, Who.AGENT})
+NOTED_OF_CLAUDE = frozenset({Kind.REQUEST, Kind.CHANGED})
+
+
+def of_the_record(event: Event) -> bool:
+    """Whether an event is of what the launcher recorded, and not of
+    what a transcript holds, see FROM_TRANSCRIPTS. A session cannot have
+    one of its transcript pass for the record's: a tool it names after a
+    kind the launchers note is a call, of no kind (see Event.kind)."""
+    return event.who not in FROM_TRANSCRIPTS or event.kind in NOTED_OF_CLAUDE
 
 
 def made_connection(event: Event) -> bool:

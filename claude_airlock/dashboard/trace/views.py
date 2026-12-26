@@ -59,7 +59,7 @@ from ...errors import Fatal
 from ...events import Event, Wrong
 from ...report.layout import event_json
 from ...report.records.looked import RecordsLooked
-from ...report.records.owners import own_containers
+from ...report.records.owners import container_of, of_another, own_containers
 from ...report.records.predicates import proxied_containers
 from ...report.session_trace import (
     TRACE_STEPS,
@@ -87,7 +87,7 @@ from .sections.timeline import Timeline
 from .sections.told import Told
 from .sections.troubles import Troubles
 from .sections.turns import Turns
-from .ties import Tied, container_of, of_another, tied
+from .ties import Tied, tied
 from .traces import Choice, Shown, Tally, figures_said, flagged_said, shown_of
 
 # What the transcripts of one conversation, then its captures, may take
@@ -805,7 +805,7 @@ def made_view(
 
     A trace holds the record of every session of its project that ran in
     its time. What another session than the conversation's own did (see
-    of_another of ties.py) is listed among its events and its commands,
+    of_another of owners.py) is listed among its events and its commands,
     each named with its container, and goes to no collector of a section
     nor into what its record comes to: the view says which sessions those
     were, by their containers, the MOST_OTHERS of the most events, and

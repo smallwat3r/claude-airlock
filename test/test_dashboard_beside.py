@@ -1,26 +1,39 @@
 """Two sessions of one project side by side: the trace of a conversation
 holds the record of both, and its view says nothing of the other's as
-the conversation's own (see of_another of dashboard/trace/ties.py and
-made_view of views.py). Every section of a view and every part of its
+the conversation's own (see of_another of report/records/owners.py and
+made_view of dashboard/trace/views.py). Every section of a view and every part of its
 summary is asked, by its name: one added later is asked too. And the
 health of sessions that ran at once, where which is the conversation's
 own is not known, is no one series (see Tally of traces.py)."""
 
 from __future__ import annotations
 
+import dataclasses
+import itertools
 import json
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from dashboard_harness import noted_start
+from harness import LauncherTest, prompts_at
 
+from claude_airlock import state
 from claude_airlock.dashboard.trace import views
 from claude_airlock.dashboard.trace.sections.commands import CommandQuery
 from claude_airlock.dashboard.trace.traces import Choice
 from claude_airlock.dashboard.trace.views import Section, TraceView
 from claude_airlock.events import Event, Kind, Who, Wrong
-from claude_airlock.recording.doors import Door
+from claude_airlock.projects import transcript_dir_name
+from claude_airlock.recording import started
+from claude_airlock.recording.api_calls import UNRECORDED, call_record
+from claude_airlock.recording.changes import change_event, note_change
+from claude_airlock.recording.doors import Door, note_use
 from claude_airlock.recording.net.connection import Went
 from claude_airlock.recording.net.egress_log import ProxyRequest
+from claude_airlock.report.records.api_events import call_event
+from claude_airlock.report.records.door_events import use_event
 from claude_airlock.report.records.net_events import name_container, proxy_event
 from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.transcripts.summary import Flagged, session_figures
@@ -33,10 +46,33 @@ OURS = ("ours", 38088, 300 * MB + 1)
 THEIRS = ("theirs", 39099, 3500 * MB + 1)
 
 
-def recorded(container: str, mark: str, port: int, memory: int) -> list[Event]:
-    """What the launcher recorded of the session of a container, an event
-    of each kind, some of them gone wrong, each naming its container and
-    tagged with it, as those of a trace of several sessions are."""
+def noted(container: str, mark: str) -> list[Event]:
+    """What the launcher noted of the session of a container as it ran,
+    made of its lines as a trace makes them: a signature the agent was
+    refused, a request to the model, that more of those were only
+    counted, and what a chat found changed."""
+    signature = {"did": "sign", "what": f"a commit of {mark}", "refused": True}
+    lines: list[tuple[Callable[[dict], Event | None], dict]] = [
+        (use_event, {"door": Door.SSH_AGENT.value, **signature}),
+        (call_event, {"model": f"{mark}-model", "answered": True, "sent": 10}),
+        (call_event, {UNRECORDED: 3}),
+        (change_event, {"what": f"a message of {mark}"}),
+    ]
+    made = [
+        event({"t": 19.0 + at, "session": container, **said})
+        for at, (event, said) in enumerate(lines)
+    ]
+    return [event for event in made if event is not None]
+
+
+def recorded(
+    container: str, mark: str, port: int, memory: int, after: float = 0.0
+) -> list[Event]:
+    """What the launcher recorded and noted of the session of a
+    container, an event of each kind, some of them gone wrong, each
+    naming its container and tagged with it, as those of a trace of
+    several sessions are. after: so many seconds later than the
+    conversation's own."""
 
     def of(when: float, kind: str, line: str, values: dict, bad: bool = False) -> Event:
         wrong = Wrong.THROUGHOUT if bad else Wrong.NO
@@ -63,12 +99,12 @@ def recorded(container: str, mark: str, port: int, memory: int) -> list[Event]:
         proxy_event(denied),
         of(17.0, Kind.LISTEN, "listen", {"address": "0.0.0.0", "port": port}),
         of(18.0, Kind.SECRET, f"{opened['path']}, OPENED", opened, bad=True),
-        of(19.0, Door.SSH_AGENT.value, f"asked for {mark}-key", {}, bad=True),
-        of(20.0, Kind.HEALTH, "mem", dict(used)),
+        *noted(container, mark),
+        of(30.0, Kind.HEALTH, "mem", dict(used)),
         of(50.0, Kind.HEALTH, "mem", dict(used)),
     ]
     name_container(events, container, True)
-    return events
+    return [dataclasses.replace(event, when=event.when + after) for event in events]
 
 
 # The conversation: a prompt, a call that ran while both sessions did the
@@ -102,12 +138,14 @@ def view_of(events: list[Event], own: frozenset[str] | None) -> TraceView:
     return views.made_view(Path("c.jsonl"), trace, 9.0, own=own)
 
 
-def beside(own: frozenset[str] | None = frozenset({OWN})) -> TraceView:
+def beside(
+    own: frozenset[str] | None = frozenset({OWN}), after: float = 0.0
+) -> TraceView:
     """The view of the conversation, its own session's record and the
-    other's in its trace."""
-    return view_of(
-        [*CONVERSATION, *recorded(OWN, *OURS), *recorded(OTHER, *THEIRS)], own
-    )
+    other's in its trace, the other's at the same time or so long
+    after."""
+    theirs = recorded(OTHER, *THEIRS, after=after)
+    return view_of([*CONVERSATION, *recorded(OWN, *OURS), *theirs], own)
 
 
 def marked(said: object, marks: tuple[str, int, int]) -> bool:
@@ -140,8 +178,8 @@ def test_no_part_of_a_view_says_another_sessions_record_as_its_own(
     assert not marked(said, THEIRS)
 
 
-def test_what_its_own_session_did_is_said_as_of_a_conversation_alone_in_its_time():
-    view = beside()
+def test_what_its_own_session_did_is_said_whatever_the_other_did_after():
+    view = beside(after=100.0)
     tally = view.summary()["tally"]
     assert sorted(one["name"] for one in tally["network"]["listed"]) == [
         "ours-denied.example",
@@ -153,6 +191,7 @@ def test_what_its_own_session_did_is_said_as_of_a_conversation_alone_in_its_time
     assert [at["most"] for at in tally["listening"]] == [
         [{"name": str(OURS[1]), "count": 1}]
     ]
+    # A signature it was refused, of the two both sessions were
     assert tally["doors"] == {"uses": {Door.SSH_AGENT.value: 1}, "denied": 1}
     assert tally["programs"] == [
         {"name": "claude", "count": 1},
@@ -163,14 +202,15 @@ def test_what_its_own_session_did_is_said_as_of_a_conversation_alone_in_its_time
     assert (health["samples"], health["at_once"]) == (2, 0)
     (turn,) = view.section(Section.TURNS)["turns"]
     hosts = ["ours.example", "ours-refused.example"]
-    assert (turn["connections"], turn["hosts"], turn["wrong"]) == (2, hosts, 5)
+    assert (turn["connections"], turn["hosts"], turn["wrong"]) == (2, hosts, 6)
+    # Claude worked until its own reply, not until the other's request
+    assert turn["took"] == 44.0
     timeline = view.section(Section.TIMELINE)
     assert [one["host"] for one in timeline["net"]] == [*hosts, "ours-denied.example"]
-    # No later than its own last event, whatever the other did after
+    # No later than its own last event
     assert timeline["end"] == 50.0
     troubles = view.section(Section.TROUBLES)["troubles"]
-    assert len(troubles) == view.summary()["troubles"]["events"] == 5
-    assert all(marked(one, OURS) for one in troubles)
+    assert len(troubles) == view.summary()["troubles"]["events"] == 6
 
 
 def test_the_other_session_is_named_with_how_much_of_it_was_left_out():
@@ -211,7 +251,7 @@ def test_the_events_and_the_commands_list_what_both_did():
     # Each of the other's starting with its container, as its trace has it
     theirs = [one for one in listed if one["lines"][0].startswith(f"[{OTHER}] ")]
     assert len(theirs) == len(recorded(OTHER, *THEIRS))
-    assert view.summary()["tally"]["wrong"] == 10
+    assert view.summary()["tally"]["wrong"] == 12
     _, commands = view.commands(CommandQuery(), 0, 100)
     assert [one["container"] for one in commands] == ["", OTHER, "", OTHER]
 
@@ -283,3 +323,50 @@ def test_the_health_of_sessions_one_after_another_is_one_series():
         THEIRS[2],
     ]
     assert (health["samples"], health["at_once"]) == (4, 0)
+
+
+class NotedTest(LauncherTest):
+    """With what the launchers of both sessions noted of them, read as a
+    trace reads it."""
+
+    @pytest.fixture(autouse=True)
+    def ticking(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Each note a second after the one before: a check notes them
+        faster than its clock ticks."""
+        ticks = itertools.count(state.stamp_now())
+        monkeypatch.setattr(state, "stamp_now", lambda: next(ticks))
+
+    def test_what_was_noted_of_the_other_session_is_none_of_the_conversations(self):
+        began = time.time()
+        noted_start(self, OWN)
+        noted_start(self, OTHER)
+        own = self.write_transcript("aaaa", prompts_at(began, began + 3600))
+        other = self.write_transcript("bbbb", prompts_at(began, began + 3600))
+        top = transcript_dir_name(str(self.project))
+        written = [f"{top}/{own.name}", f"{top}/{other.name}"]
+        # What the other session did, as its launcher notes it
+        note_use(self.host, OTHER, Door.SSH_AGENT, did="sign", refused=True)
+        requests = call_record(self.host)
+        requests.add(str(self.project), OTHER, model="m", answered=True, sent=10)
+        requests.add(str(self.project), OTHER, **{UNRECORDED: 3})
+        note_change(self.host, OTHER, "a message line mode does not know")
+        started.note_end(self.host, OTHER, written, 2)
+        started.note_end(self.host, OWN, written, 2)
+        view = views.made_trace(self.host, own).view
+        summary = view.summary()
+        # Its start and the four things noted of it
+        assert summary["others"]["sessions"] == [OTHER]
+        assert summary["others"]["counted"] == {"all": 1, "count": 5}
+        assert summary["tally"]["doors"] == {"uses": {}, "denied": 0}
+        assert summary["troubles"] == {"events": 0}
+        first = view.section(Section.TURNS)["turns"][0]
+        # Claude did nothing in it: not at work until the other's request
+        assert (first["took"], first["wrong"]) == (0.0, 0)
+        # Each line of the other's says whose it is, its start by its name
+        _, listed = view.events(Choice(not_who=frozenset({"user"})), 0, 100)
+        lines = [one["lines"][0] for one in listed]
+        assert [line.partition(" ")[0] for line in lines] == [
+            OWN,
+            OTHER,
+            *[f"[{OTHER}]"] * 4,
+        ]

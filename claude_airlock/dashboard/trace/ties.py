@@ -31,8 +31,8 @@ its time, each event of them naming the container it ran in, and two
 sessions side by side each number their processes from 1: a process is
 told by its container and its pid. Where the conversation's own
 containers are known (see tied), what ran in another is tied to none of
-its calls, nor is a connection made there. Every part of a view tells
-what is another session's by of_another."""
+its calls, nor is a connection made there (see of_another of
+report/records/owners.py, which every part of a view asks)."""
 
 from __future__ import annotations
 
@@ -46,6 +46,7 @@ from dataclasses import dataclass, field
 
 from ...events import Event, Kind, Stage, Who, connection_number, flat
 from ...report.brief import shortened
+from ...report.records.owners import container_of, of_another
 from ...report.stream import MOST_DURING, MOST_LOOKED_AT
 from ...report.transcripts.numbers import SUBAGENT_FIELD, agent_of
 
@@ -328,29 +329,6 @@ class _Tying:
 
 def _pid(value: object) -> int:
     return value if type(value) is int else -1
-
-
-def container_of(event: Event) -> str:
-    """The container an event of the record is of, as the record names
-    it, empty where it names none."""
-    named = event.fields.get("container")
-    return named if isinstance(named, str) else ""
-
-
-def of_another(event: Event, own: frozenset[str] | None) -> bool:
-    """Whether an event is of another session than the conversation's
-    own: one the launcher recorded in a container it names, which is none
-    of own (see own_containers of report/records/owners.py). Never where
-    own is not known, which takes every container's for its own, nor of
-    an event that names no container: what a transcript holds is the
-    conversation's, the lines of it the launcher could not read too."""
-    container = container_of(event)
-    return (
-        own is not None
-        and event.who is Who.SANDBOX
-        and container != ""
-        and container not in own
-    )
 
 
 def tied(events: Sequence[Event], own: frozenset[str] | None = None) -> Tied:

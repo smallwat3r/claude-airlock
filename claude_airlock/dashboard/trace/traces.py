@@ -15,7 +15,7 @@ of session_trace.py), for its view of it (see views.py):
     RecordTally of tally.py), and how it used its memory and CPU (see
     Tally). Of the record of its own sessions alone: what another
     session of its time did is among its events, and counted here in
-    nothing else (see of_another of ties.py).
+    nothing else (see of_another of report/records/owners.py).
   - The figures of its transcripts and what of them was flagged, as its
     header says them, each count with the events it counts flagged for
     it (see Flagging of summary.py), which a choice tells them by."""
@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from ...events import Event, Kind, Who, Wrong, flat
+from ...report.records.owners import container_of
 from ...report.records.predicates import part_of
 from ...report.records.reached import Place
 from ...report.records.tally import Listened, Opened, RecordTally
@@ -39,7 +40,6 @@ from ...report.unicode_known import known_lower
 from .alerts import listable_host
 from .destinations import Destination, add_told
 from .lists import counted_of, cut, largest, most_of, outside_first
-from .ties import container_of
 
 # Of each event, the lines kept and how long each is kept, as --trace
 # cuts one without --verbose
@@ -324,7 +324,7 @@ class Tally:
 
     def add(self, event: Event, another: bool = False) -> None:
         """One of the trace's events. another: of another session than
-        the conversation's own (see of_another of ties.py), which is
+        the conversation's own (see of_another of owners.py), which is
         counted among the events, where it is listed, and in nothing the
         record comes to."""
         self.whats[event.what] += 1

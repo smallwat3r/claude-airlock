@@ -16,10 +16,18 @@ from ...recording.api_calls import call_record
 from ...recording.changes import change_event, change_events, change_record
 from ...recording.doors import door_record
 from ...recording.notes import NewNotes, Notes
-from ...recording.started import start_event, start_events, start_record
+from ...recording.started import (
+    start_event,
+    start_events,
+    start_record,
+    stays_between,
+)
 from ...settings import Host
 from .api_events import call_event, call_events
 from .door_events import door_events, use_event
+from .net_events import name_container
+from .owners import container_of
+from .predicates import NOTED_OF_CLAUDE
 
 # Summary rows, each what it is about and what is said of it, and events
 type Noted = tuple[list[tuple[str, str]], list[Event]]
@@ -86,7 +94,8 @@ def noted_events(
     container. With a row for each record that does not tell all of what
     was noted over that time (see NoteKind.not_whole), or over noted_over
     where given: a trace reads what was noted of the sessions that ran
-    from start on, from when each began (see Recorded.lines_span)."""
+    from start on, from when each began (see Recorded.lines_span). Of
+    all of them, each says which it is of, see _name_on_their_lines."""
     rows: list[tuple[str, str]] = []
     events: list[Event] = []
     over = (start, end) if noted_over is None else noted_over
@@ -94,7 +103,26 @@ def noted_events(
         some_rows, some_events = kind.between(host, start, end, session)
         rows += some_rows + kind.not_whole(host, *over)
         events += some_events
+    if session is None:
+        _name_on_their_lines(host, start, end, events)
     return rows, events
+
+
+def _name_on_their_lines(
+    host: Host, start: float, end: float, events: list[Event]
+) -> None:
+    """Have what was noted of claude, a request to the model or what a
+    chat found changed, say on its line which container it is of, where
+    more than one session of the project ran between two times: a trace
+    has those of every session of its time, as it has the uses of the
+    doors, which door_events.py names so, and the rest of what the
+    launcher recorded (see name_container)."""
+    if len({stay.container for stay in stays_between(host, start, end)}) < 2:
+        return
+    for event in events:
+        container = container_of(event)
+        if event.kind in NOTED_OF_CLAUDE and container:
+            name_container([event], container, True)
 
 
 class NewlyNoted:
