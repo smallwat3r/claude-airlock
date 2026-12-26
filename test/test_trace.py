@@ -2786,27 +2786,6 @@ class DuringTest:
         for live in (False, True):
             assert any(10 * took(0.01, live) > took(apart, live) for _ in range(3))
 
-    def test_a_connection_is_held_against_the_calls_as_they_are_by_then(self):
-        # What is looked through for the calls running is kept from one
-        # connection to the next, and is another once a call is noted or
-        # all are let go of
-        timeline = Timeline()
-
-        def during(after: float) -> list[str]:
-            made = self.connected(after)
-            timeline.take(made)
-            return made.notes
-
-        timeline.take(self.issued(1, 0, live=True))
-        assert during(1) == during(2) == ["during: $ make 1"]
-        timeline.take(self.issued(2, 3, live=True))
-        assert during(4) == ["during: $ make 2 (+1 more)"]
-        over = {"tool": "Bash", "id": "t2", "stage": Stage.RESULT}
-        timeline.take(Event(self.THEN + 5, Who.CLAUDE, "bash", [], over, call=True))
-        assert during(6) == ["during: $ make 1"]
-        timeline.let_go()
-        assert during(7) == ["(no call running)"]
-
     def test_a_timeline_that_let_go_of_calls_is_as_one_that_held_none(self):
         # What goes on in another transcript is held against its calls
         # as a timeline of its own would hold it, however many calls the

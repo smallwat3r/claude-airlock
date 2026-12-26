@@ -137,9 +137,6 @@ class Timeline:
         self._next_look = 0.0
         self._left_kept = 0
         self._noted_since = 0
-        # The latest calls noted as _mark looks through them, none once
-        # one more is noted or some are let go of, see _latest_noted
-        self._latest: list[tuple[str, RunningCall]] | None = None
         # What the events are taken within, none for no bound, and how
         # many things on the network were not held against the calls
         # once its time was up
@@ -189,7 +186,6 @@ class Timeline:
         known."""
         self._calls.clear()
         self._kept = self._left_kept = self._noted_since = 0
-        self._latest = None
 
     def take(self, event: Event) -> None:
         """Note a tool call or its result, or mark an event of the
@@ -243,7 +239,6 @@ class Timeline:
         self._calls[call] = noted
         self._kept += 1
         self._noted_since += 1
-        self._latest = None
         self._forget()
 
     def _forget(self) -> None:
@@ -290,9 +285,17 @@ class Timeline:
             return
         container = event.fields.get("container")
         since = self._began.get(container, 0.0) if isinstance(container, str) else 0.0
+        latest_noted = itertools.islice(
+            (
+                (call, ran)
+                for call, noted in reversed(self._calls.items())
+                for ran in reversed(noted)
+            ),
+            MOST_LOOKED_AT,
+        )
         running = [
             (call, ran)
-            for call, ran in self._latest_noted()
+            for call, ran in latest_noted
             if since <= ran.started <= event.when <= ran.ended
         ]
         # In the order they were noted
@@ -314,20 +317,6 @@ class Timeline:
         if self._over_dated_back(event.when):
             event.notes.append(DURING_DATED_BACK)
             event.fields[DURING_DATED_BACK_FIELD] = True
-
-    def _latest_noted(self) -> list[tuple[str, RunningCall]]:
-        """The latest MOST_LOOKED_AT calls noted, the latest first, each
-        with its id: listed once for all that is marked until one more
-        is noted or some are let go of. A session can make any number of
-        connections between two calls, and each is held against these."""
-        if self._latest is None:
-            noted = (
-                (call, ran)
-                for call, of_id in reversed(self._calls.items())
-                for ran in reversed(of_id)
-            )
-            self._latest = list(itertools.islice(noted, MOST_LOOKED_AT))
-        return self._latest
 
 
 def _made_during_calls(event: Event) -> bool:
