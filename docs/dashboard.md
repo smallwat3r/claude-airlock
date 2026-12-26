@@ -180,12 +180,7 @@ The other tabs:
   red. Point at one for its command line, click it to list it and what
   it started, drag across to zoom in. Below the tree, the list: each
   command with why Claude ran it, how it ended, how long it took and
-  where it connected. Programs of another session of the project that
-  ran at the same time are listed too, each starting with its
-  container (`[claude-api-2]`), and are not put under this
-  conversation's calls. While the sessions still run, the tab cannot
-  tell which is this conversation's, so every program starts with its
-  container. Git and `gh` commands worth a look are flagged:
+  where it connected. Git and `gh` commands worth a look are flagged:
   those that send something out (`is:out`), rewrite history or throw
   work away (`is:rewrite`), or change what is trusted (`is:trust`). The
   flags go by the command line alone, so an alias is not followed.
@@ -241,6 +236,15 @@ What went wrong is marked by colour: red for a failure or a command
 that throws work away, orange for something flagged that stopped
 nothing, and amber for a command that sends something out or a file
 written outside the project.
+
+When another session of the project ran at the same time, what it did
+is listed in this conversation's events and commands too, each line
+starting with its container (`[claude-api-2]`), and its programs are
+not put under this conversation's calls. No other tab counts it, and a
+line above the tabs names the other session. While the sessions still
+run, the dashboard cannot tell which one is this conversation's: the
+tabs count both, every program starts with its container, and health is
+not drawn.
 
 A conversation that is still being written follows its session: calls,
 files and programs show a second or two after they happen, the timeline
