@@ -268,7 +268,7 @@ function FilesTab({ slug, id, trace, opened }) {
 
 /**
  * The health of a running session whose trace draws none, as the stream
- * says it of the one that names the conversation (see useHealth), its
+ * says it of the one that runs alone in its project (see useHealth), its
  * time running on to now while followed (tail)
  * @param {{ id: string, points: readonly HealthPoint[], tail: boolean }} props
  */
@@ -648,7 +648,7 @@ function LiveBar({ trace, problem, tagged, following, onFollow, onRefresh }) {
   const asItRuns = [
     ...(filtered ? ["requests through the egress proxy"] : []),
     ...(records(run, "processes") ? ["programs"] : []),
-    // Of the one session that names it alone, see useHealth
+    // Of the one session of its project that runs, see useHealth
     ...(loneRunOf(trace.id) ? ["health"] : []),
   ];
   const later = filtered ? "the rest" : "its connections";

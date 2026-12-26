@@ -342,6 +342,7 @@ function runningSaid(ids, points) {
   store.runs.value = /** @type {never} */ ({
     runs: ids.map((id) => ({
       id,
+      project: { slug: "p" },
       status: "running",
       conversation: { id: "c" },
       started: { recorded: ["processes"] },
@@ -350,7 +351,7 @@ function runningSaid(ids, points) {
   });
 }
 
-test("live, the health tab draws the stream's readings of the one session that names it", () => {
+test("live, the health tab draws the stream's readings of the one session of its project that runs", () => {
   const points = [point(10, 300 * 2 ** 20)];
   const LIVE = "1 sample, the latest the dashboard followed, the whole of its health shows";
   try {
@@ -372,6 +373,15 @@ test("live, the health tab draws the stream's readings of the one session that n
     const unread = healthSaid({}, true);
     assert.ok(unread.drawn.startsWith("the health shows once the session is over"));
     assert.deepEqual(unread.card, { count: null, detail: "once over" });
+    // One names it alone next to another session of its project, on a
+    // conversation of its own: it may be that one's, after /clear
+    runningSaid(["r2"], points);
+    const runs = /** @type {never[]} */ (store.runs.value?.runs ?? []);
+    const other = { ...runs[0], id: "r1", conversation: { id: "d" } };
+    store.runs.value = /** @type {never} */ ({ runs: [...runs, other] });
+    const beside = healthSaid({ at_once: true }, true);
+    assert.equal(beside.drawn, AT_ONCE);
+    assert.deepEqual(beside.card, { count: null, detail: "not drawn" });
   } finally {
     store.runs.value = null;
   }

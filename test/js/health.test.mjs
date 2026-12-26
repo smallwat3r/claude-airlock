@@ -127,10 +127,23 @@ const point = (t) => ({ t, memory: 1, cpu: 1 });
 function streamSays(times, latest = "", beside = []) {
   const runs = [times, ...beside].map((sampled, at) => ({
     id: `r${at}`,
+    project: { slug: "p" },
     status: "running",
     conversation: { id: "c" },
     live: { health: sampled.map(point), latest },
   }));
+  store.runs.value = /** @type {never} */ ({ runs });
+}
+
+/**
+ * The stream as it is, and with it a session of that project, in that
+ * state, that names another conversation
+ * @param {string} project
+ * @param {string} status
+ */
+function withAnother(project, status) {
+  const another = { id: "other", project: { slug: project }, status, conversation: { id: "d" } };
+  const runs = [another, .../** @type {never[]} */ (store.runs.value?.runs ?? [])];
   store.runs.value = /** @type {never} */ ({ runs });
 }
 
@@ -173,6 +186,21 @@ test("while several sessions that run name it, a conversation's health takes not
   // The other over, the one that names it alone is its own
   streamSays([10, 20, 30]);
   await until(() => page.root.textContent === "10,20,30", "the one session's samples");
+});
+
+test("next to another session of its project that runs, a conversation's health takes nothing of the stream", async () => {
+  // A session names the first transcript written in its time, which
+  // next to another is not always one it wrote: after /clear in the
+  // first, the second names the first's conversation, alone
+  streamSays([25, 35]);
+  withAnother("p", "running");
+  render(h(Health, { follow: true }), page.root);
+  assert.equal(page.root.textContent, "10,20");
+  // Not next to one that is over, nor to one of another project
+  streamSays([25, 35]);
+  withAnother("p", "over");
+  withAnother("q", "running");
+  await until(() => page.root.textContent === "10,20,25,35", "the one session's samples");
 });
 
 test("of sessions that ran at once before, the one that runs alone now is drawn as the stream says", () => {

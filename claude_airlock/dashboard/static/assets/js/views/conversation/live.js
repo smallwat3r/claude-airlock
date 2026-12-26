@@ -17,33 +17,33 @@ import { NO_POINTS, useChartPoints } from "../parts.js";
 export const ONCE_OVER = "once the session is over";
 
 /**
- * The running sessions that name a conversation for their own, as the
- * stream last said them: more than one where sessions of its project run
- * side by side, each written in the time of the other's conversation too
- * @param {string} id
- */
-const running = (id) =>
-  (store.runs.value?.runs ?? []).filter(
-    (run) => run.status === "running" && run.conversation?.id === id,
-  );
-
-/**
  * The running session a conversation is the own conversation of, as the
- * stream last said it: the first of those that name it
+ * stream last said it: the first that names it. A session names the
+ * first transcript written in its time, which next to another session is
+ * not always one it wrote
  * @param {string} id
  */
-export const runningOf = (id) => running(id)[0] ?? null;
+export function runningOf(id) {
+  return (
+    store.runs.value?.runs.find((run) => run.status === "running" && run.conversation?.id === id) ??
+    null
+  );
+}
 
 /**
- * The running session that alone names a conversation for its own, none
- * where several do: which of them is its own is not known while they
- * run, and what the stream says of one is not drawn as the
- * conversation's
+ * The running session that names a conversation for its own while no
+ * other session of its project runs, none next to one: which of them
+ * wrote it is not known while they run (see runningOf), and what the
+ * stream says of one is not drawn as the conversation's
  * @param {string} id
  */
 export function loneRunOf(id) {
-  const naming = running(id);
-  return naming.length === 1 ? naming[0] : null;
+  const run = runningOf(id);
+  const beside = (store.runs.value?.runs ?? []).some(
+    (other) =>
+      other !== run && other.status === "running" && other.project.slug === run?.project.slug,
+  );
+  return beside ? null : run;
 }
 
 /**
@@ -94,8 +94,8 @@ export function healthOn(traced, streamed) {
  * follows it (follow). Not followed, what the stream said stays, for the
  * page to hold still. Drawn again as the stream says a newer sample, not
  * as it says anything else of the session. Nothing of the stream while
- * several sessions that run name it (see loneRunOf), whatever its trace
- * said of sessions at once when it was last read.
+ * another session of its project runs (see loneRunOf), whatever its
+ * trace said of sessions at once when it was last read.
  * @param {TraceRead} trace
  * @param {boolean} follow
  */

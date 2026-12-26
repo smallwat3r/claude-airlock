@@ -285,8 +285,8 @@ export function tabCards(trace, live, health = trace.tally.health.points) {
             : (read ?? fetched ?? "none written"),
         },
     // What ended for want of memory first, whether or not its readings
-    // are drawn. Live where the stream's are, of the one session that
-    // names it, before what its trace has of sessions at once
+    // are drawn. Live where the stream's are, of the one session of its
+    // project that runs, before what its trace has of sessions at once
     health: tally.health.out_of_memory
       ? { detail: "out of memory", tone: "critical" }
       : tally.health.samples
