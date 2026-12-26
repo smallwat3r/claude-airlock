@@ -94,6 +94,7 @@ from ..recording.records import (
 from ..recording.started import Start, running_stay, stays_between
 from ..recording.transcripts.copies import copy_path, copy_rank
 from ..settings import Host
+from ..state import stamped
 from .digest import known_destinations
 from .layout import Layout, event_json
 from .records.net_events import (
@@ -1033,8 +1034,13 @@ class NetworkFollower:
                 # when it ends
                 known = known_destinations(self._host)
                 tail = CaptureTail(sidecar, self._verbose, known, numbers=self._numbers)
+                # Its own start alone, one noted since its capture was
+                # started, which a launch starts first. After a launcher
+                # was killed the session before is the one of the name
+                # that runs, by the record, until this one's start is
+                # noted: this capture is none of that one's
                 stay = running_stay(self._host, tail.session)
-                if stay is not None:
+                if stay is not None and stay.start >= stamped(started):
                     _as_started(tail, stay.filtered, stay.model_hosts)
                 self._captures[(sidecar, started)] = tail
                 # No call from before it was started runs in it

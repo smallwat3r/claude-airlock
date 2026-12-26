@@ -1327,6 +1327,35 @@ class FollowNetworkTest(LauncherTest):
             assert (tail.filtered, tail.places.hosts) == (filtered, frozenset())
             note_end(self.host, "claude-proj")
 
+    def test_the_start_of_a_session_never_over_is_not_told_to_the_next_capture(self):
+        # A launcher was killed: its session is never noted over, and is
+        # the one of its container's name that runs, by the record, until
+        # the next start is noted, which is after the next capture is
+        # started. A capture followed in that time is not told the start
+        # of the session before, started another way, and is told its
+        # own as it is noted
+        gateway = "llm-gw.corp.test"
+        for filtered in (True, False):
+            killed = Start.of(
+                Settings(net_filter=not filtered), DOCKERS_OWN, "", [], ssh_agent=False
+            )
+            note_start(self.host, "claude-proj", killed.with_model_hosts(["old.test"]))
+            # A note is of the thousandth of a second it was added in
+            time.sleep(0.002)
+            network = follow.Follower(self.host, verbose=False).network
+            name = capture_module.CaptureSidecar.name_for("claude-proj")
+            network._follow_captures([(name, time.time())], follow.Round())
+            (tail,) = network._captures.values()
+            assert (tail.filtered, tail.places.hosts) == (False, frozenset())
+            time.sleep(0.002)
+            own = Start.of(
+                Settings(net_filter=filtered), DOCKERS_OWN, "", [], ssh_agent=False
+            )
+            note_start(self.host, "claude-proj", own.with_model_hosts([gateway]))
+            network.poll_notes(follow.Round())
+            assert (tail.filtered, tail.places.hosts) == (filtered, {gateway})
+            note_end(self.host, "claude-proj")
+
     def test_a_start_noted_is_told_to_its_capture_ahead_of_the_read(self):
         # A start is noted once the capture of its session is started, and
         # before anything of the session is in it: the capture is told of
