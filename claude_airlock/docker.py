@@ -901,36 +901,34 @@ def bind(source: str, target: str, origin: Origin, options: str = "") -> Mount:
 
 def hiding(path: str) -> Mount:
     """Nothing mounted over a file, read-only: it reads as empty in the
-    container. A path with a colon is mounted the long way, see
-    _long_mount_arg: a session can make a file of such a name, and one
-    that could not be hidden would have every later launch refuse to
-    start."""
-    if volume_takes(path):
-        return bind("/dev/null", path, Origin.HIDES, "ro")
-    _refuse_line_break(path)
-    return Mount("/dev/null", path, Origin.HIDES, read_only=True, long=True)
+    container. A path with a colon the long way, see _over."""
+    return _over("/dev/null", path, Origin.HIDES, "ro")
 
 
 def covering(empty: str, path: str) -> Mount:
     """An empty directory mounted over one, read-only: it holds nothing
-    in the container. A path with a colon the long way, as hiding and
-    for the same reason."""
-    if volume_takes(path):
-        return bind(empty, path, Origin.COVERS, "ro,z")
-    _refuse_line_break(path)
-    return Mount(empty, path, Origin.COVERS, read_only=True, long=True)
+    in the container. A path with a colon the long way, see _over."""
+    return _over(empty, path, Origin.COVERS, "ro,z")
 
 
 def standing_in(empty: str, path: str) -> Mount:
     """An empty file or directory of the launcher's own mounted over a
     path, read-only, in the place of what a session is not given there
     (see stand_in of sandbox/mounts/home.py). A path with a colon the
-    long way, as hiding and for the same reason: a session can have
-    written the name of what stands there."""
+    long way, see _over."""
+    return _over(empty, path, Origin.LAUNCHER, "ro,z")
+
+
+def _over(source: str, path: str, origin: Origin, options: str) -> Mount:
+    """Something that says nothing mounted over a path, read-only, as
+    the options have it. A path with a colon is mounted the long way,
+    see _long_mount_arg: a session can make a file of such a name, or
+    write the name of what stands in for one, and a path that could not
+    be mounted over would have every later launch refuse to start."""
     if volume_takes(path):
-        return bind(empty, path, Origin.LAUNCHER, "ro,z")
+        return bind(source, path, origin, options)
     _refuse_line_break(path)
-    return Mount(empty, path, Origin.LAUNCHER, read_only=True, long=True)
+    return Mount(source, path, origin, read_only=True, long=True)
 
 
 def holding(path: str, source: str = "") -> Mount:
