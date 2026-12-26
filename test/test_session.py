@@ -2189,6 +2189,24 @@ class ImportNamesTest(LauncherTest):
         half = held(4000)
         assert held(8000) < 3 * half
 
+    def test_a_hundred_names_are_taken_for_a_place_and_no_more(self):
+        # However many a session wrote into what CLAUDE.md imports
+        names = [f"n{number}.md" for number in range(120)]
+        assert self.imported(*names).stand_ins == names[:100]
+
+    def test_a_name_with_no_place_to_have_does_not_count_towards_the_hundred(self):
+        # One that is nothing to a session, and one that is passed over
+        nothing = [f"a\0{number}.md" for number in range(60)]
+        too_long = [f"{'n' * LONGEST}{number}.md" for number in range(60)]
+        names = [f"n{number}.md" for number in range(100)]
+        assert self.imported(*nothing, *too_long, *names).stand_ins == names
+
+    def test_a_name_under_the_place_of_another_counts_towards_the_hundred(self):
+        # Taken for a place before it is held against the others: the
+        # names bound what is compared, not the places they are given
+        under = [f"top.md/n{number}.md" for number in range(99)]
+        assert self.imported("top.md", *under, "after.md").stand_ins == ["top.md"]
+
 
 class SharedProxyTest(LauncherTest):
     NAME = "claude-airlock-test-proxy"
