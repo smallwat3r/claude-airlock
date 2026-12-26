@@ -70,9 +70,10 @@ class Budget:
         # Set from a handler of a signal, which may come between any two
         # lines of the work: an assignment, read at the next take
         self._stopped = False
-        # The budget this one is a part of, see short_of and by_time:
-        # none for one that is not
+        # Of a part, see _part: the budget it is stopped with, and the
+        # one that takes what it takes too, which a part by time has not
         self._whole: Budget | None = None
+        self._taken_of: Budget | None = None
 
     @property
     def spent(self) -> Spent | None:
@@ -91,7 +92,8 @@ class Budget:
         steps, before it is done. Whether it is within the budget, and is
         to be done: not once the budget is spent, nor when this piece
         would spend it, which is then left out with all that comes after
-        it. What a part takes, its whole takes too."""
+        it. What a part that stops short of its whole takes (see
+        short_of), the whole takes too."""
         if self.spent is not None:
             return False
         if self.most_bytes is not None and self._bytes + size > self.most_bytes:
@@ -100,8 +102,9 @@ class Budget:
         if self.most_steps is not None and self._steps + steps > self.most_steps:
             self._spent = Spent.STEPS
             return False
-        if self._whole is not None and not self._whole.take(size=size, steps=steps):
-            self._spent = self._whole.spent
+        whole = self._taken_of
+        if whole is not None and not whole.take(size=size, steps=steps):
+            self._spent = whole.spent
             return False
         self._bytes += size
         self._steps += steps
@@ -117,14 +120,8 @@ class Budget:
         same deadline as this one, and stopped with it."""
         left = self.bytes_left()
         steps = None if self.most_steps is None else self.most_steps - self._steps
-        part = Budget(
-            self.seconds,
-            most_bytes=None if left is None else max(0, left - kept),
-            most_steps=steps,
-            clock=self._clock,
-        )
-        part._deadline = self._deadline
-        part._whole = self
+        part = self._part(None if left is None else max(0, left - kept), steps)
+        part._taken_of = self
         return part
 
     def by_time(self) -> Budget:
@@ -132,7 +129,17 @@ class Budget:
         or steps, and is to stop all the same once its time is up: past
         the same deadline as this one and stopped with it, whatever of
         this one the work before has spent."""
-        part = Budget(self.seconds, clock=self._clock)
+        return self._part(None, None)
+
+    def _part(self, most_bytes: int | None, most_steps: int | None) -> Budget:
+        """A budget of so many bytes and steps, past the same deadline as
+        this one and stopped with it."""
+        part = Budget(
+            self.seconds,
+            most_bytes=most_bytes,
+            most_steps=most_steps,
+            clock=self._clock,
+        )
         part._deadline = self._deadline
         part._whole = self
         return part

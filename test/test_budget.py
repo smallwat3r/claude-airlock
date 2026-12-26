@@ -136,8 +136,10 @@ class PartTest:
         budget = Budget(30, most_bytes=10, most_steps=1, clock=clock)
         assert not budget.take(size=11)
         part = budget.by_time()
-        assert part.spent is None
+        # Not by what its whole took, nor by what is asked of it
+        assert part.take(size=11, steps=2)
         clock.now += 30
+        assert not part.take()
         assert part.spent is Spent.TIME
         assert part.said() == "past its limit of 30 seconds"
         stopped = Budget(30, most_bytes=10, clock=clock)
