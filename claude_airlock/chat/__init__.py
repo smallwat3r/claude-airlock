@@ -44,4 +44,4 @@ from .pipe import CHAT_ARGS
 from .status import Sandbox
 from .talk import Chosen, chat
 
-__all__ = ["CHAT_ARGS", "Handover", "Sandbox", "chat"]
+__all__ = ["CHAT_ARGS", "Chosen", "Handover", "Sandbox", "chat"]
