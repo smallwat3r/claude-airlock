@@ -625,11 +625,11 @@ class AskingTest:
             {**REMOVAL, "classifier_approvable": True},
             {**REMOVAL, "classifier_approvable": None},
             {**REMOVAL, "requires_user_interaction": True},
+            {**REMOVAL, "tool_name": "mcp__files__remove"},
+            {**REMOVAL, "tool_name": ["Bash"]},
             # Or whatever a later Claude Code says it asks for, even unset
             {**REMOVAL, "policy_asked": True},
             {**REMOVAL, "matched_ask_rule": None},
-            {**REMOVAL, "tool_name": "mcp__files__remove"},
-            {**REMOVAL, "tool_name": ["Bash"]},
         ):
             assert an_asker(removals=True).puts(other), other
 
