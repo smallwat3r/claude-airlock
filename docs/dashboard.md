@@ -241,10 +241,11 @@ When another session of the project ran at the same time, what it did
 is listed in this conversation's events and commands too, each line
 starting with its container (`[claude-api-2]`), and its programs are
 not put under this conversation's calls. No other tab counts it, and a
-line above the tabs names the other session. While the sessions still
-run, the dashboard cannot tell which one is this conversation's: the
-tabs count both, every program starts with its container, and health is
-not drawn.
+line above the tabs names the other session. Where the dashboard cannot
+tell which session is this conversation's, as while one of them still
+runs or after `/clear`, that line says so instead: the tabs count both,
+every program starts with its container, and the health of sessions
+that ran at once is not drawn.
 
 A conversation that is still being written follows its session: calls,
 files and programs show a second or two after they happen, the timeline
