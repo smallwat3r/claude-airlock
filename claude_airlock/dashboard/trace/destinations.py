@@ -285,18 +285,15 @@ class Destination:
         then those not answered, then by what was carried and how often."""
         return (self.denied, self.failed, self.bytes_out + self.bytes_in, self.count)
 
-    def drawn(self, span: tuple[float | None, float | None] | None) -> dict | None:
+    def drawn(self, span: tuple[float, float] | None) -> dict | None:
         """What it carried over a span, as drawn, see Traffic.drawn: none
         without a span, or of a place it is not kept of."""
         if span is None or self.traffic is None:
             return None
-        start, end = span
-        if start is None or end is None:
-            return None
-        drawn = self.traffic.drawn(start, end)
+        drawn = self.traffic.drawn(*span)
         return drawn.said() if drawn is not None else None
 
-    def said(self, span: tuple[float | None, float | None] | None = None) -> dict:
+    def said(self, span: tuple[float, float] | None = None) -> dict:
         """What it is, and what it carried over a span, of a trace from
         the first of the conversation's own events to the last (see
         Tally.own of traces.py), as drawn."""

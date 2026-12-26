@@ -996,5 +996,7 @@ def _spent(budget: Budget) -> Spent | None:
     then what else spent it. The events of a trace are put in order
     within its time alone (see placed_in_order of session_trace.py), so
     the clock cuts one whose captures spent its bytes too, and the view
-    is to say so: none the clock cut is kept, see TraceView.cut_by_time."""
+    is to say so: none the clock cut is kept, see TraceView.cut_by_time.
+    Its time says a stop before the clock, and a view stopped would be
+    kept: nothing stops this budget, the dashboard has no Ctrl-C."""
     return budget.by_time().spent or budget.spent

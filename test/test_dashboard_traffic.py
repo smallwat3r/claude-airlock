@@ -142,9 +142,9 @@ def test_a_trace_s_places_say_their_traffic_over_its_span():
     assert said["traffic"]["levels"][0] == TRAFFIC.levels
     assert said["traffic"]["levels"][-1] == 1
     assert said["traffic"]["most"] == 1000
-    # Without a span, as an older trace says it, and not kept
+    # Without a span, of a trace with no event of the conversation's
+    # own, and not kept
     assert place.said()["traffic"] is None
-    assert place.said((None, None))["traffic"] is None
     untimed: dict = {}
     add_told(untimed, connection(START, 100, 900), timed=False)
     (kept,) = untimed.values()
