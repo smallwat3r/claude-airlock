@@ -252,6 +252,20 @@ def test_what_its_own_session_did_is_said_whatever_the_other_did_after():
     assert len(troubles) == view.summary()["troubles"]["events"] == 6
 
 
+def test_what_was_noted_of_its_session_after_it_is_not_claude_at_work_in_it():
+    # Its session went on to its next conversation, as after /clear: the
+    # requests to the model noted of it then, and what a chat found
+    # changed, are its record's, in no turn of this one
+    later = [
+        dataclasses.replace(event, when=event.when + 3000.0)
+        for event in noted(OWN, "ours")
+    ]
+    own = frozenset({OWN})
+    view = view_of([*CONVERSATION, *recorded(OWN, *OURS), *later], own)
+    (turn,) = view.section(Section.TURNS)["turns"]
+    assert (turn["took"], turn["model"]) == (44.0, 14.0)
+
+
 def test_the_other_session_is_named_with_how_much_of_it_was_left_out():
     theirs = recorded(OTHER, *THEIRS)
     said = beside().summary()["others"]

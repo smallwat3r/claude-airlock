@@ -5,7 +5,10 @@ two sessions side by side each number their processes from 1: what ran in
 the other is not what the conversation's calls ran (see ties.py of the
 dashboard). Whose an event of the record is, is said here once (see
 of_another), by the container the launcher noted or recorded it in (see
-container_of).
+container_of). A request to the model is its session's as the rest of
+what was noted of it, whichever conversation it says it is of: that is
+the session's to write, and its line says it (see place_calls of
+api_events.py).
 
 As the launchers noted when each session was over (see note_end of
 started.py): of the transcripts a session's launcher saw written, the

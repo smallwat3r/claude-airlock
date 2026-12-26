@@ -24,7 +24,7 @@ import math
 from dataclasses import dataclass, field
 
 from ....events import Event, Kind, Stage, Who, Wrong
-from ....report.records.predicates import opens_connection
+from ....report.records.predicates import of_the_record, opens_connection
 from ....report.transcripts.calls import file_path
 from ....report.transcripts.entries import INPUT_TOKENS
 from ....report.transcripts.numbers import SUBAGENT_FIELD, agent_of
@@ -130,7 +130,10 @@ class Turn:
     def add(self, place: int, event: Event) -> None:
         """One of its events, at its place in the trace."""
         self.wrong += event.wrong > Wrong.NO
-        if event.who is Who.SANDBOX:
+        if of_the_record(event):
+            # Not Claude at work in the turn, what the launcher noted of
+            # claude either: a request to the model is its session's,
+            # which may be on its next conversation by then
             self._recorded(event)
             return
         values = event.fields
