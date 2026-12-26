@@ -961,7 +961,11 @@ def searches_made(entries: list[dict]) -> Iterator[tuple[str, str, str | None]]:
         name = block.get("name")
         given = call_input(block)
         pattern = given.get("pattern")
-        if name not in SEARCH_TOOLS or not isinstance(pattern, str):
+        # A name is the session's to write, and one that is no text is no
+        # tool of Claude Code's
+        if not isinstance(name, str) or name not in SEARCH_TOOLS:
+            continue
+        if not isinstance(pattern, str):
             continue
         path = given.get("path")
         where = path if isinstance(path, str) else ""

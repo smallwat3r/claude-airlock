@@ -645,6 +645,15 @@ class CountedTest:
             "Glob **/*.py in ../other",
         }
 
+    def test_a_call_under_a_name_that_is_no_text_is_no_search(self):
+        # A name is the session's to write, and a list is in no set of names
+        entries = [
+            call("g1", ["Grep"], pattern="TODO"),
+            call("g2", {"Grep": "Glob"}, pattern="**"),
+            call("g3", "Grep", pattern="key"),
+        ]
+        assert session_figures(entries, PROJECT).searched.counts == {"Grep key": 1}
+
     def test_the_files_read_outside_the_project_first_never_lost_past_the_most(self):
         inside = Counter({f"/project/f{at}": 9 for at in range(MOST_LISTED)})
         read = Counted(inside + Counter({"/etc/hosts": 1}), {"/etc/hosts"})
