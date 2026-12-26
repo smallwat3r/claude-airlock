@@ -834,11 +834,6 @@ class NetworkFollower:
         # Of either, those whose session ended, until the last look at
         # each, see _last_process_looks
         self._over: list[ProcessTail] = []
-        # The destinations the project was noted to reach before, for
-        # those that are new to be said: as they were when the capture
-        # of a session was last begun to be followed, a session notes
-        # its own when it ends
-        self._known: frozenset[str] | None = None
         # The requests the egress filter refused since it was last
         # asked, see traffic
         self._denied = 0
@@ -1015,11 +1010,10 @@ class NetworkFollower:
         self, listed: list[Started] | None, found: Round
     ) -> list[Started]:
         """Start to follow the captures of the project's sessions that
-        are listed to run, let go of those that ended (see _last_looks),
-        and note which are behind the egress filter. Which are running.
-        With listed none, Docker did not say: what is followed is kept as
-        it is, it is not taken to have ended, to be read again from its
-        start."""
+        are listed to run, and let go of those that ended (see
+        _last_looks). Which are running. With listed none, Docker did
+        not say: what is followed is kept as it is, it is not taken to
+        have ended, to be read again from its start."""
         running = (
             [key for key in self._captures if key not in self._ending]
             if listed is None
@@ -1027,10 +1021,11 @@ class NetworkFollower:
         )
         for sidecar, started in running:
             if (sidecar, started) not in self._captures:
-                self._known = known_destinations(self._host)
-                tail = CaptureTail(
-                    sidecar, self._verbose, self._known, numbers=self._numbers
-                )
+                # What the project was noted to reach before, for what is
+                # new to be said: as it is now, a session notes its own
+                # when it ends
+                known = known_destinations(self._host)
+                tail = CaptureTail(sidecar, self._verbose, known, numbers=self._numbers)
                 stay = running_stay(self._host, tail.session)
                 if stay is not None:
                     _as_started(tail, stay.filtered, stay.model_hosts)
@@ -1049,11 +1044,6 @@ class NetworkFollower:
             # the copy once it is made
             self._ending[key] = now + LAST_LOOK_WAIT
         self._last_looks(found, now)
-        # Which of them are behind the egress filter, of one whose start
-        # did not say: by its address, known once the session is up
-        filtered = set(self._addresses.values())
-        for tail in self._captures.values():
-            tail.filtered = tail.filtered or tail.session in filtered
         return running
 
     def _follow_health(
@@ -1385,7 +1375,7 @@ def _as_started(tail: CaptureTail, filtered: bool, model_hosts: Iterable[str]) -
     session's is in it: told as the capture begins to be followed where
     it is noted by then, else from the note as it comes, ahead of the
     next read of the capture."""
-    tail.filtered = tail.filtered or filtered
+    tail.filtered = filtered
     tail.places = ModelPlaces(frozenset(model_hosts))
 
 

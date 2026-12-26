@@ -2162,22 +2162,17 @@ class CaptureTailTest:
                 follow.NetworkFollower, "_health_sources", return_value={}
             ),
             mock.patch.object(
-                follow.NetworkFollower, "_filtered_addresses"
-            ) as addresses,
+                follow.NetworkFollower, "_filtered_addresses", return_value={}
+            ),
             mock.patch.object(follow, "known_destinations", side_effect=known),
             mock.patch.object(follow, "running_stay", return_value=None),
             mock.patch.object(follow, "read_traced_sessions", return_value=[]),
         ):
-            # The capture of a session is up before the session is
-            addresses.return_value = {}
             follower.network.look(follow.Round(), first=True)
             (tail,) = follower.network._captures.values()
-            assert (tail.filtered, tail.new.known) == (False, known[0])
-            addresses.return_value = {"172.20.0.5": "claude-proj"}
-            follower.network.look(follow.Round(), first=False)
-            assert tail.filtered
-            # And what the project is known to reach is as the session
-            # before left it
+            assert tail.new.known == known[0]
+            # What the project is known to reach is as the session before
+            # left it
             sidecar[0] = ("claude-proj.capture", 9.0)
             follower.network.look(follow.Round(), first=False)
             later = follower.network._captures[sidecar[0]]
