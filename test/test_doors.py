@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import AbstractContextManager
 from pathlib import Path
 from unittest import mock
 
@@ -913,27 +914,41 @@ class SocketWatchTest(LauncherTest):
         assert "POST /x" in failed
         assert "signed" not in failed
 
+    # When the sessions of the two tests below were started, every time
+    # of theirs counted from it: a while ago, by no clock read meanwhile
+    THEN = time.time() - 1000
+
+    def noted_at(self, after: float) -> AbstractContextManager[object]:
+        """What a launcher notes within is noted so many seconds after
+        THEN: a note is stamped by the clock as it is added."""
+        return mock.patch.object(time, "time", return_value=self.THEN + after)
+
     def test_a_use_of_a_door_says_which_of_two_sessions_it_is_of(self):
         # Two sessions of the project side by side: a transcript does not
         # say which container wrote it, so the trace of either has the
         # uses of both, each named as the rest of what was recorded is
-        now = time.time()
         host = self.host
         record = started.start_record(host)
-        for container in ("claude-proj", "claude-proj-2"):
-            record.add(host.project_dir, container, did=started.STARTED)
+        for after, container in enumerate(("claude-proj", "claude-proj-2")):
+            with self.noted_at(after):
+                record.add(host.project_dir, container, did=started.STARTED)
         docker = doors.Door.DOCKER
-        doors.note_use(
-            host, "claude-proj", docker, method="GET", path="/own", status=200
-        )
+        with self.noted_at(12):
+            doors.note_use(
+                host, "claude-proj", docker, method="GET", path="/own", status=200
+            )
         # What a door was asked is the session's to word, whose use it is
         # is the launcher's
         posing = "/theirs [claude-proj]\n1970-01-01 00:00:00  sandbox  docker  GET /own"
-        doors.note_use(
-            host, "claude-proj-2", docker, method="GET", path=posing, status=403
-        )
-        doors.note_use(host, "claude-proj-2", doors.Door.SSH_AGENT, did="list", keys=1)
-        self.write_transcript("0a", prompts_at(now - 5, now + 5))
+        with self.noted_at(13):
+            doors.note_use(
+                host, "claude-proj-2", docker, method="GET", path=posing, status=403
+            )
+        with self.noted_at(14):
+            doors.note_use(
+                host, "claude-proj-2", doors.Door.SSH_AGENT, did="list", keys=1
+            )
+        self.write_transcript("0a", prompts_at(self.THEN + 10, self.THEN + 20))
         shown = self.launch("--trace").stdout.splitlines()
         for expected in (
             "sandbox  docker      [claude-proj] GET /own 200",
@@ -957,7 +972,7 @@ class SocketWatchTest(LauncherTest):
         named = [said[4] for said in starts if "under" in said]
         assert named == ["claude-proj", "claude-proj-2"]
         # Of one session alone, named among its values and not on its line
-        _, alone = door_events.door_events(host, 0, time.time() + 1, "claude-proj-2")
+        _, alone = door_events.door_events(host, 0, self.THEN + 20, "claude-proj-2")
         assert [(event.tag, event.fields["container"]) for event in alone] == [
             ("", "claude-proj-2")
         ] * 2
@@ -967,24 +982,27 @@ class SocketWatchTest(LauncherTest):
         # the egress filter and the other with nothing recorded of it:
         # what the proxy logged of the first says which container it is
         # of as a use of a door does, by the one count of sessions
-        now = time.time()
         host = self.host
         filtered = started.Start.of(
             settings.Settings(net_filter=True), DOCKERS_OWN, "", [], ssh_agent=False
         )
-        started.note_start(host, "claude-proj", filtered)
-        started.start_record(host).add(
-            host.project_dir, "claude-proj-2", did=started.STARTED
-        )
+        # Its address is noted ahead of its start, as a launch notes them
         address = records.TracedSession(
-            "claude-proj", host.project_dir, now - 1, ip="172.20.0.5"
+            "claude-proj", host.project_dir, self.THEN - 0.5, ip="172.20.0.5"
         )
         records.record_traced_session(host, address)
+        with self.noted_at(0):
+            started.note_start(host, "claude-proj", filtered)
+        with self.noted_at(1):
+            started.start_record(host).add(
+                host.project_dir, "claude-proj-2", did=started.STARTED
+            )
         log = self.work / "access.log"
         asked = "TCP_TUNNEL/200 50 CONNECT good.test:443 - -"
-        log.write_text(f"{now + 1:.3f} 0 172.20.0.5 {asked}\n")
-        doors.note_use(host, "claude-proj-2", doors.Door.DOCKER, path="/_ping")
-        self.write_transcript("0a", prompts_at(now - 5, now + 5))
+        log.write_text(f"{self.THEN + 15:.3f} 0 172.20.0.5 {asked}\n")
+        with self.noted_at(16):
+            doors.note_use(host, "claude-proj-2", doors.Door.DOCKER, path="/_ping")
+        self.write_transcript("0a", prompts_at(self.THEN + 10, self.THEN + 20))
         shown = self.launch("--trace", FAKE_ACCESS_LOG=str(log)).stdout
         assert "net         [claude-proj] proxy/https CONNECT good.test:443" in shown
         assert "docker      [claude-proj-2] None /_ping" in shown
