@@ -56,9 +56,6 @@ CLAUDE_CODE_CONTEXT = "claude.code"
 # build context and not in the tag, where one would have the image built
 # again. By name, at any depth.
 NOT_THE_FEATURES = (".DS_Store", "__pycache__", "*.pyc", "*~", "#*#", ".#*")
-# What the first was called, in fragments written before. Refused, so that a
-# tool does not drop out of what Claude is told without a word.
-FORMER_CLAUDE_MD_MARKER = "# claude: "
 
 
 @dataclass(frozen=True)
@@ -200,18 +197,12 @@ def _lsp_plugin(servers: dict) -> str:
     return json.dumps(manifest, indent=2)
 
 
-def _sandbox_claude_md(parts: list[Path], texts: list[str]) -> str:
+def _sandbox_claude_md(texts: list[str]) -> str:
     """The CLAUDE.md of the image: the template, with the tools the parts
     say they bring in place of its placeholder bullet, which is there to
     be seen when the template is read on its own. The list is made of the
     "# claude-feat-md: " lines of the parts, so it always matches what is
     built."""
-    for part, text in zip(parts, texts, strict=True):
-        if _marked(text, FORMER_CLAUDE_MD_MARKER):
-            raise Fatal(
-                f'{part}: its "{FORMER_CLAUDE_MD_MARKER}" lines are now written'
-                f' "{CLAUDE_MD_MARKER}", rename them'
-            )
     template = Path(DOCKERFILE_DIR, "CLAUDE-airlock.md").read_text(encoding="utf-8")
     lines = [
         line for line in _text_lines(template) if not line.startswith("- _Placeholder:")
@@ -315,7 +306,7 @@ def prepare_image(settings: Settings, host: Host, own: OwnFiles) -> Image:
     }
     texts = [part.read_text(encoding="utf-8") for part in parts]
     dockerfile = "".join(text.rstrip("\n") + "\n\n" for text in texts)
-    claude_md = _sandbox_claude_md(parts, texts)
+    claude_md = _sandbox_claude_md(texts)
     servers = language_servers(parts, texts)
     tag = _image_tag(host, dockerfile, claude_md, context_dirs)
     plugin = _lsp_plugin(servers)

@@ -203,11 +203,6 @@ class ImageTest(LauncherTest):
         result = self.launch(CLAUDE_AIRLOCK_FEATURES="mine")
         self.assert_refused(result, "is not JSON")
 
-    def test_the_former_claude_md_marker_is_refused(self):
-        self.write_feature("mine", "# claude: My tool")
-        result = self.launch(CLAUDE_AIRLOCK_FEATURES="mine")
-        self.assert_refused(result, 'are now written "# claude-feat-md: "')
-
     def test_a_feature_brings_its_files_to_the_build(self):
         tool = self.write_feature("mine", "COPY mine/tool /usr/local/bin/") / "mine"
         tool.mkdir()
