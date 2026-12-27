@@ -7,8 +7,9 @@
 import { h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api, isAbort, Locked } from "../api.js";
-import { cx, keep, kept } from "../dom.js";
+import { cx } from "../dom.js";
 import { takeDraft } from "../drafts.js";
+import { useKeptSwitch } from "../hooks.js";
 import { Scanner } from "../components/ui.js";
 import { Icon } from "../icons.js";
 import { link, startedIn } from "../router.js";
@@ -101,7 +102,8 @@ function LiveTerminal({ launcher, work, page }) {
   const written = useRef(/** @type {HTMLTextAreaElement | null} */ (null));
   const [state, setState] = useState(/** @type {TerminalState} */ ({ name: "connecting" }));
   const [notice, setNotice] = useState("");
-  const [fitted, setFitted] = useState(() => kept(UNFITTED_KEY) === null);
+  const [unfitted, turnFit] = useKeptSwitch(UNFITTED_KEY);
+  const fitted = !unfitted;
   const [draft, setDraft] = useState(() => takeDraft(page));
   // Its columns and rows, null until it was drawn
   const [size, setSize] = useState(/** @type {[number, number] | null} */ (null));
@@ -212,8 +214,7 @@ function LiveTerminal({ launcher, work, page }) {
 
   const toggleFit = () => {
     if (fitted) fit(null);
-    keep(UNFITTED_KEY, fitted ? "1" : null);
-    setFitted(!fitted);
+    turnFit();
   };
   // What is typed over the terminal is written in the box: with the focus
   // moved to it as the key goes down, it is where the key arrives

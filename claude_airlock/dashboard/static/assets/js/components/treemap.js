@@ -6,8 +6,8 @@
 // a call on it failed. A directory too small to show its files is one box
 // that counts them, and files too small to see among those of a
 // directory are one box too. Pointing at a box says what it holds, and a
-// click chooses it, for the list under the map to show its files alone:
-// the list holds the same, as a table.
+// click chooses it, for the review to show its files alone (see
+// views/conversation/review.js): its tree holds the same, by name.
 
 import { h } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -15,6 +15,7 @@ import { cx, keyStep, stepped } from "../dom.js";
 import * as fmt from "../format.js";
 import { useWidth } from "../hooks.js";
 import { Tooltip } from "./chart.js";
+import { LinesChanged } from "./ui.js";
 
 /** @import { ReviewFile } from "../types" */
 
@@ -70,7 +71,7 @@ import { Tooltip } from "./chart.js";
  */
 
 /**
- * A box chosen, whose files the list shows alone: its key, and whether a
+ * A box chosen, whose files the review shows alone: its key, and whether a
  * file is among those it holds, a file changed since under a directory
  * chosen too
  * @typedef {{ key: string, has: (file: ReviewFile) => boolean }} Chosen
@@ -599,17 +600,7 @@ function BoxTip({ box }) {
     h("div", { class: "tooltip__title treemap__tip-path" }, boxSaid(box)),
     box.kind === "file" ? null : row("files", fmt.count(tally.files)),
     row("calls", fmt.count(tally.calls)),
-    row(
-      "lines",
-      h(
-        "span",
-        null,
-        h("span", { class: "text-good" }, `+${fmt.count(tally.added)}`),
-        tally.removed
-          ? [" ", h("span", { class: "text-critical" }, `-${fmt.count(tally.removed)}`)]
-          : null,
-      ),
-    ),
+    tally.added || tally.removed ? row("lines", h(LinesChanged, { file: tally })) : null,
     tally.failed ? row("failed", fmt.count(tally.failed), "treemap__tip-failed") : null,
     tally.last ? row("last", fmt.time(tally.last), "tooltip__row--muted") : null,
     box.outside ? h("div", { class: "treemap__tip-away" }, "outside the project") : null,

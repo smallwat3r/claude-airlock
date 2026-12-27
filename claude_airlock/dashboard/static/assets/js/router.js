@@ -50,13 +50,9 @@ const MOST_TAB = 40;
 // The longest a value of the link is kept, of those it names
 /** @type {Readonly<Record<string, number>>} */
 const MOST_KEPT = { q: MOST_QUERY, tab: MOST_TAB };
-// A page of a list, as a link says it
+// A page of a list and a turn, as a link says them, by their numbers
 const PAGE_SAID = /^[1-9][0-9]{0,5}$/;
-
-// A turn, by its number
 const TURN_SAID = /^[1-9][0-9]{0,8}$/;
-// A line of a file
-const LINE_SAID = /^[1-9][0-9]{0,8}$/;
 
 /** @param {string} part */
 function decoded(part) {
@@ -174,17 +170,13 @@ export const link = {
   projectNetwork: (slug, q) => withQuery(`/projects/${encodeURIComponent(slug)}/network`, q),
   /**
    * The code of a project, open on one of its files, by its path below the
-   * project, at a line of it
+   * project
    * @param {string} slug
    * @param {string} [file]
-   * @param {number | null} [line]
    */
-  projectCode: (slug, file, line) => {
-    const asked = new URLSearchParams();
-    if (file) asked.set("file", file);
-    if (file && line) asked.set("line", String(line));
+  projectCode: (slug, file) => {
     const path = `#/projects/${encodeURIComponent(slug)}/code`;
-    return asked.size ? `${path}?${asked}` : path;
+    return file ? `${path}?${new URLSearchParams({ file })}` : path;
   },
   /** @param {string} [q] */
   network: (q) => withQuery("/network", q),
@@ -273,24 +265,26 @@ export function currentTab() {
   return resolve(location.hash, visits).tab;
 }
 
+/**
+ * What the link of the page holds now under a name, empty for nothing
+ * @param {string} key
+ */
+const askedNow = (key) => new URLSearchParams(parts(location.hash)[1]).get(key) ?? "";
+
 // The turn whose changes the link names, none for those of all of them
 export function currentTurn() {
-  const said = new URLSearchParams(parts(location.hash)[1]).get("turn") ?? "";
+  const said = askedNow("turn");
   return TURN_SAID.test(said) ? Number(said) : null;
 }
 
-// The file of a project the link names, empty for none, and the line of it
-export function currentFile() {
-  const asked = new URLSearchParams(parts(location.hash)[1]);
-  const line = asked.get("line") ?? "";
-  return { file: asked.get("file") ?? "", line: LINE_SAID.test(line) ? Number(line) : null };
-}
+// The file of a project the link names, empty for none
+export const currentFile = () => askedNow("file");
 
 // The page of a list its link says, by the name the list keeps it under:
 // the first where it says none
 /** @param {string} key */
 export function currentPage(key) {
-  const said = new URLSearchParams(parts(location.hash)[1]).get(key) ?? "";
+  const said = askedNow(key);
   return PAGE_SAID.test(said) ? Number(said) : 1;
 }
 
@@ -358,4 +352,4 @@ export const keepPage = (key, page) => keep({ [key]: page > 1 ? String(page) : "
  * keep: Back goes to the one before it
  * @param {string} file
  */
-export const pushFile = (file) => keep({ file, line: "" }, true);
+export const pushFile = (file) => keep({ file }, true);

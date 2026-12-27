@@ -8,8 +8,10 @@
 import { signal } from "@preact/signals";
 import { keep, kept } from "./dom.js";
 import { unseenShown } from "./format.js";
+import { numbersOf, pickedLines } from "./hunks.js";
 
-/** @import { ReviewHunk, ReviewPart } from "./types" */
+/** @import { HunkLines, Picked } from "./hunks.js" */
+/** @import { ReviewPart } from "./types" */
 
 /**
  * A comment. scope: what it was written on, see scopeOf. from and to: the
@@ -27,12 +29,6 @@ import { unseenShown } from "./format.js";
  * @property {string[]} lines
  * @property {string} text
  * @property {boolean} sent
- */
-
-/**
- * The lines of a hunk picked, by where they are in it. side: of two
- * columns, the one they were picked in, whose lines alone they are.
- * @typedef {{ side: "old" | "now" | null, from: number, to: number }} Picked
  */
 
 const KEY = "airlock-comments";
@@ -107,33 +103,8 @@ export const markSent = (ids) =>
   put(comments.value.map((one) => (ids.includes(one.id) ? { ...one, sent: true } : one)));
 
 /**
- * The lines of a hunk a pick takes, by where they are in it
- * @param {readonly string[]} lines
- * @param {Picked} pick
- */
-export function pickedLines(lines, { side, from, to }) {
-  const other = side === "old" ? "+" : side === "now" ? "-" : null;
-  const [low, high] = from < to ? [from, to] : [to, from];
-  return lines.flatMap((line, at) => (at < low || at > high || line[0] === other ? [] : [at]));
-}
-
-/**
- * The numbers of the lines of a hunk, on each side
- * @param {Pick<ReviewHunk, "old" | "new" | "lines">} hunk
- */
-function numbersOf(hunk) {
-  let { old, new: now } = hunk;
-  return hunk.lines.map((line) => {
-    const said = { old, now };
-    if (old !== null && line[0] !== "+") old += 1;
-    if (now !== null && line[0] !== "-") now += 1;
-    return said;
-  });
-}
-
-/**
  * What a comment on some lines of a hunk holds of them
- * @param {Pick<ReviewHunk, "old" | "new" | "lines">} hunk
+ * @param {HunkLines} hunk
  * @param {Picked} pick
  * @returns {{ old: boolean, from: number | null, to: number | null, lines: string[] }}
  */

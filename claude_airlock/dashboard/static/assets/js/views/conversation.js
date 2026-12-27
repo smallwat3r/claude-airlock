@@ -204,9 +204,9 @@ function spentItems(figures, leads = {}) {
 }
 
 /**
- * What the conversation changed in each file, then the files written outside the project, the
- * files it read and the searches it made, those outside the project
- * first, and the pages it fetched
+ * What the conversation changed in each file, then the files written
+ * outside the project, the files it read and the searches it made, those
+ * outside the project first, and the pages it fetched
  * @param {{ slug: string, id: string, trace: TraceRead, project: ProjectRef, opened: Opened }} props
  */
 function FilesTab({ slug, id, trace, project, opened }) {

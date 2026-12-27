@@ -41,17 +41,16 @@ test("a link into a conversation's events opens its page on them, with a query w
   );
 });
 
-test("the code of a project opens on a file, at a line of it", () => {
+test("the code of a project opens on a file", () => {
   assert.equal(link.projectCode("web-1"), "#/projects/web-1/code");
   assert.equal(
     link.projectCode("web-1", "a b/c&d.py"),
     "#/projects/web-1/code?file=a+b%2Fc%26d.py",
   );
-  assert.equal(link.projectCode("web-1", "a.py", 12), "#/projects/web-1/code?file=a.py&line=12");
-  location.hash = link.projectCode("web-1", "a b/c&d.py", 12);
-  assert.deepEqual(currentFile(), { file: "a b/c&d.py", line: 12 });
-  location.hash = "#/projects/web-1/code?file=a.py&line=-1";
-  assert.deepEqual(currentFile(), { file: "a.py", line: null });
+  location.hash = link.projectCode("web-1", "a b/c&d.py");
+  assert.equal(currentFile(), "a b/c&d.py");
+  location.hash = link.projectCode("web-1");
+  assert.equal(currentFile(), "");
 });
 
 test("a conversation no page opens leads nowhere", () => {
@@ -187,10 +186,10 @@ test("a tab of a link is cut to what a name of one can be", () => {
   assert.equal(route.value.tab.length, 40);
 });
 
-test("a file chosen is a place of its own in the history, at no line", () => {
+test("a file chosen is a place of its own in the history", () => {
   const pushed = [];
   globalThis.history = { state: null, pushState: (_state, _title, to) => pushed.push(to) };
-  location.hash = "#/projects/web-1/code?file=a.py&line=3";
+  location.hash = "#/projects/web-1/code?file=a.py";
   pushFile("src/b.py");
   assert.deepEqual(pushed, ["#/projects/web-1/code?file=src%2Fb.py"]);
 });

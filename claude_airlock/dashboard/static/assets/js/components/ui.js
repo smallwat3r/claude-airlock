@@ -159,7 +159,7 @@ export function useFirst(total, first, className) {
 /**
  * Which rows of a list are open, by their keys: a key stays open as the
  * list is read again, sorted or filtered, its row with it. first: the
- * keys open at first.
+ * keys open at first, openAll: what opens more of them.
  * @param {readonly string[]} [first]
  */
 export function useOpenRows(first = []) {
@@ -171,7 +171,9 @@ export function useOpenRows(first = []) {
       if (!now.delete(key)) now.add(key);
       return now;
     });
-  return { open, toggle };
+  /** @param {readonly string[]} keys */
+  const openAll = (keys) => setOpen((was) => new Set([...was, ...keys]));
+  return { open, toggle, openAll };
 }
 
 /**
@@ -424,8 +426,8 @@ export function Sparkline({ values, label, max }) {
 
 /**
  * A switch: a button shown pressed while what it turns on is, which its
- * key turns too, said in its title
- * @param {{ on: boolean, label: string, title: string, keys: string, onSwitch: () => void }} props
+ * key turns too where it has one, said in its title
+ * @param {{ on: boolean, label: string, title: string, keys?: string, onSwitch: () => void }} props
  */
 export function Switch({ on, label, title, keys, onSwitch }) {
   return h(
@@ -435,10 +437,23 @@ export function Switch({ on, label, title, keys, onSwitch }) {
       type: "button",
       "aria-pressed": String(on),
       "aria-keyshortcuts": keys,
-      title: `${title} (${keys})`,
+      title: keys ? `${title} (${keys})` : title,
       onClick: onSwitch,
     },
     label,
+  );
+}
+
+/**
+ * The lines added and removed in something changed, nothing of none
+ * @param {{ file: { added: number, removed: number } }} props
+ */
+export function LinesChanged({ file: { added, removed } }) {
+  return h(
+    "span",
+    { class: "lines-changed" },
+    added ? h("span", { class: "text-good" }, `+${fmt.count(added)}`) : null,
+    removed ? h("span", { class: "text-critical" }, `-${fmt.count(removed)}`) : null,
   );
 }
 

@@ -11,7 +11,8 @@ import {
   openBefore,
   piecesOf,
 } from "/assets/js/components/code.js";
-import { drawnHunk, hunkSaid, pairedLines } from "/assets/js/components/diff.js";
+import { drawnHunk, pairedLines } from "/assets/js/components/diff.js";
+import { hunkSaid } from "/assets/js/hunks.js";
 
 /** @import { DiffRow } from "/assets/js/components/diff.js" */
 

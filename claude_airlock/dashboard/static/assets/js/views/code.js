@@ -9,19 +9,19 @@ import { h } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, isMissing } from "../api.js";
 import { scopeOf } from "../comments.js";
-import { cx, showWithin } from "../dom.js";
+import { cx } from "../dom.js";
 import * as fmt from "../format.js";
-import { useAnswer, useTitle } from "../hooks.js";
+import { useAnswer, useShownRow, useTitle } from "../hooks.js";
 import { Icon } from "../icons.js";
 import { currentFile, link, pushFile } from "../router.js";
 import { useCommenting, useComments } from "../components/commenting.js";
 import { CommentBar } from "../components/comments.js";
-import { FilterInput, useFilter } from "../components/search.js";
+import { FilterInput, holdsAll, parseQuery, useFilter } from "../components/search.js";
 import { linesOf, Source, unchanged } from "../components/source.js";
 import { treeRows } from "../components/tree.js";
-import { CopyButton, Empty, Loading, PathSaid } from "../components/ui.js";
+import { CopyButton, Empty, PathSaid, useOpenRows } from "../components/ui.js";
 import { NotFound } from "./locked.js";
-import { Ago, Failed } from "./parts.js";
+import { Ago, PartPending } from "./parts.js";
 import { ProjectHeader } from "./projects.js";
 
 /** @import { Comment } from "../comments.js" */
@@ -50,7 +50,7 @@ const WHY = Object.freeze({
  * What was last read of the files of each project, and the directories
  * open in its tree, by its slug: a page is drawn anew as the reader goes
  * back to a file before
- * @type {Map<string, { answer: CodeListed | null, open: Set<string> }>}
+ * @type {Map<string, { answer: CodeListed | null, open: ReadonlySet<string> }>}
  */
 const kept = new Map();
 
@@ -101,7 +101,7 @@ export const dirsOver = (rows, file) =>
  * @param {readonly string[]} words
  */
 function distance(path, words) {
-  if (!words.every((word) => path.includes(word))) return null;
+  if (!holdsAll(path, words)) return null;
   const name = path.slice(path.lastIndexOf("/") + 1);
   const last = words.at(-1) ?? "";
   const rank = name === last ? 0 : name.startsWith(last) ? 1 : name.includes(last) ? 2 : 3;
@@ -114,10 +114,10 @@ function distance(path, words) {
  * @param {string} text
  */
 export function filesFound(paths, text) {
-  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  const { free } = parseQuery(text);
   return paths
     .flatMap((path) => {
-      const far = distance(path.toLowerCase(), words);
+      const far = distance(path.toLowerCase(), free);
       return far === null ? [] : [{ path, far }];
     })
     .sort((one, other) => one.far - other.far)
@@ -129,17 +129,11 @@ export function filesFound(paths, text) {
  * @param {{ slug: string, path: string, now: boolean, depth?: number, whole?: boolean, onOpen: (path: string) => void }} props
  */
 function FileLink({ slug, path, now, depth = 0, whole = false, onOpen }) {
-  const current = useRef(/** @type {HTMLAnchorElement | null} */ (null));
-  useEffect(() => {
-    const row = current.current;
-    const tree = row?.closest(".tree");
-    if (now && row && tree) showWithin(tree, row);
-  }, [now]);
   return h(
     "a",
     {
-      ref: current,
-      class: cx("tree__file", whole && "tree__file--found", now && "tree__file--now"),
+      ref: useShownRow(now),
+      class: cx("tree__file", !whole && "tree__file--within", now && "tree__file--now"),
       style: { "--depth": String(depth) },
       href: link.projectCode(slug, path),
       title: path,
@@ -168,24 +162,18 @@ function Files({ slug, listed, file, onOpen }) {
   const filter = useFilter("", { kept: false });
   const paths = useMemo(() => pathsOf(listed.dirs), [listed]);
   const rows = useMemo(() => treeRows(paths, (path) => path), [paths]);
-  const [open, setOpen] = useState(keptOf(slug).open);
+  const { open, toggle, openAll } = useOpenRows([...keptOf(slug).open]);
   keptOf(slug).open = open;
   // The directories of the file shown are open as it is
   useEffect(() => {
-    if (file) setOpen((was) => new Set([...was, ...dirsOver(rows, file)]));
+    if (file) openAll(dirsOver(rows, file));
   }, [file, rows]);
-  /** @param {string} path */
-  const toggle = (path) => {
-    const next = new Set(open);
-    if (!next.delete(path)) next.add(path);
-    setOpen(next);
-  };
   const typed = filter.text.trim();
   const found = useMemo(() => (typed ? filesFound(paths, typed) : []), [paths, typed]);
   const onKeyDown = (/** @type {KeyboardEvent} */ event) => {
+    if (event.key !== "Enter" || !filter.typed.value.trim()) return;
     const [first] = filesFound(paths, filter.typed.value);
-    if (event.key !== "Enter" || !filter.typed.value.trim() || first === undefined) return;
-    onOpen(first);
+    if (first !== undefined) onOpen(first);
   };
   return h(
     "div",
@@ -265,27 +253,25 @@ function LeftOut({ listed: { passed_over: passedOver, hidden, cut } }) {
 
 /**
  * The text of a file, with the comments on it
- * @param {{ path: string, text: string, line: number | null, comments: readonly Comment[], scope: string }} props
+ * @param {{ path: string, text: string, comments: readonly Comment[], scope: string }} props
  */
-function FileText({ path, text, line, comments, scope }) {
+function FileText({ path, text, comments, scope }) {
   const parts = useMemo(() => unchanged(text), [text]);
   const { chosen, more, onPick, under, lost } = useCommenting({ parts, path, comments, scope });
   if (!text) return h("p", { class: "fdiff__note" }, "an empty file");
   return [
     lost.length ? h("div", { class: "dunder" }, lost) : null,
-    h(Source, { parts, path, line, chosen, more, onPick, under }),
+    h(Source, { parts, path, chosen, more, onPick, under }),
   ];
 }
 
 /**
  * A file of a project, read as it is shown and again with reads
- * @param {{ slug: string, path: string, line: number | null, comments: readonly Comment[], scope: string, reads: number }} props
+ * @param {{ slug: string, path: string, comments: readonly Comment[], scope: string, reads: number }} props
  */
-function FileShown({ slug, path, line, comments, scope, reads }) {
-  const { answer, problem, reload } = useAnswer(
-    (signal) => api.codeFile(slug, path, signal),
-    [slug, path, reads],
-  );
+function FileShown({ slug, path, comments, scope, reads }) {
+  const reading = useAnswer((signal) => api.codeFile(slug, path, signal), [slug, path, reads]);
+  const { answer } = reading;
   const text = answer?.text ?? null;
   const lines = useMemo(() => (text === null ? 0 : linesOf(text).length), [text]);
   return h(
@@ -310,12 +296,10 @@ function FileShown({ slug, path, line, comments, scope, reads }) {
       "div",
       { class: "freview__body" },
       !answer
-        ? problem
-          ? h(Failed, { problem, retry: reload })
-          : h(Loading, { label: "reading the file" })
+        ? h(PartPending, { reading, label: "reading the file" })
         : text === null
           ? h("p", { class: "fdiff__note" }, answer.why ? WHY[answer.why] : "not shown")
-          : h(FileText, { path, text, line, comments, scope }),
+          : h(FileText, { path, text, comments, scope }),
       answer?.cut
         ? h("p", { class: "fdiff__note" }, "the start of a file too long to be shown whole")
         : null,
@@ -346,16 +330,16 @@ function Browser({ project, listed, reads }) {
   const { slug } = project;
   const scope = scopeOf(slug);
   const { all, of: commentsOn } = useComments(scope);
-  const [at, setAt] = useState(currentFile);
+  const [chosen, setChosen] = useState(currentFile);
   const top = useRef(/** @type {HTMLDivElement | null} */ (null));
   const first = FIRST_SHOWN.find((name) =>
     listed.dirs.some(({ path, files }) => path === "" && files.includes(name)),
   );
-  const file = at.file || first;
+  const file = chosen || first;
   /** @param {string} path */
   const onOpen = (path) => {
     pushFile(path);
-    setAt({ file: path, line: null });
+    setChosen(path);
     top.current?.scrollIntoView({ block: "start" });
   };
   return h(
@@ -370,7 +354,6 @@ function Browser({ project, listed, reads }) {
             key: file,
             slug,
             path: file,
-            line: at.line,
             comments: commentsOn(file),
             scope,
             reads,
@@ -396,22 +379,21 @@ const NOT_SHOWN = Object.freeze({
 /** @param {{ project: string }} props */
 export function ProjectCode({ project: slug }) {
   const reads = useReturns();
-  const { answer, problem, reload } = useAnswer((signal) => api.code(slug, signal), [slug, reads]);
+  const reading = useAnswer((signal) => api.code(slug, signal), [slug, reads]);
+  const { answer } = reading;
   const held = keptOf(slug);
   if (answer) held.answer = answer.state === "on" ? answer : null;
   const shown = answer ?? held.answer;
   useTitle(shown ? `${shown.project.name} code` : "code");
   if (!shown) {
-    if (isMissing(problem)) {
+    if (isMissing(reading.problem)) {
       return h(NotFound, {
         what: "project",
         hint: "it may be of another state directory",
         back: ["all projects", link.projects()],
       });
     }
-    return problem
-      ? h(Failed, { problem, retry: reload })
-      : h(Loading, { label: "reading the files" });
+    return h(PartPending, { reading, label: "reading the files" });
   }
   return [
     h(ProjectHeader, { project: shown.project, current: "code" }),

@@ -279,7 +279,7 @@ export function useTracePart(read, slug, id, trace) {
 }
 
 /**
- * What a part of a trace shows before it was first read: that it is
+ * What a part of a page shows before it was first read: that it is
  * being read, or what went wrong with a button that reads it again
  * @param {{ reading: Pick<Reading<unknown>, "problem" | "reload">, label: string }} props
  */

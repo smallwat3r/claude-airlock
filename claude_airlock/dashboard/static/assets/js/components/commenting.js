@@ -9,12 +9,11 @@ import {
   commentedOn,
   comments as allComments,
   linesNamed,
-  pickedLines,
   placeOf,
   rewriteComment,
 } from "../comments.js";
+import { hunkKey, pickedLines } from "../hunks.js";
 import { CommentBox, CommentShown } from "./comments.js";
-import { hunkKey } from "./diff.js";
 
 /** @import { ComponentChildren } from "preact" */
 /** @import { Comment } from "../comments.js" */
@@ -64,6 +63,9 @@ export function useCommenting({ parts, path, comments, scope }) {
     setWriting(done);
     if (!done) setEmpty(true);
   }, []);
+  // The lines the box is under, none while they are picked: nothing under
+  // the others is drawn again for each line more
+  const boxed = writing ? chosen : null;
   const { under, lost } = useMemo(() => {
     /** @type {Map<string, Map<number, ComponentChildren[]>>} */
     const said = new Map();
@@ -85,19 +87,18 @@ export function useCommenting({ parts, path, comments, scope }) {
       if (place) put(hunkKey(place.part, place.hunk), place.at, node);
       else without.push(node);
     }
-    if (chosen && writing) {
-      const [part, index] = chosen.hunk.split(".").map(Number);
-      const hunk = parts[part ?? 0]?.hunks[index ?? 0];
-      const last = hunk && pickedLines(hunk.lines, chosen.picked).at(-1);
+    if (boxed) {
+      const hunk = parts[boxed.part]?.hunks[boxed.hunk];
+      const last = hunk && pickedLines(hunk.lines, boxed.picked).at(-1);
       if (hunk && last !== undefined) {
-        const on = commentedOn(hunk, chosen.picked);
+        const on = commentedOn(hunk, boxed.picked);
         const leave = () => {
           setChosen(null);
           setWriting(false);
           setEmpty(true);
         };
         put(
-          chosen.hunk,
+          hunkKey(boxed.part, boxed.hunk),
           last,
           h(CommentBox, {
             key: "new",
@@ -113,6 +114,6 @@ export function useCommenting({ parts, path, comments, scope }) {
       }
     }
     return { under: said, lost: without };
-  }, [parts, path, comments, scope, chosen, writing]);
+  }, [parts, path, comments, scope, boxed]);
   return { chosen, more: writing && empty, onPick, under, lost };
 }

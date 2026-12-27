@@ -1,14 +1,15 @@
 // What the pages do the same way as they are drawn: read the API, name
 // the tab they are in, follow a value no more often than they can draw
 // it, ask for more of a list as its end comes into view, measure how
-// wide a drawing has room to be, hold what a link goes to in view, scroll
-// the page with the wheel past the top or end of a box, and draw a row of
-// a long list again only as what it shows changes.
+// wide a drawing has room to be, hold what a link goes to in view, or the
+// row of a tree that is shown, scroll the page with the wheel past the top
+// or end of a box, keep how the reader left a switch, and draw a row of a
+// long list again only as what it shows changes.
 
 import { Component, h } from "preact";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Locked } from "./api.js";
-import { pageWheel, scrollerOf, viewOf } from "./dom.js";
+import { keep, kept, pageWheel, scrollerOf, showWithin, viewOf } from "./dom.js";
 import { goLocked } from "./router.js";
 
 /** @import { FunctionComponent, RefObject } from "preact" */
@@ -242,6 +243,35 @@ export function useHeldAtTop(id, show) {
     for (const kind of HOLD.letGoOn) window.addEventListener(kind, stop, { passive: true });
     return stop;
   }, []);
+}
+
+/**
+ * What a row of a tree is held by, for the one shown (now) to be in view
+ * as it becomes it: by the box of the tree alone, not by the page
+ * @param {boolean} now
+ */
+export function useShownRow(now) {
+  const row = useRef(/** @type {any} */ (null));
+  useEffect(() => {
+    const tree = row.current?.closest(".tree");
+    if (now && tree) showWithin(tree, row.current);
+  }, [now]);
+  return row;
+}
+
+/**
+ * A switch the browser keeps as the reader left it, off at first: whether
+ * it is on, and what turns it
+ * @param {string} key What it is kept under
+ * @returns {[boolean, () => void]}
+ */
+export function useKeptSwitch(key) {
+  const [on, setOn] = useState(() => kept(key) !== null);
+  const turn = () => {
+    keep(key, on ? null : "1");
+    setOn(!on);
+  };
+  return [on, turn];
 }
 
 /**

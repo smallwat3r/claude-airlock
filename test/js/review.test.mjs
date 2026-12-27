@@ -8,13 +8,8 @@ import { test } from "node:test";
 import { diffKind } from "/assets/js/components/events.js";
 import { treeRows } from "/assets/js/components/tree.js";
 import { linesSaid } from "/assets/js/format.js";
-import {
-  filesShown,
-  missingSaid,
-  partNote,
-  reviewRows,
-  statSigns,
-} from "/assets/js/views/conversation/review.js";
+import { filesShown, reviewRows } from "/assets/js/views/conversation/review.js";
+import { missingSaid, partNote, statSigns } from "/assets/js/views/conversation/reviewed.js";
 
 /** @import { ReviewFile, WholeReview } from "/assets/js/types" */
 

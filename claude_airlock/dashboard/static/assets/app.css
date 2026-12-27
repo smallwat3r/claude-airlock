@@ -1311,6 +1311,8 @@ svg {
 .row-toggle[aria-expanded="true"] .chevron,
 .ev__head[aria-expanded="true"] .chevron,
 .panel__fold[aria-expanded="true"] .chevron,
+.tree__file--dir[aria-expanded="true"] .chevron,
+.freview__name[aria-expanded="true"] .chevron,
 .notes[open] > summary .chevron {
   transform: rotate(90deg);
 }
@@ -4809,10 +4811,13 @@ button.ev__link[aria-pressed="true"] {
 
 /* What a conversation changed: over it what is shown, then the files as a
    tree beside their diffs. The tree and the head of each diff stay in view
-   as the diffs scroll, under what is at the top of what scrolls them */
+   as the diffs scroll, under what is at the top of what scrolls them.
+   What is scrolled to goes there too, past the room the page keeps free
+   at its top for whatever else is */
 .review {
   --review-top: calc(var(--inset-top) - var(--space-2));
   --review-bottom: calc(var(--size-statusline) + var(--space-2));
+  --review-snap: calc(-1 * var(--space-2));
 
   display: flex;
   flex-direction: column;
@@ -4939,18 +4944,9 @@ button.ev__link[aria-pressed="true"] {
   color: var(--color-text-tertiary);
 }
 
-.tree__file--dir[aria-expanded="true"] .chevron {
-  transform: rotate(90deg);
-}
-
 /* A file under the names of the directories beside it, past their arrows */
-a.tree__file {
+.tree__file--within {
   padding-left: calc(var(--space-2) + var(--depth, 0) * var(--space-4) + var(--size-icon-toggle) + var(--space-2));
-}
-
-/* Found by its name, by its whole path */
-.tree a.tree__file--found {
-  padding-left: var(--space-2);
 }
 
 .tree__note {
@@ -4993,22 +4989,6 @@ a.tree__file {
   font-weight: var(--weight-bold);
 }
 
-.became--added {
-  color: var(--color-good);
-}
-
-.became--modified {
-  color: var(--color-warning);
-}
-
-.became--deleted {
-  color: var(--color-critical);
-}
-
-.became--gone {
-  color: var(--color-text-tertiary);
-}
-
 .lines-changed {
   display: inline-flex;
   gap: var(--space-2);
@@ -5027,7 +5007,7 @@ a.tree__file {
   background: var(--color-surface-panel);
   border: var(--size-hairline) solid var(--color-border);
   border-radius: var(--radius-1);
-  scroll-margin-top: var(--review-top);
+  scroll-margin-top: var(--review-snap);
 }
 
 .freview__head {
@@ -5058,10 +5038,6 @@ a.tree__file {
   font: inherit;
   text-align: left;
   cursor: pointer;
-}
-
-.freview__name[aria-expanded="true"] .chevron {
-  transform: rotate(90deg);
 }
 
 .freview__end {
@@ -5232,11 +5208,6 @@ a.tree__file {
 
 .source .dline {
   grid-template-columns: calc(var(--digits) * 1ch + var(--space-5)) minmax(0, 1fr);
-}
-
-/* The one a link leads to */
-.dline--at {
-  background: var(--color-surface-cursor);
 }
 
 .dline--none {
@@ -5480,37 +5451,23 @@ a.tree__file {
   }
 }
 
-/* Where the panel of the tabs scrolls within, its own top */
+/* Where the panel of the tabs scrolls within, its own top. The code of a
+   project is on a page that scrolls whole */
 @media (min-width: 56rem) and (min-height: 36rem) {
-  .review {
+  .tabs-root .review {
     --review-top: 0px;
     --review-bottom: 0px;
+    --review-snap: 0px;
   }
 
-  .review__side {
+  .tabs-root .review__side {
     max-height: calc(100dvh - var(--inset-top) - var(--page-end) - 2 * var(--size-statusline) - var(--space-8) - var(--size-control));
   }
 }
 
-/* The code of a project is on a page that scrolls whole, at any width */
 .review--code {
-  --review-top: calc(var(--inset-top) - var(--space-2));
-  --review-bottom: calc(var(--size-statusline) + var(--space-2));
-
   margin-top: var(--space-3);
-  scroll-margin-top: var(--review-top);
-}
-
-@media (min-width: 56rem) {
-  .review--code .review__side {
-    max-height: calc(100dvh - var(--review-top) - var(--size-statusline) - var(--space-3));
-  }
-}
-
-@media (max-width: 48rem) {
-  .review--code {
-    --review-top: 0px;
-  }
+  scroll-margin-top: var(--review-snap);
 }
 
 .files-boxes {

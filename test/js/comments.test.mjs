@@ -10,13 +10,13 @@ import {
   comments,
   linesNamed,
   markSent,
-  pickedLines,
   placeOf,
   promptOf,
   removeComments,
   rewriteComment,
   scopeOf,
 } from "/assets/js/comments.js";
+import { pickedLines } from "/assets/js/hunks.js";
 import { headingOf, sessionsFor } from "/assets/js/components/comments.js";
 import { leaveDraft, takeDraft } from "/assets/js/drafts.js";
 
