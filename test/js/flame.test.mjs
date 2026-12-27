@@ -55,7 +55,6 @@ const program = (i, up, t, ran, more = {}) => ({
  * @param {object} [more]
  */
 const answerOf = (programs, more = {}) => ({
-  schema: 1,
   made: 0,
   programs,
   calls: {},

@@ -34,7 +34,7 @@ function serving(made, status = 200) {
     if (said !== null && Number(said) !== made.now)
       return Response.json({ error: "the trace was made again", made: made.now }, { status: 409 });
     if (status !== 200) return Response.json({ error: "failed" }, { status });
-    return Response.json({ schema: 1, made: made.now, event: EVENT });
+    return Response.json({ made: made.now, event: EVENT });
   };
   return asked;
 }
@@ -137,7 +137,7 @@ test("every part that shows an event whole asks for it so, none by the API alone
 test("an answer of another trace than its list's is stale, of a list that says none it is taken", async () => {
   // A server that answers whatever it was asked with: the page itself
   // finds the answer of another trace
-  globalThis.fetch = async () => Response.json({ schema: 1, made: 3, event: EVENT });
+  globalThis.fetch = async () => Response.json({ made: 3, event: EVENT });
   const problem = await eventAt("api-1", "c-1", EVENT.i, 1).then(
     () => null,
     (failed) => failed,

@@ -2515,12 +2515,6 @@ button.ev__link[aria-pressed="true"] {
   width: 30%;
 }
 
-/* What a conversation keeps, a size or a word, its last write given the
-   rest, on a narrow screen too: the one column that takes what is left */
-.records .col-kept {
-  width: 6.5rem;
-}
-
 /* What tells the records apart on a narrow screen: what each is, its
    name and whether it is there, the rest as a row opens, with the button
    that copies the path */
@@ -3046,12 +3040,6 @@ button.ev__link[aria-pressed="true"] {
 }
 
 /* Charts */
-
-.chart-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(var(--size-chart-min), 1fr));
-  gap: var(--space-3);
-}
 
 .chart {
   min-width: 0;

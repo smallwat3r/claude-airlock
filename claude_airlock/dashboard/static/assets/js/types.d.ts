@@ -4,9 +4,6 @@
 // given a page at a time says how many of all the query took (total), how
 // many there are in all (all) and where the page starts (offset).
 
-/** The version of what the API answers: within it a value keeps its name and its type. */
-export type Schema = number;
-
 /** A map of counts keyed by names. */
 export type Counts = Record<string, number>;
 
@@ -28,7 +25,6 @@ export interface ErrorAnswer {
 
 /** What the dashboard is: GET /meta. */
 export interface Meta {
-  schema: Schema;
   /** The version of claude-airlock. */
   version: string;
   /** When the dashboard started. */
@@ -290,10 +286,9 @@ export interface RunDetail extends Run {
 
 /**
  * The runs as /overview and the stream's runs event say them: those that
- * run and the latest others. Only /overview has schema and projects.
+ * run and the latest others. Only /overview has projects.
  */
 export interface RunsPayload {
-  schema?: Schema;
   at: number;
   host: Host;
   totals: Totals;
@@ -303,19 +298,16 @@ export interface RunsPayload {
 
 /** GET /overview. */
 export interface OverviewAnswer extends RunsPayload {
-  schema: Schema;
   projects: Project[];
 }
 
 /** The data of the stream's runs event. */
 export interface StreamRunsPayload extends RunsPayload {
-  schema?: never;
   projects?: never;
 }
 
 /** GET /runs: the runs a query takes, a page at a time. */
 export interface RunsPage {
-  schema: Schema;
   at: number;
   total: number;
   all: number;
@@ -374,19 +366,16 @@ export interface RunRef {
 
 /** GET /runs/{id}. */
 export interface RunAnswer {
-  schema: Schema;
   run: RunDetail;
 }
 
 /** GET /runs/{id}/records: where what was recorded of its sandbox and the launcher's lines of it are on the host. */
 export interface RunRecords {
-  schema: Schema;
   records: RecordShelf[];
 }
 
 /** GET /projects/{slug}/conversations/{id}/records: all that is kept of a conversation on the host. */
 export interface ConversationRecords {
-  schema: Schema;
   /** Its transcripts, the launcher's copies of them, and its view and figures. */
   records: RecordShelf[];
   /** Those of each run it was written in, the latest first. */
@@ -395,7 +384,6 @@ export interface ConversationRecords {
 
 /** GET /projects. */
 export interface ProjectsAnswer {
-  schema: Schema;
   projects: Project[];
 }
 
@@ -409,7 +397,6 @@ export interface ProjectTotals {
 
 /** GET /projects/{slug}. */
 export interface ProjectAnswer {
-  schema: Schema;
   project: Project;
   /** How many conversations it lists, the latest. */
   conversations: number;
@@ -422,7 +409,6 @@ export interface ProjectAnswer {
 
 /** GET /projects/{slug}/stats: what its conversations did, summed, of each its MOST_MIXED most of each list, the MOST_SAID most of each said. */
 export interface ProjectStats {
-  schema: Schema;
   /** How many conversations are summed, those whose figures were made. */
   conversations: number;
   by_tool: NamedCount[];
@@ -450,7 +436,6 @@ export interface ProjectConversationRow extends ConversationRow {
 
 /** GET /projects/{slug}/conversations: those a query takes, a page at a time. */
 export interface ConversationsPage {
-  schema: Schema;
   at: number;
   total: number;
   /** How many are listed, the latest of the project. */
@@ -484,7 +469,6 @@ export interface IndexConversation extends ConversationRef {
 
 /** GET /index: what a page searches, the latest runs and conversations of all. */
 export interface IndexAnswer {
-  schema: Schema;
   at: number;
   projects: Project[];
   runs: IndexRun[];
@@ -979,7 +963,6 @@ export type Trace = TraceRead | TraceUnread;
 
 /** GET /projects/{slug}/conversations/{id}. */
 export interface TraceAnswer {
-  schema: Schema;
   trace: Trace;
   project: ProjectRef;
   /** Whether a running session of the project may still write to it. */
@@ -1008,7 +991,6 @@ export interface BriefMix {
 
 /** GET /projects/{slug}/conversations/{id}/brief: what is known of a conversation before its trace is read, its figures as the dashboard last made them, null before they first are. */
 export interface ConversationBrief {
-  schema: Schema;
   project: ProjectRef;
   conversation: ConversationRef;
   figures: ListedFigures | null;
@@ -1019,7 +1001,6 @@ export interface ConversationBrief {
 
 /** GET .../events: those a choice takes, a page at a time. */
 export interface EventsPage {
-  schema: Schema;
   /** When the trace they are of was made. */
   made: number;
   total: number;
@@ -1146,7 +1127,6 @@ export interface TurnsContext {
 
 /** GET .../turns: the turns of a conversation, the first MOST_TURNS, more the others, and its context over them. */
 export interface TurnsAnswer extends TurnsTime {
-  schema: Schema;
   /** When the trace they are of was made. */
   made: number;
   turns: Turn[];
@@ -1220,7 +1200,6 @@ export interface TimelineTurn {
 
 /** GET .../timeline: when the calls of a conversation ran, its steps came and its connections were opened, the first of each said and all of them counted. */
 export interface TimelineAnswer {
-  schema: Schema;
   made: number;
   /** When its first and last events were, null of none. */
   start: number | null;
@@ -1297,7 +1276,6 @@ export interface ChangedFile {
 
 /** GET .../changes: the files a conversation changed, in the order they were first changed, the first MOST_FILES. */
 export interface ChangesAnswer extends Omit<ChangesCounted, "files"> {
-  schema: Schema;
   made: number;
   files: ChangedFile[];
 }
@@ -1324,7 +1302,6 @@ export interface Trouble {
 
 /** GET .../troubles: what went wrong, the first MOST_TROUBLES in the order each first happened, more the events of the others. */
 export interface TroublesAnswer {
-  schema: Schema;
   made: number;
   troubles: Trouble[];
   more: number;
@@ -1332,7 +1309,6 @@ export interface TroublesAnswer {
 
 /** GET .../commands: those a choice takes, a page at a time. all counts those not kept too. */
 export interface CommandsPage {
-  schema: Schema;
   /** When the trace they are of was made. */
   made: number;
   total: number;
@@ -1374,7 +1350,6 @@ export type TreeCall = Pick<
 
 /** GET .../processes: the programs of a conversation, each under the one that started it. */
 export interface ProcessesAnswer {
-  schema: Schema;
   made: number;
   /** The first programs, those that started others before them. */
   programs: TreeProgram[];
@@ -1389,7 +1364,6 @@ export interface ProcessesAnswer {
 
 /** An event's values as --trace --json writes them, those of its kind after the first five. */
 export interface EventValues {
-  schema: Schema;
   session: string;
   /** ISO 8601 with its offset, to the millisecond. */
   time: string;
@@ -1414,7 +1388,6 @@ export interface WholeEvent extends TraceEvent {
  * the made of the trace there is now.
  */
 export interface EventAnswer {
-  schema: Schema;
   /** When the trace it is of was made. */
   made: number;
   event: WholeEvent;
@@ -1475,7 +1448,6 @@ export interface PlacesSessions {
 
 /** GET /network: the places the runs reached, a page at a time. */
 export interface PlacesPage {
-  schema: Schema;
   at: number;
   total: number;
   all: number;

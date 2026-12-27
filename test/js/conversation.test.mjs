@@ -46,7 +46,6 @@ const COUNTED = {
  * @param {object} [counted]
  */
 const brief = (figures = FIGURES, counted = COUNTED) => ({
-  schema: 1,
   project: { slug: "s", name: "api", path: "/w/api" },
   conversation: { id: "c", title: "t" },
   figures,

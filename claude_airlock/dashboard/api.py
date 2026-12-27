@@ -108,9 +108,6 @@ from .trace.traces import Choice
 from .trace.views import Section, TraceView
 
 API = "/api/v1"
-# The version of what the API answers: within it a value keeps its name
-# and its type, and values can be added
-SCHEMA = 1
 # The ended runs the overview and the live feed give
 RECENT_RUNS = 60
 # Of a list given a page at a time (the runs, the conversations of a
@@ -393,12 +390,11 @@ class Dashboard:
     # The routes
 
     def meta(self) -> dict:
-        return {"schema": SCHEMA, "version": __version__, "started": self.started}
+        return {"version": __version__, "started": self.started}
 
     def overview(self) -> dict:
         snapshot = self.catalogue.snapshot()
         return {
-            "schema": SCHEMA,
             **self.payload(snapshot, self._live()),
             "projects": self._projects_said(snapshot),
         }
@@ -437,7 +433,6 @@ class Dashboard:
         offset = min(offset, len(chosen))
         live = self._live()
         return {
-            "schema": SCHEMA,
             "at": snapshot.at,
             "total": len(chosen),
             "all": len(runs),
@@ -455,7 +450,7 @@ class Dashboard:
         found = snapshot.run(run_id)
         if found is None:
             raise NotFound("no such run")
-        return {"schema": SCHEMA, "run": self.run_said(found, self._live(), whole=True)}
+        return {"run": self.run_said(found, self._live(), whole=True)}
 
     def records_of_run(self, run_id: str) -> dict:
         """The records of a run: where what was recorded of its sandbox
@@ -468,7 +463,7 @@ class Dashboard:
             raise NotFound("no such run")
         host = found.project.host(self.catalogue.base)
         records = run_records(host, found, snapshot.at)
-        return {"schema": SCHEMA, "records": [shelf.said() for shelf in records]}
+        return {"records": [shelf.said() for shelf in records]}
 
     def _projects_said(self, snapshot: Snapshot) -> list[dict]:
         said = []
@@ -490,7 +485,7 @@ class Dashboard:
 
     def projects(self) -> dict:
         snapshot = self.catalogue.snapshot()
-        return {"schema": SCHEMA, "projects": self._projects_said(snapshot)}
+        return {"projects": self._projects_said(snapshot)}
 
     def index(self) -> dict:
         """What the search of a page looks through, see MOST_INDEXED_RUNS:
@@ -533,7 +528,6 @@ class Dashboard:
             for _, slug, host, path in written[:MOST_INDEXED_CONVERSATIONS]
         ]
         return {
-            "schema": SCHEMA,
             "at": snapshot.at,
             "projects": self._projects_said(snapshot),
             "runs": runs,
@@ -580,7 +574,6 @@ class Dashboard:
         conversations, left_out = self._conversation_facts(snapshot, project)
         figures = [one.figures for one in conversations if one.figures is not None]
         return {
-            "schema": SCHEMA,
             "project": next(
                 one
                 for one in self._projects_said(snapshot)
@@ -606,7 +599,6 @@ class Dashboard:
             if one.mix is not None:
                 mixed.add(one.mix)
         return {
-            "schema": SCHEMA,
             **mixed.said(),
             "left_out": left_out,
             "pending": len(conversations) - mixed.conversations,
@@ -633,7 +625,6 @@ class Dashboard:
         page = chosen[offset : offset + limit]
         awaited = chosen if query.by_figures else page
         return {
-            "schema": SCHEMA,
             "at": snapshot.at,
             "total": len(chosen),
             "all": len(conversations),
@@ -684,7 +675,6 @@ class Dashboard:
         chosen = query.chosen(places)
         offset = min(offset, len(chosen))
         return {
-            "schema": SCHEMA,
             "at": snapshot.at,
             "total": len(chosen),
             "all": len(places),
@@ -786,7 +776,6 @@ class Dashboard:
             else None
         )
         return {
-            "schema": SCHEMA,
             "trace": view.summary(),
             "project": _project_ref(project),
             "live": live,
@@ -817,7 +806,6 @@ class Dashboard:
         snapshot, project, path = self._found(slug, conversation)
         host = project.host(self.catalogue.base)
         return {
-            "schema": SCHEMA,
             "records": [shelf.said() for shelf in conversation_records(host, path)],
             "runs": [
                 {
@@ -841,7 +829,6 @@ class Dashboard:
         live = self._written_live(snapshot, project, host, path)
         made = self.conversations.made(host, path, live)
         return {
-            "schema": SCHEMA,
             "project": _project_ref(project),
             "conversation": _row_said(self.conversations.row(host, path)),
             "figures": None if made is None else made.brief,
@@ -865,7 +852,6 @@ class Dashboard:
         view, _ = self._trace(slug, conversation, wait)
         total, listed = view.events(choice, offset, limit, latest_first)
         return {
-            "schema": SCHEMA,
             "made": view.made,
             "total": total,
             "all": view.count,
@@ -890,7 +876,7 @@ class Dashboard:
         processes, each program it started under the one that started it
         (see Commands.tree of commands.py)."""
         view, _ = self._trace(slug, conversation, wait)
-        said = {"schema": SCHEMA, "made": view.made, **view.section(name)}
+        said = {"made": view.made, **view.section(name)}
         if name is Section.TIMELINE:
             said["turns"] = [
                 {key: turn[key] for key in ("n", "start", "took", "prompt", "running")}
@@ -913,7 +899,6 @@ class Dashboard:
         view, _ = self._trace(slug, conversation, wait)
         total, said = view.commands(query or CommandQuery(), offset, limit)
         return {
-            "schema": SCHEMA,
             "made": view.made,
             "total": total,
             "all": view.commands_count,
@@ -942,7 +927,6 @@ class Dashboard:
         if found is None:
             raise NotFound("no such event")
         return {
-            "schema": SCHEMA,
             "made": view.made,
             "event": found,
             "kept": found["values"] is not None,

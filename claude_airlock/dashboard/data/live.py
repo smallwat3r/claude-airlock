@@ -69,8 +69,6 @@ ENDED_KEPT_SECONDS = 60.0
 # the watcher gives them (every 30 seconds, sooner near a limit): an hour
 # and more
 HEALTH_KEPT = 160
-# Of each running run, the latest events kept for the list of runs
-LATEST_KEPT = 1
 # Of each project followed, the most conversations said to have lines
 # dated ahead, each once: a session makes as many transcripts as it likes
 MOST_SAID_AHEAD = 20

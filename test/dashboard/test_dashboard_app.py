@@ -21,6 +21,7 @@ from dashboard_harness import GIVEN, SECURED, AppTest
 from harness import LauncherTest, wait_until
 from uvicorn.protocols.http.flow_control import FlowControl
 
+from claude_airlock import __version__
 from claude_airlock.dashboard import __main__ as dashboard_main
 from claude_airlock.dashboard import web
 from claude_airlock.dashboard.access import (
@@ -180,7 +181,7 @@ class TokenTest(AppTest):
         cookie = f"airlock_dashboard_{self.port}={GIVEN}"
         answer = self.ask("/api/v1/meta", headers={"Cookie": cookie})
         assert answer.status == 200
-        assert answer.json()["schema"] == 1
+        assert answer.json()["version"] == __version__
         # Whoever reads the address later, in the browser's history or
         # in the arguments it was started with, gets nothing for it
         again = self.ask(f"/?code={code}")

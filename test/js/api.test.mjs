@@ -44,7 +44,7 @@ test("what is empty, false or not known is left out of a query", () => {
 });
 
 test("an event is asked for with the made of the list its place is of", async () => {
-  const asked = answering(200, { schema: 1, made: 1796944209.7019358, event: {}, kept: true });
+  const asked = answering(200, { made: 1796944209.7019358, event: {}, kept: true });
   await api.event("web-1", "70c0f35a", 12, 1796944209.7019358);
   assert.deepEqual(asked, [
     "/api/v1/projects/web-1/conversations/70c0f35a/events/12?made=1796944209.7019358",
@@ -52,7 +52,7 @@ test("an event is asked for with the made of the list its place is of", async ()
 });
 
 test("what a route is named by is encoded, whatever a session named it", async () => {
-  const asked = answering(200, { schema: 1 });
+  const asked = answering(200, { trace: {} });
   await api.trace("web 1", "../../meta?x=#y");
   assert.deepEqual(asked, ["/api/v1/projects/web%201/conversations/..%2F..%2Fmeta%3Fx%3D%23y"]);
 });
@@ -125,7 +125,7 @@ function following(work) {
 }
 
 test("a trace still being read is asked for again after the wait its answer names", async () => {
-  const asked = answeringInTurn(READING, READING, [200, { schema: 1, trace: {} }]);
+  const asked = answeringInTurn(READING, READING, [200, { trace: {} }]);
   const state = following(api.trace("web-1", "70c0f35a"));
   await settled();
   assert.equal(asked.length, 1);
@@ -138,7 +138,7 @@ test("a trace still being read is asked for again after the wait its answer name
   assert.equal(asked.length, 2);
   mock.timers.tick(2000);
   await settled();
-  assert.deepEqual(state.answer, { schema: 1, trace: {} });
+  assert.deepEqual(state.answer, { trace: {} });
   assert.equal(new Set(asked).size, 1);
 });
 
@@ -194,7 +194,7 @@ test("the wait an answer names is kept within bounds, whatever it says", async (
     ["Wed, 21 Oct 2026 07:28:00 GMT", 2000, 2000],
   ]) {
     const reading = [503, { error: "being read", reading: true }, { "Retry-After": named }];
-    const asked = answeringInTurn(reading, [200, { schema: 1 }]);
+    const asked = answeringInTurn(reading, [200, { trace: {} }]);
     const state = following(api.trace("web-1", "70c0f35a"));
     await settled();
     mock.timers.tick(least - 1);
@@ -202,7 +202,7 @@ test("the wait an answer names is kept within bounds, whatever it says", async (
     assert.equal(asked.length, 1, `Retry-After: ${named}, asked again too soon`);
     mock.timers.tick(most - least + 1);
     await settled();
-    assert.deepEqual(state.answer, { schema: 1 }, `Retry-After: ${named}`);
+    assert.deepEqual(state.answer, { trace: {} }, `Retry-After: ${named}`);
     mock.timers.reset();
   }
 });

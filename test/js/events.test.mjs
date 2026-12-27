@@ -72,7 +72,6 @@ class Conversation {
       this.requests.push([offset, limit]);
       const places = Array.from({ length: this.count }, (_, at) => this.count - 1 - at);
       return {
-        schema: 1,
         made: this.made,
         total: this.count,
         all: this.count,
@@ -702,7 +701,6 @@ class Written {
       const listed = this.events.map((one, i) => ({ ...one, i }));
       if (newest) listed.reverse();
       return {
-        schema: 1,
         made: this.made,
         total: listed.length,
         all: listed.length,

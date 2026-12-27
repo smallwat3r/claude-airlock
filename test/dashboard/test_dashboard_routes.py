@@ -21,6 +21,7 @@ from dashboard_harness import (
 )
 from harness import wait_until
 
+from claude_airlock import __version__
 from claude_airlock.dashboard.data import conversations
 from claude_airlock.dashboard.data.containers import list_containers
 from claude_airlock.dashboard.trace.views import MadeTrace
@@ -81,7 +82,7 @@ class TraceRoutesTest(RecordedTest):
                 conversation_routes.RETRY_SECONDS
             )
         # The other routes answer meanwhile
-        assert self.said("/meta")["schema"] == 1
+        assert self.said("/meta")["version"] == __version__
         assert self.said("/runs")["total"] == 1
         let.set()
         monkeypatch.setattr(conversation_routes, "TRACE_WAIT_SECONDS", 30.0)

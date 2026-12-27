@@ -67,11 +67,10 @@ function serving(trace) {
         eventOf(offset + at),
       );
       const total = trace.events;
-      return Response.json({ schema: 1, events, made: trace.made, total, all: total });
+      return Response.json({ events, made: trace.made, total, all: total });
     }
     const index = Number(url.pathname.split("/").at(-1));
     return Response.json({
-      schema: 1,
       made: trace.made,
       event: { ...eventOf(index), values: null },
     });

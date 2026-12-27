@@ -20,8 +20,6 @@ from ...report.records.predicates import asked_for
 # docker/squid.conf): a request at these ports, and a tunnel at these
 LISTED_PORTS = frozenset({80, 443, 22})
 TUNNEL_PORTS = frozenset({443, 22})
-# The file a host is allowed in, of the checkout the launcher runs from
-ALLOWLIST = "docker/allowed-domains.txt"
 # A name the allowlist can hold as it is: labels of letters, digits,
 # hyphens and underscores, as long as a name can be. A page copies it
 # for the reader to add there, so nothing else of the session's making.

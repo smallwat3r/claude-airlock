@@ -28,7 +28,6 @@ import {
 import { turnQuery } from "/assets/js/filters.js";
 
 const NOTHING = {
-  schema: 1,
   made: 0,
   start: 1000,
   end: 2000,
