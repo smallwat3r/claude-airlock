@@ -2,11 +2,13 @@
 itself.
 
 A request is answered only with the dashboard's token, in a cookie or as
-a bearer token, and only under a name of the loopback: the address alone
-keeps the network out, not a session on Docker Desktop, whose
-host.docker.internal is the host's loopback, nor a page of another site,
-which the browser lets send requests to it. The token is made once, or
-anew when asked (--dashboard --new-key), and kept in a file of the
+a bearer token, and only under a name of the loopback, or that of the
+address the user reaches it at from elsewhere
+(CLAUDE_AIRLOCK_DASHBOARD_URL): the address alone keeps the network out,
+not a session on Docker Desktop, whose host.docker.internal is the host's
+loopback, nor a page of another site, which the browser lets send
+requests to it. The token is made once, or anew when asked
+(--dashboard --new-key), and kept in a file of the
 user's alone in the launcher's state directory, which the dashboard's
 container reads (see sidecar.py). It is set as a cookie the browser
 sends to this host alone, never to another site's page (SameSite=Strict)
@@ -38,6 +40,7 @@ import threading
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from ..files import locked, write_whole
 from ..state import LOCKED
@@ -200,11 +203,11 @@ def made_code(directory: str) -> str:
     return code
 
 
-def entry_url(address: str, port: int, code: str) -> str:
-    """The address the user opens first, which has the dashboard give the
-    browser the token for a code of one use."""
-    shown = f"[{address}]" if ":" in address else address
-    return f"http://{shown}:{port}/?{CODE_PARAMETER}={code}"
+def entry_url(site: str, code: str) -> str:
+    """The address the user opens first, at a site the dashboard answers
+    at (http://airlock.localhost:29480), which has it give the browser
+    the token for a code of one use."""
+    return f"{site}/?{CODE_PARAMETER}={code}"
 
 
 class Codes:
@@ -242,11 +245,12 @@ class Codes:
 
 @dataclass(frozen=True)
 class Access:
-    """The token of the dashboard and the port of the host it is reached
-    at."""
+    """The token of the dashboard, the port of the host it is reached at,
+    and the address it is reached at from elsewhere, empty for none."""
 
     token: str
     port: int
+    url: str = ""
 
     @property
     def cookie_name(self) -> str:
@@ -261,11 +265,17 @@ class Access:
 
     def allowed_host(self, header: str | None) -> bool:
         """Whether a request was made to a name of the loopback, see
-        LOOPBACK_NAMES and UNDER_LOCALHOST."""
+        LOOPBACK_NAMES and UNDER_LOCALHOST, or to that of the address it is
+        reached at from elsewhere: a proxy in front of it passes on the
+        name the browser asked for."""
         name = host_name(header)
         if name is None:
             return False
-        return name in LOOPBACK_NAMES or UNDER_LOCALHOST.fullmatch(name) is not None
+        return (
+            name in LOOPBACK_NAMES
+            or UNDER_LOCALHOST.fullmatch(name) is not None
+            or name == urlsplit(self.url).hostname
+        )
 
     def authorised(self, authorization: str | None, cookie: str | None) -> bool:
         """Whether a request has the token, by its Authorization and its
@@ -293,9 +303,14 @@ class Access:
             if name.strip() == self.cookie_name
         ]
 
-    def cookie(self) -> str:
-        """The Set-Cookie value that gives the browser the token."""
+    def cookie(self, host: str | None) -> str:
+        """The Set-Cookie value that gives the browser the token, by the
+        Host header of its request: over HTTPS alone (Secure) at the
+        address from elsewhere, where that is one of HTTPS. On the
+        loopback it is asked for over HTTP."""
+        url = urlsplit(self.url)
+        secure = url.scheme == "https" and host_name(host) == url.hostname
         return (
             f"{self.cookie_name}={self.token}; Path=/; HttpOnly; SameSite=Strict;"
-            f" Max-Age={COOKIE_SECONDS}"
+            f" Max-Age={COOKIE_SECONDS}{'; Secure' if secure else ''}"
         )

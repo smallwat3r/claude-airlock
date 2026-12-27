@@ -244,8 +244,9 @@ claude-airlock --dashboard --new-key # a new key, locking out browsers that had 
   is holding it open. `CLAUDE_AIRLOCK_DASHBOARD=always` leaves it up
   after the last session, `0` keeps sessions from starting it.
 - **Where.** On the host's loopback only, at
-  `http://airlock.localhost:29480` or the next free port. The address `--dashboard` prints lets one browser
-  in, once, within a minute.
+  `http://airlock.localhost:29480` or the next free port. The address
+  `--dashboard` prints lets one browser in, once, within a minute. Your
+  tablet can reach it [over Tailscale](docs/dashboard.md#from-a-tablet-or-another-machine).
 - **Kept apart from the sessions.** It runs in its own container, on
   networks no session is on, and its key is stored where no session can
   read it. It only reads, and shows what sessions wrote as text, so a
@@ -368,6 +369,7 @@ What is recorded:
 | `CLAUDE_AIRLOCK_API_LOG` | `0` | `1` keeps every request Claude Code sends to the model, and each response. See [the requests to the model](docs/trace.md#the-requests-to-the-model) |
 | `CLAUDE_AIRLOCK_KEEP_DAYS=90` | `30` | Days to keep a session's records, from 1 to 36500. See [what is kept](docs/trace.md#what-is-kept) |
 | `CLAUDE_AIRLOCK_DASHBOARD` | `1` | When [the dashboard](#the-dashboard) runs: `1` from the first session to the last, `always` from the first session on, `0` only with `--dashboard` |
+| `CLAUDE_AIRLOCK_DASHBOARD_URL` | none | The address other machines reach the dashboard at, such as `https://machine.tailnet.ts.net`. Only read from the [config file](#the-config-file). See [from a tablet or another machine](docs/dashboard.md#from-a-tablet-or-another-machine) |
 
 How Claude Code runs:
 

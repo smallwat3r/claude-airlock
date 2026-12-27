@@ -18,7 +18,10 @@ it has to, and prints the address to open it at, until Ctrl-C, a kill or
 a terminal that is gone. --dashboard --url prints the address and ends,
 for the dashboard the sessions hold up. --dashboard --new-key makes the
 key anew first, and the dashboard is started again with it. An address
-holds a code of one use, never the key, see access.py.
+holds a code of one use, never the key, see access.py. Where the user
+reaches it from elsewhere, through a proxy of theirs in front of its port
+(CLAUDE_AIRLOCK_DASHBOARD_URL), --dashboard prints an address there too,
+and --url that one alone.
 
   DASHBOARD         the dashboard, on DASHBOARD_WEB, where its port is
                     published on the host's loopback, and on
@@ -478,9 +481,10 @@ def _token(host: Host, *, anew: bool = False) -> str:
         raise Fatal(f"the dashboard's key cannot be kept in {path}: {why}") from None
 
 
-def _way_in(host: Host, port: int) -> str:
-    """The address to open the dashboard at, with a new code of one use,
-    see made_code. Fatal when the code cannot be written down."""
+def _way_in(host: Host, site: str) -> str:
+    """The address to open the dashboard at a site it answers at, with a
+    new code of one use, see made_code. Fatal when the code cannot be
+    written down."""
     try:
         code = made_code(private_dir(_place(host, CODES)))
     except OSError as problem:
@@ -489,7 +493,7 @@ def _way_in(host: Host, port: int) -> str:
         raise Fatal(
             f"the dashboard's address cannot be made, no code is kept in {kept}: {why}"
         ) from None
-    return entry_url(ADDRESS_NAME, port, code)
+    return entry_url(site, code)
 
 
 def _free_port() -> int:
@@ -529,12 +533,16 @@ class Started:
     kept_back: tuple[str, ...] = ()
 
     @classmethod
-    def now(cls, host: Host, image: DashboardImage) -> Started:
-        """As it would be started now, the token made first when there
-        is none."""
+    def now(cls, host: Host, image: DashboardImage, url: str = "") -> Started:
+        """As it would be started now, told the address it is reached at
+        from elsewhere, if any, the token made first when there is
+        none."""
         proxied = is_socket(DOCKER_SOCK)
         logged = docker_ok("volume", "inspect", EGRESS_LOG_VOLUME)
-        command = (f"--proxy-log={EGRESS_ACCESS_LOG}",) if logged else ()
+        command = (
+            *([f"--url={url}"] if url else []),
+            *([f"--proxy-log={EGRESS_ACCESS_LOG}"] if logged else []),
+        )
         read = Read.of(host)
         options = _options(host, proxied, logged, read.places)
         key = token_mark(_token(host))
@@ -624,7 +632,11 @@ def _held(host: Host) -> bool:
 
 
 def _brought_up(
-    host: Host, image: DashboardImage, say: Callable[[str], None] = warn
+    host: Host,
+    image: DashboardImage,
+    say: Callable[[str], None] = warn,
+    *,
+    url: str = "",
 ) -> int | None:
     """Start the dashboard from the image, unless it runs as it would be
     started now, or it is no longer wanted: what started the build may
@@ -636,7 +648,7 @@ def _brought_up(
     with host.state.locked(Lock.DASHBOARD):
         if not _in_use(host):
             return None
-        started = Started.now(host, image)
+        started = Started.now(host, image, url)
         for kept_back in started.kept_back:
             say(kept_back)
         port = started.current()
@@ -715,13 +727,13 @@ def _log(host: Host) -> Iterator[IO[str]]:
         yield log
 
 
-def _bring_up(host: Host) -> None:
+def _bring_up(host: Host, url: str = "") -> None:
     """Start the dashboard for a session, building its image as needed,
-    with what went wrong written to the log: on a thread of its own, it
-    has no word to say on the session's terminal. Nor has docker, whose
-    commands write their errors to the log too (an image it fetches
-    first, a port taken meanwhile), one that does not end in its time
-    among them."""
+    told the address it is reached at from elsewhere, if any, with what
+    went wrong written to the log: on a thread of its own, it has no word
+    to say on the session's terminal. Nor has docker, whose commands
+    write their errors to the log too (an image it fetches first, a port
+    taken meanwhile), one that does not end in its time among them."""
     try:
         with _log(host) as log, errors_in(log):
             try:
@@ -729,7 +741,7 @@ def _bring_up(host: Host) -> None:
                 if _have_image(host, image, log, foreground=False):
                     # Written at once, ahead of what docker says after it
                     noted = partial(print, file=log, flush=True)
-                    _brought_up(host, image, noted)
+                    _brought_up(host, image, noted, url=url)
             except Exception as problem:  # noqa: BLE001, kept for --dashboard
                 log.write(f"the dashboard was not started: {problem}\n")
     except OSError:
@@ -783,7 +795,7 @@ def _say_let_go_waits() -> None:
 
 
 @contextmanager
-def _wanted(host: Host) -> Iterator[None]:
+def _wanted(host: Host, url: str) -> Iterator[None]:
     """The dashboard wanted for as long as the block lasts (see USE_FILE),
     and started in the background, unless it runs, once the block has
     lasted START_AFTER. Nothing where the file cannot be held."""
@@ -794,7 +806,7 @@ def _wanted(host: Host) -> Iterator[None]:
         return
     # Not waited for: what it does once the session is over is let go
     # of, and a build it started goes on for the next session
-    start = threading.Timer(START_AFTER, _bring_up, (host,))
+    start = threading.Timer(START_AFTER, _bring_up, (host, url))
     start.daemon = True
     start.start()
     try:
@@ -814,9 +826,9 @@ def dashboard_held(settings: Settings, host: Host, name: str) -> Iterator[None]:
     wants as it ends: what a --dashboard that was killed left, its proxy
     with the Docker socket, is not left for good where the sessions run
     without it. With always it is left up as the session ends."""
-    runs = settings.dashboard
+    runs, url = settings.dashboard, settings.dashboard_url
     try:
-        with _wanted(host) if runs.started else contextlib.nullcontext():
+        with _wanted(host, url) if runs.started else contextlib.nullcontext():
             yield
     finally:
         if runs.let_go:
@@ -941,7 +953,9 @@ def dashboard(settings: Settings, host: Host, args: list[str]) -> int:
     ending = _Ending()
     try:
         with ending.handled():
-            _shown(host, ending, runs, holding=args != [URL], anew=args == [NEW_KEY])
+            _shown(
+                host, ending, settings, holding=args != [URL], anew=args == [NEW_KEY]
+            )
     except _Told:
         pass
     return ending.status
@@ -963,7 +977,7 @@ def _new_key(host: Host) -> None:
 def _shown(
     host: Host,
     ending: _Ending,
-    runs: DashboardRuns,
+    settings: Settings,
     *,
     holding: bool,
     anew: bool = False,
@@ -971,7 +985,10 @@ def _shown(
     """Bring the dashboard up, its key made anew first when told, and
     print the address to open it at, then, holding, hold it up until
     Ctrl-C. Let go of it however that ends (see let_go), unless the
-    setting leaves it up."""
+    setting leaves it up. Where the user reaches it from elsewhere too,
+    holding prints an address for each, and otherwise the one from
+    elsewhere alone, which opens on this machine as well."""
+    runs, elsewhere = settings.dashboard, settings.dashboard_url
     use = lock_file(_place(host, USE_FILE), shared=True)
     try:
         image = DashboardImage.of_checkout()
@@ -979,7 +996,7 @@ def _shown(
             raise Fatal("the dashboard's image was not built, docker says why above")
         if anew:
             _new_key(host)
-        port = _brought_up(host, image, warn)
+        port = _brought_up(host, image, url=elsewhere)
         if port is None:
             raise Fatal("the dashboard was not started")
         if not _answering(port):
@@ -987,20 +1004,22 @@ def _shown(
                 f"the dashboard does not answer on {LOOPBACK}:{port}, docker logs"
                 f" {DASHBOARD} says why"
             )
-        url = _way_in(host, port)
+        here = f"http://{ADDRESS_NAME}:{port}"
         if not holding:
             # Alone on the output, for a script to open
-            said(sys.stdout, f"{url}\n")
+            said(sys.stdout, f"{_way_in(host, elsewhere or here)}\n")
             said(
                 sys.stderr,
                 f"{NAME}: the dashboard's address lets one browser in, once and"
                 f" within {CODE_SECONDS:.0f} seconds. {_how_long(runs)}\n",
             )
             return
+        there = f"or elsewhere:\n  {_way_in(host, elsewhere)}\n" if elsewhere else ""
         said(
             sys.stderr,
             f"{NAME}: the dashboard of every session on this machine, open in a"
-            f" browser here:\n  {url}\nThe address lets one browser in, once and"
+            f" browser here:\n  {_way_in(host, here)}\n{there}"
+            f"{'Each' if there else 'The'} address lets one browser in, once and"
             f" within {CODE_SECONDS:.0f} seconds, {NAME} --dashboard {URL} prints"
             f" another. {_how_long(runs, holding=True)}\n",
         )

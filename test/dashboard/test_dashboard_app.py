@@ -128,7 +128,10 @@ class GuardTest(AppTest):
             path += made_code(str(self.codes))
         answer = self.with_token(path, host=host.format(port=self.port))
         assert answer.status == 421
-        assert answer.body == b"this dashboard answers on localhost alone\n"
+        assert answer.body == (
+            b"this dashboard answers on localhost, and at the address"
+            b" CLAUDE_AIRLOCK_DASHBOARD_URL gives\n"
+        )
         assert "Set-Cookie" not in answer.headers
         self.assert_secured(answer, "no-cache" if path == "/" else "no-store")
 
@@ -150,6 +153,34 @@ class GuardTest(AppTest):
 
     def test_every_header_the_guard_sets_is_one_the_checks_hold_it_to(self):
         assert {**SECURED, "Cache-Control": "no-store"} == dict(SECURITY_HEADERS)
+
+
+class ElsewhereTest(AppTest):
+    """The dashboard as a proxy in front of it asks it for another machine:
+    under the name the browser asked for."""
+
+    NAME = "machine.tailnet.ts.net"
+    TOLD = (f"--url=https://{NAME}",)
+
+    def test_a_code_lets_a_browser_in_under_its_name(self):
+        assert self.ask("/api/v1/meta", host=self.NAME).status == 401
+        entered = self.ask(f"/?code={made_code(str(self.codes))}", host=self.NAME)
+        assert (entered.status, entered.headers["Location"]) == (303, "/")
+        (set_cookie,) = entered.headers.get_all("Set-Cookie")
+        assert set_cookie.endswith("; Secure")
+        sent = {"Cookie": set_cookie.partition(";")[0]}
+        answer = self.ask("/api/v1/meta", host=self.NAME, headers=sent)
+        assert answer.status == 200
+        self.assert_secured(answer, "no-store")
+
+    def test_the_loopback_is_answered_as_without_it(self):
+        entered = self.ask(f"/?code={made_code(str(self.codes))}")
+        assert entered.headers["Location"] == "/"
+        assert "Secure" not in entered.headers["Set-Cookie"]
+
+    def test_any_other_name_is_refused_all_the_same(self):
+        for name in ("evil.example", f"other.{self.NAME}", "tailnet.ts.net"):
+            assert self.with_token("/api/v1/meta", host=name).status == 421
 
 
 class TokenTest(AppTest):

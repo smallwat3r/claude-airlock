@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import signal
 import socket
 import stat
@@ -66,6 +67,8 @@ TAKEN = (
     " connectivity on endpoint claude-airlock-dashboard: port is already"
     " allocated.\n"
 )
+# Where a proxy of the user's serves the dashboard for other machines
+ELSEWHERE = "https://machine.tailnet.ts.net"
 REMOVED = [
     ["rm", "--force", DASHBOARD],
     ["rm", "--force", DOCKER],
@@ -146,7 +149,11 @@ class DashboardTest(LauncherTest):
 
     def way_in(self, said: str, port: str) -> str:
         """The code of the one address something said, of the port."""
-        head = f"http://{sidecar.ADDRESS_NAME}:{port}/?code="
+        return self.code_at(f"http://{sidecar.ADDRESS_NAME}:{port}", said)
+
+    def code_at(self, site: str, said: str) -> str:
+        """The code of the one address of a site something said."""
+        head = f"{site}/?code="
         assert said.count(head) == 1, said
         code = said.split(head)[1][:43]
         assert CODE.fullmatch(code)
@@ -322,6 +329,21 @@ class StartTest(DashboardTest):
         assert Access("A" * 43, sidecar.PORT).allowed_host(
             f"{sidecar.ADDRESS_NAME}:{sidecar.PORT}"
         )
+
+    def test_told_the_address_it_is_reached_at_from_elsewhere(self):
+        self.wanted()
+        without = sidecar.Started.now(self.host, IMAGE)
+        assert not [arg for arg in without.command if arg.startswith("--url")]
+        sidecar._brought_up(self.host, IMAGE, url=ELSEWHERE)
+        run = self.run_of(DASHBOARD)
+        assert run[run.index(IMAGE.tag) + 2 :] == [f"--url={ELSEWHERE}"]
+        # One started without it, or with another, is started again
+        now, other = (
+            sidecar.Started.now(self.host, IMAGE, url)
+            for url in (ELSEWHERE, "https://other.tailnet.ts.net")
+        )
+        assert f"--label={SIDECAR_CONFIG_LABEL}={now.config}" in run
+        assert len({without.config, now.config, other.config}) == 3
 
     def test_confined(self):
         self.wanted()
@@ -803,11 +825,12 @@ class HeldTest(DashboardTest):
 
     def test_wanted_while_held_and_let_go_after(self, monkeypatch: pytest.MonkeyPatch):
         self.left_behind(monkeypatch)
-        brought = threading.Event()
-        monkeypatch.setattr(sidecar, "_bring_up", lambda host: brought.set())
+        brought: queue.Queue[tuple[Host, str]] = queue.Queue()
+        monkeypatch.setattr(sidecar, "_bring_up", lambda *given: brought.put(given))
         monkeypatch.setattr(sidecar, "START_AFTER", 0.0)
-        with sidecar.dashboard_held(Settings(), self.host, "claude-p"):
-            assert brought.wait(10)
+        reached = Settings(dashboard_url=ELSEWHERE)
+        with sidecar.dashboard_held(reached, self.host, "claude-p"):
+            assert brought.get(timeout=10) == (self.host, ELSEWHERE)
             assert sidecar._in_use(self.host)
             assert not [call for call in self.calls() if is_removal(call)]
         assert [call for call in self.calls() if is_removal(call)] == REMOVED
@@ -817,7 +840,7 @@ class HeldTest(DashboardTest):
     ):
         self.left_behind(monkeypatch)
         brought = threading.Event()
-        monkeypatch.setattr(sidecar, "_bring_up", lambda host: brought.set())
+        monkeypatch.setattr(sidecar, "_bring_up", lambda *_: brought.set())
         monkeypatch.setattr(sidecar, "START_AFTER", 0.0)
         always = Settings(dashboard=DashboardRuns.ALWAYS)
         with sidecar.dashboard_held(always, self.host, "claude-p"):
@@ -828,8 +851,8 @@ class HeldTest(DashboardTest):
 
     def test_a_session_over_at_once_starts_none(self, monkeypatch: pytest.MonkeyPatch):
         # A one-shot run would build it, start it and remove it at once
-        brought: list[Host] = []
-        monkeypatch.setattr(sidecar, "_bring_up", brought.append)
+        brought: list[tuple[Host, str]] = []
+        monkeypatch.setattr(sidecar, "_bring_up", lambda *given: brought.append(given))
         before = set(threading.enumerate())
         with sidecar.dashboard_held(Settings(), self.host, "claude-p"):
             assert sidecar._held(self.host)
@@ -1122,6 +1145,35 @@ class CommandTest(DashboardTest):
         calls = self.calls()
         started = calls.index(self.run_of(DASHBOARD))
         assert not [call for call in calls[started:] if is_removal(call)]
+
+    def test_an_address_from_elsewhere_is_printed_besides_the_one_here(
+        self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ):
+        self.images_env(monkeypatch, IMAGE.tag)
+        reached = Settings(dashboard_url=ELSEWHERE)
+        assert sidecar.dashboard(reached, self.host, []) == 0
+        run = self.run_of(DASHBOARD)
+        assert run[-1] == f"--url={ELSEWHERE}"
+        port = run[-2].removeprefix("--port=")
+        said = capfd.readouterr().err
+        # Each with a code of its own: both browsers get in
+        codes = Codes(str(self.place(sidecar.CODES)))
+        assert codes.take(self.way_in(said, port))
+        assert codes.take(self.code_at(ELSEWHERE, said))
+        assert "Each address lets one browser in, once and within" in said
+
+    def test_url_prints_the_address_from_elsewhere_alone(
+        self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ):
+        self.images_env(monkeypatch, IMAGE.tag)
+        monkeypatch.setattr(sidecar, "threading", SimpleNamespace(Event=never))
+        self.wanted()
+        reached = Settings(dashboard_url=ELSEWHERE)
+        assert sidecar.dashboard(reached, self.host, ["--url"]) == 0
+        out = capfd.readouterr().out
+        code = self.code_at(ELSEWHERE, out)
+        assert out == f"{ELSEWHERE}/?code={code}\n"
+        assert Codes(str(self.place(sidecar.CODES))).take(code)
 
     def test_url_is_refused_when_no_session_holds_it_up(
         self, monkeypatch: pytest.MonkeyPatch

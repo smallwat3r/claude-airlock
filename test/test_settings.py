@@ -364,6 +364,71 @@ class SettingsListTest(LauncherTest):
         assert given - {"CLAUDE_AIRLOCK_SANDBOX"} <= set(NAMED.findall(told))
 
 
+class DashboardUrlTest(LauncherTest):
+    """CLAUDE_AIRLOCK_DASHBOARD_URL, the address the dashboard is reached at
+    from other machines."""
+
+    NAME = "CLAUDE_AIRLOCK_DASHBOARD_URL"
+
+    @pytest.mark.parametrize(
+        ("said", "read"),
+        [
+            ("https://machine.tailnet.ts.net", "https://machine.tailnet.ts.net"),
+            # As a browser or tailscale serve shows it
+            ("https://Machine.tailnet.ts.net/", "https://machine.tailnet.ts.net"),
+            ("https://machine.tailnet.ts.net:8443", None),
+            ("http://machine", None),
+            ("http://100.64.0.1:8080", None),
+            ("", ""),
+        ],
+    )
+    def test_read_from_the_config_file(self, said: str, read: str | None):
+        config = self.work / "config"
+        config.write_text(f"{self.NAME}={said}\n")
+        taken = settings.load_settings({}, str(config)).dashboard_url
+        assert taken == (said if read is None else read)
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "machine.tailnet.ts.net",
+            "ftp://machine.tailnet.ts.net",
+            "https://",
+            "https://machine..net",
+            "https://-machine.net",
+            "https://machine.net:",
+            "https://machine.net:https",
+            "https://machine.net/airlock",
+            "https://machine.net//",
+            "https://machine.net/?code=1",
+            "https://user@machine.net",
+            "https://machine.net\\@evil.example",
+            "https://machine net",
+            "https://" + "a" * 64 + ".net",
+        ],
+    )
+    def test_what_is_no_address_of_a_site_is_refused(self, said: str):
+        config = self.work / "config"
+        config.write_text(f"{self.NAME}={said}\n")
+        with pytest.raises(errors.Fatal, match=f"{self.NAME} must be an address"):
+            settings.load_settings({}, str(config))
+
+    def test_not_taken_from_the_environment(self):
+        # A .env a session wrote would have the codes that let a browser
+        # in printed for a site of its choice
+        self.write_config(f"{self.NAME}=https://machine.tailnet.ts.net")
+        for action in ((), ("--dashboard",), ("--dashboard", "--url")):
+            refused = self.launch(*action, **{self.NAME: "https://evil.example"})
+            assert refused.status == 1
+            assert f"{self.NAME} is taken from " in refused.stderr
+            assert "evil.example" not in refused.stdout + refused.stderr
+            assert refused.calls == []
+        # Set but empty says nothing, as of any text
+        config = str(self.home / ".config" / "claude-airlock" / "config")
+        read = settings.load_settings({self.NAME: ""}, config)
+        assert read.dashboard_url == "https://machine.tailnet.ts.net"
+
+
 class PassedEnvironmentTest(LauncherTest):
     """CLAUDE_AIRLOCK_PASS_ENV, the variables of the host's environment a
     session is passed: names of variables, none of the sandbox's own."""

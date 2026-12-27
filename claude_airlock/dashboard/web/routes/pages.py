@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import FileResponse, RedirectResponse, Response
 
 from ...access import CODE_PARAMETER
@@ -20,6 +20,7 @@ router = APIRouter()
 
 @router.get("/")
 def page(
+    request: Request,
     held: ServedDep,
     code: Annotated[
         str | None, Query(alias=CODE_PARAMETER, max_length=MOST_CODE)
@@ -35,5 +36,6 @@ def page(
     if not held.codes.take(code):
         return RedirectResponse("/#/locked", status_code=303)
     entered = RedirectResponse("/", status_code=303)
-    entered.headers.append("set-cookie", held.access.cookie())
+    cookie = held.access.cookie(request.headers.get("host"))
+    entered.headers.append("set-cookie", cookie)
     return entered

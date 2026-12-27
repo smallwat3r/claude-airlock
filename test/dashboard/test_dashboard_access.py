@@ -23,6 +23,8 @@ from claude_airlock.dashboard.access import Access
 
 GIVEN = "A" * 43
 PORT = 29480
+# Where a proxy of the user's serves it for other machines
+ELSEWHERE = "https://machine.tailnet.ts.net"
 
 
 class AccessTest:
@@ -88,6 +90,29 @@ class AccessTest:
     def test_any_other_name_is_not(self, header: str | None):
         assert not Access(GIVEN, PORT).allowed_host(header)
 
+    @pytest.mark.parametrize(
+        ("url", "header", "answered"),
+        [
+            (ELSEWHERE, "machine.tailnet.ts.net", True),
+            (ELSEWHERE, "Machine.tailnet.ts.net:443", True),
+            (ELSEWHERE + ":8443", "machine.tailnet.ts.net:8443", True),
+            ("http://machine", "machine", True),
+            # The loopback as without it, and nothing else besides
+            (ELSEWHERE, "airlock.localhost:29480", True),
+            (ELSEWHERE, "tailnet.ts.net", False),
+            (ELSEWHERE, "other.tailnet.ts.net", False),
+            (ELSEWHERE, "machine.tailnet.ts.net.evil.example", False),
+            (ELSEWHERE, "machine.tailnet.ts.net.", False),
+            (ELSEWHERE, None, False),
+            (ELSEWHERE, "", False),
+            ("", "machine.tailnet.ts.net", False),
+        ],
+    )
+    def test_the_name_of_the_address_from_elsewhere_is_answered(
+        self, url: str, header: str | None, answered: bool
+    ):
+        assert Access(GIVEN, PORT, url).allowed_host(header) is answered
+
     def test_the_token_as_a_bearer_or_in_the_cookie_of_its_port(self):
         given = Access(GIVEN, PORT)
         assert given.authorised(f"Bearer {GIVEN}", None)
@@ -152,7 +177,7 @@ class AccessTest:
         assert not Access(GIVEN, PORT).authorised(authorization, cookie)
 
     def test_the_cookie_is_for_this_site_alone_and_no_script(self):
-        set_cookie = Access(GIVEN, PORT).cookie()
+        set_cookie = Access(GIVEN, PORT).cookie(f"localhost:{PORT}")
         jar: SimpleCookie = SimpleCookie()
         jar.load(set_cookie)
         morsel = jar[f"airlock_dashboard_{PORT}"]
@@ -162,13 +187,31 @@ class AccessTest:
         assert morsel["path"] == "/"
         assert morsel["max-age"] == str(access.COOKIE_SECONDS)
         assert "Domain" not in set_cookie
+        # A browser would not keep it where it was asked for over HTTP
+        assert not morsel["secure"]
+
+    @pytest.mark.parametrize(
+        ("url", "host", "secure"),
+        [
+            (ELSEWHERE, "machine.tailnet.ts.net", True),
+            (ELSEWHERE + ":8443", "Machine.tailnet.ts.net:8443", True),
+            (ELSEWHERE, f"airlock.localhost:{PORT}", False),
+            ("http://machine.tailnet.ts.net", "machine.tailnet.ts.net", False),
+        ],
+    )
+    def test_the_cookie_of_an_address_of_https_goes_over_it_alone(
+        self, url: str, host: str, secure: bool
+    ):
+        given = Access(GIVEN, PORT, url).cookie(host)
+        assert given.endswith("; Secure") is secure
+        assert given.removesuffix("; Secure") == Access(GIVEN, PORT).cookie(host)
 
     def test_the_way_in_holds_a_code_and_never_the_token(self):
         assert (
-            access.entry_url("127.0.0.1", PORT, GIVEN)
-            == f"http://127.0.0.1:{PORT}/?code={GIVEN}"
+            access.entry_url(f"http://airlock.localhost:{PORT}", GIVEN)
+            == f"http://airlock.localhost:{PORT}/?code={GIVEN}"
         )
-        assert access.entry_url("::1", PORT, GIVEN).startswith(f"http://[::1]:{PORT}/")
+        assert access.entry_url(ELSEWHERE, GIVEN) == f"{ELSEWHERE}/?code={GIVEN}"
         assert not hasattr(Access(GIVEN, PORT), "entry_url")
 
     def test_every_answer_keeps_what_it_shows_to_this_page(self):

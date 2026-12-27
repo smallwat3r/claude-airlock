@@ -42,12 +42,39 @@ or `open` on macOS. `--new-key` signs out every browser.
   cannot, add `127.0.0.1 airlock.localhost` to `/etc/hosts`.
   `localhost` and `127.0.0.1` work too, but you sign in to each name
   separately.
-- **From another machine**, forward the port over SSH and open the
-  address `--dashboard` printed:
 
-  ```
-  ssh -L 29480:127.0.0.1:29480 you@host
-  ```
+### From a tablet or another machine
+
+With [Tailscale](https://tailscale.com) on both, your tailnet can reach
+the dashboard over HTTPS:
+
+1. Put the address the machine has on your tailnet in
+   `~/.config/claude-airlock/config`:
+
+   ```
+   CLAUDE_AIRLOCK_DASHBOARD_URL=https://machine.tailnet.ts.net
+   ```
+
+2. Run `sudo tailscale serve --bg 29480`. It carries on after a reboot.
+3. Sign the other device in. `claude-airlock --dashboard` now prints an
+   address for it too, and `--url` prints that one alone, here as a QR
+   code to scan:
+
+   ```
+   qrencode -t ansiutf8 "$(claude-airlock --dashboard --url)"
+   ```
+
+Set `CLAUDE_AIRLOCK_DASHBOARD=always` too if you want to look at it when
+no session runs. Do not use `tailscale funnel`, which would put it on the
+internet. Any other proxy that serves the dashboard under a name of its
+own works the same way.
+
+Without Tailscale, forward the port over SSH and open the address
+`--dashboard` prints:
+
+```
+ssh -L 29480:127.0.0.1:29480 you@host
+```
 
 ### Without a port
 
@@ -69,7 +96,7 @@ port 80 in front of it. With [Caddy](https://caddyserver.com) on Linux:
 4. Sign in once at the address `--dashboard` prints.
 
 If port 29480 is taken when the dashboard starts, it moves to the next
-free one, and the Caddyfile has to follow.
+free one, and the Caddyfile has to follow, as does `tailscale serve`.
 
 ## The pages
 
@@ -344,7 +371,9 @@ A query is words, which must all match, and keys with values:
   which only you can read, and never appears in an address: the one
   `--dashboard` prints holds a code that works once, within a minute. A
   request without the key is refused, and so is one for a name other
-  than the loopback's. If a fresh address says locked, someone used its
+  than the loopback's or the one in `CLAUDE_AIRLOCK_DASHBOARD_URL`. That
+  setting is only read from the config file, as a session could write a
+  `.env` that sets it. If a fresh address says locked, someone used its
   code first: run `claude-airlock --dashboard --new-key`.
 - **Where the cookie goes.** Browsers send a cookie to a host whatever
   the port, so anything else answering on 127.0.0.1 gets it too: a

@@ -213,6 +213,9 @@ class Settings:
     # Whether a session starts the dashboard of every session, unless one
     # runs, and whether it is removed with the last of them
     dashboard: DashboardRuns = DashboardRuns.WITH_SESSIONS
+    # The address the dashboard is reached at from other machines, that of
+    # a proxy the user runs in front of it (tailscale serve), "" for none
+    dashboard_url: str = ""
     # None is ~/claude-shared when it exists, "" no shared directory
     shared_dir: str | None = None
     extra_dirs: tuple[str, ...] = ()
@@ -392,6 +395,19 @@ def _days(value: str) -> int | None:
     return days if 1 <= days <= MOST_DAYS else None
 
 
+# What a site is reached at: its scheme, its name and its port, with no
+# more after them than the slash a browser shows
+_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+_SITE = re.compile(rf"(https?://(?:{_LABEL}\.)*{_LABEL}(?::[0-9]{{1,5}})?)/?")
+
+
+def _site(value: str) -> str | None:
+    """The address of a site in small letters and without a slash at its
+    end, none for what is not one."""
+    said = _SITE.fullmatch(value.strip().lower())
+    return said.group(1) if said else None
+
+
 @dataclass(frozen=True)
 class Loosens:
     """When a value of a setting takes back what another restricts or
@@ -563,6 +579,10 @@ class Setting:
     # What to mount next to a project is a per-project choice, not a
     # default for every session: not taken from the config file
     config_file: bool = True
+    # What gives a way into what the user alone sees is not taken from the
+    # environment, which a .env a session wrote can set: from the config
+    # file alone
+    environment: bool = True
     # For a list of globs of file names: none holds a blank, see _items
     globs: bool = False
     # For a text, what it is read as, and for a list, what each item is
@@ -801,6 +821,19 @@ SETTINGS = (
         loosens=None,
     ),
     Setting(
+        "DASHBOARD_URL",
+        Kind.TEXT,
+        "address other machines reach the dashboard at, of tailscale serve or"
+        " another proxy in front of it",
+        reads=_site,
+        wanted="an address with nothing after its name and port"
+        " (https://machine.tailnet.ts.net)",
+        # The codes that let a browser in are printed for it, and the
+        # dashboard answers to its name
+        environment=False,
+        loosens=None,
+    ),
+    Setting(
         "SHARED_DIR",
         Kind.NAME,
         "scratch directory shared between sessions, empty for none",
@@ -849,6 +882,8 @@ def settings_help() -> str:
             says += f" (default {default})"
         if not setting.config_file:
             says += ", not taken from the config file"
+        if not setting.environment:
+            says += ", taken from the config file alone"
         lines += textwrap.wrap(
             says,
             width=78,
@@ -996,7 +1031,8 @@ def load_settings(env: Mapping[str, str], config_file: str) -> Settings:
     is none aborts, as it does in the config file. So does a value of the
     file its setting does not take, also where the environment wins: it
     is as wrong at the next launch, and what the environment loosens is
-    told against it, see loosened."""
+    told against it, see loosened. And so does a setting the environment
+    is not to say, see Setting.environment."""
     file_values = _read_config_file(config_file)
     defaults = Settings()
     known = {setting.variable for setting in SETTINGS} | SESSION_SAID
@@ -1006,6 +1042,12 @@ def load_settings(env: Mapping[str, str], config_file: str) -> Settings:
         # As in the config file: CLAUDE_AIRLOCK_NETFILTER=1 would
         # otherwise start a session without its filter, and say nothing
         raise Fatal(f"not a known setting: {', '.join(unknown)}, see {NAME} --help")
+    for setting in SETTINGS:
+        if not setting.environment and _said(setting, env) is not None:
+            raise Fatal(
+                f"{setting.variable} is taken from {config_file} alone, unset it in"
+                " the environment"
+            )
 
     def read(setting: Setting) -> Any:
         said, in_file = _said(setting, env), _said(setting, file_values)

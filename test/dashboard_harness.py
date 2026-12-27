@@ -234,6 +234,9 @@ class AppTest(LauncherTest):
     its container runs and what it serves it with (main of __main__.py),
     on a port the system gives, in a thread of the check."""
 
+    # What it is told besides its port
+    TOLD: tuple[str, ...] = ()
+
     @pytest.fixture(autouse=True)
     def served(self, sandbox: None, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         listening = socket.socket()
@@ -252,7 +255,7 @@ class AppTest(LauncherTest):
         monkeypatch.setattr(dashboard_main, "wired", lambda host: self.wired)
         ran: list[tuple[ASGIApp, dict]] = []
         monkeypatch.setattr(uvicorn, "run", lambda app, **told: ran.append((app, told)))
-        assert dashboard_main.main(["--port", str(self.port)]) == 0
+        assert dashboard_main.main(["--port", str(self.port), *self.TOLD]) == 0
         ((made, options),) = ran
         # On the socket of the check, quiet, and not waited for as long
         # once it is over

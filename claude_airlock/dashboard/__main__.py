@@ -11,6 +11,9 @@ docker publishes it on the host's loopback alone. Run anywhere else, as
 a check of the dashboard on the host, it is to be given the loopback:
 nothing refuses another address.
 
+--url says what address it is reached at from elsewhere, that of a proxy
+the user runs in front of it: it answers to its name too (see access.py).
+
 --proxy-log says where the egress proxy's log is, the volume it is kept
 in mounted read-only (see sidecar.py): what the filtered sessions ask of
 it is read there, as they run and in their traces (see Host.egress_log)."""
@@ -44,6 +47,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--listen", default=EVERYWHERE, help="the address to listen on")
     parser.add_argument("--listen-port", type=int, default=PORT)
+    parser.add_argument(
+        "--url", default="", help="the address it is reached at from elsewhere"
+    )
     parser.add_argument("--proxy-log", help="where the egress proxy's log is mounted")
     args = parser.parse_args(argv)
     found = detect_host(os.environ)
@@ -55,7 +61,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"the dashboard has no token: {problem}", file=sys.stderr)
         return 1
     codes = Codes(os.path.join(kept, CODES))
-    app = create_app(wired(host), Access(token, args.port), codes=codes)
+    access = Access(token, args.port, args.url)
+    app = create_app(wired(host), access, codes=codes)
     uvicorn.run(
         app,
         host=args.listen,

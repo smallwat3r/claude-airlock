@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from ...settings import variable
 from ..access import SECURITY_HEADERS, Access
 from ..api import API
 
@@ -29,12 +30,18 @@ def _header_pairs(cache: str) -> Headers:
 OURS = frozenset(name for name, _ in _header_pairs(""))
 OF_API = _header_pairs("no-store")
 OF_PAGES = _header_pairs("no-cache")
+# What a request to a name the dashboard does not answer to is told: the
+# user who put a proxy in front of it reads there what is missing
+OTHER_NAME = (
+    "this dashboard answers on localhost, and at the address"
+    f" {variable('dashboard_url')} gives"
+)
 
 
 class Guard:
-    """One request made to a name that is not the loopback's is refused
-    (421), as DNS rebinding makes them, one of a method that is not GET
-    too (405), and the headers of every answer are set."""
+    """One request made to a name the dashboard does not answer to is
+    refused (421), as DNS rebinding makes them, one of a method that is
+    not GET too (405), and the headers of every answer are set."""
 
     def __init__(self, app: ASGIApp, access: Access) -> None:
         self.app = app
@@ -50,9 +57,7 @@ class Guard:
         hosts = [value for name, value in scope["headers"] if name == b"host"]
         named = hosts[0].decode("latin-1") if len(hosts) == 1 else None
         if not self.access.allowed_host(named):
-            await _plain(
-                send, headers, 421, "this dashboard answers on localhost alone"
-            )
+            await _plain(send, headers, 421, OTHER_NAME)
             return
         if scope["method"] != "GET":
             await _plain(send, headers, 405, "only GET is answered", (b"allow", b"GET"))
