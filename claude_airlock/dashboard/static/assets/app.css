@@ -48,7 +48,6 @@ td.num,
 .allow__how code,
 .allow__list,
 .box__count,
-.brand,
 .became,
 .call-said,
 .chart__tick,
@@ -252,25 +251,11 @@ svg {
   border-bottom: var(--size-hairline) solid var(--color-border);
 }
 
-.brand {
-  display: inline-flex;
-  align-items: center;
-  font-weight: var(--weight-bold);
-  color: var(--color-text-primary);
-  text-decoration: none;
-}
-
-.brand:hover {
-  color: var(--color-text-primary);
-}
-
-.brand__mark {
-  color: var(--color-accent);
-}
-
+/* Its first word over the text of the page */
 .nav {
   display: flex;
   align-items: stretch;
+  margin-left: calc(-1 * var(--space-3));
 }
 
 .nav__link {
@@ -4281,6 +4266,7 @@ button.ev__link[aria-pressed="true"] {
 
   .nav {
     flex-basis: 100%;
+    margin-left: 0;
     order: 1;
     overflow-x: auto;
     scrollbar-width: none;
@@ -4348,6 +4334,7 @@ button.ev__link[aria-pressed="true"] {
   }
 
   .search-trigger {
+    flex: 1;
     width: auto;
   }
 

@@ -3,7 +3,6 @@
 
 import { h } from "preact";
 import { cx } from "../dom.js";
-import { Brand } from "../components/ui.js";
 
 /** @import { TerminalState, TerminalWork } from "../types" */
 /** @import { Tone } from "../components/ui.js" */
@@ -37,17 +36,15 @@ export function Head({ work, state, size = null, fitted = false, onFit }) {
   return h(
     "header",
     { class: "topbar" },
-    h(Brand, { href: "/#/" }),
     h(
       "div",
       { class: "tty__name" },
-      work
-        ? h(
-            "nav",
-            { class: "crumbs", "aria-label": "Breadcrumb" },
-            h("a", { href: work.href }, work.project),
-          )
-        : null,
+      // The way back: the project of the session, the overview without one
+      h(
+        "nav",
+        { class: "crumbs", "aria-label": "Breadcrumb" },
+        work ? h("a", { href: work.href }, work.project) : h("a", { href: "/#/" }, "overview"),
+      ),
       h("h1", { class: "tty__title" }, work ? work.title : "terminal"),
     ),
     h(

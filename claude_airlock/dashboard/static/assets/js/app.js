@@ -30,7 +30,7 @@ import { Palette } from "./components/search.js";
 import { startSession } from "./components/starting.js";
 import { keyOfTab, pressTab, pressTabAt, showInPanel } from "./components/tabs.js";
 import { Toasts } from "./components/toasts.js";
-import { Brand, Keys } from "./components/ui.js";
+import { Keys } from "./components/ui.js";
 import { ProjectCode } from "./views/code.js";
 import { Conversation } from "./views/conversation.js";
 import { Boundary, Locked, Missing } from "./views/locked.js";
@@ -426,7 +426,6 @@ function Topbar({ name }) {
   return h(
     "header",
     { class: "topbar" },
-    h(Brand, { href: "#/" }),
     h(
       "nav",
       { class: "nav", "aria-label": "Pages" },
