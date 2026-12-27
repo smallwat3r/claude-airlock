@@ -188,7 +188,9 @@ def test_a_check_of_the_smoke_test_that_failed_early_is_said(tmp_path: Path):
         "     gave up",
         "ok   next",
         "FAIL session exited with an error, see below",
-        "claude-airlock: no such image",
+        "docker: Error response from daemon: no space left on device",
+        "",
+        "claude-airlock: the session did not start",
         *last,
     ]
     log.write_text("\n".join(lines))
@@ -197,9 +199,14 @@ def test_a_check_of_the_smoke_test_that_failed_early_is_said(tmp_path: Path):
         *lines[2:5],
         "...",
         *lines[6:8],
+        lines[9],
         "...",
         *said,
     ]
+    # What failed ahead of why, where there is no room for all of it
+    many = [line for n in range(38) for line in (f"FAIL {n}", *["x" * 400] * 5)]
+    log.write_text("\n".join(many))
+    assert {f"FAIL {n}" for n in range(38)} <= set(said_of(log).split("\n"))
 
 
 def test_why_a_step_of_an_image_failed_is_said_whatever_its_length(tmp_path: Path):

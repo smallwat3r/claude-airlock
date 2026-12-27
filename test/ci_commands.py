@@ -22,10 +22,12 @@ MOST_LINES = 20
 MOST_OF_A_LINE = 300
 MOST_SAID = 4000
 # How a line starts that says something failed, a check of make smoke or a
-# step of an image, and those after it that say why (see check and session
-# of smoke/run.sh)
+# step of an image. As many as these after it can say why, up to the next
+# check that passed: what the check wrote, or the launcher and docker as a
+# session ended (see check and session of smoke/run.sh).
 _FAILED = re.compile(r"(?:#\d+ )?(?:FAIL|ERROR)\b")
-_WHY = ("     ", "claude-airlock: ")
+_PASSED = "ok "
+MOST_WHY = 10
 # What docker says again of the step that failed, once all of them ended:
 # its last lines, from its name to a rule. The lines of the Dockerfile the
 # step is come after it, a step of thirty lines as thirty.
@@ -50,19 +52,27 @@ def as_property(text: str) -> str:
 
 
 def of_the_failure(lines: Sequence[str]) -> list[int]:
-    """Which lines of a log say what failed and why, see _FAILED and
-    _STEP."""
-    found = []
-    failed = in_step = False
+    """Which lines of a log say what failed, then which say why, see
+    _FAILED and _STEP."""
+    failed, why = [], []
+    in_step = False
+    after = 0
     for number, line in enumerate(lines):
         if line.startswith(_STEP):
             in_step = True
         elif line == _RULE:
             in_step = False
-        failed = bool(_FAILED.match(line)) or (failed and line.startswith(_WHY))
-        if failed or in_step:
-            found.append(number)
-    return found
+        if _FAILED.match(line):
+            failed.append(number)
+            after = MOST_WHY
+        elif in_step:
+            why.append(number)
+        elif after and line != _RULE and not line.startswith(_PASSED):
+            why.append(number)
+            after -= 1
+        else:
+            after = 0
+    return failed + why
 
 
 def _short(line: str) -> str:
@@ -76,9 +86,9 @@ def _short(line: str) -> str:
 
 
 def said_of(log: Path) -> str:
-    """What a log says of why it ended in a failure: the lines of the
-    failure from the first on, then as many of the last ones, no more
-    than MOST_SAID characters together, in the order of the log."""
+    """What a log says of why it ended in a failure: what failed, then
+    why, then as many of the last lines, no more than MOST_SAID characters
+    together, in the order of the log."""
     text = _ESCAPES.sub("", log.read_text(encoding="utf-8", errors="replace"))
     lines = [_short(line.rstrip()) for line in text.split("\n") if line.strip()]
     last = range(len(lines) - 1, max(-1, len(lines) - 1 - MOST_LINES), -1)
