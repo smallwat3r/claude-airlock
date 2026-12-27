@@ -71,15 +71,26 @@ Documentation:
 ## Install
 
 ```
-git clone https://github.com/smallwat3r/claude-airlock.git ~/code/claude-airlock
-export PATH="$PATH:$HOME/code/claude-airlock/bin"
+git clone https://github.com/smallwat3r/claude-airlock.git ~/.local/share/claude-airlock
+export PATH="$PATH:$HOME/.local/share/claude-airlock/bin"
 ```
 
 Or symlink the launcher into a directory already on your `PATH`. It
 finds the rest of the checkout through the link:
 
 ```
-ln -s ~/code/claude-airlock/bin/claude-airlock ~/.local/bin/claude-airlock
+ln -s ~/.local/share/claude-airlock/bin/claude-airlock ~/.local/bin/claude-airlock
+```
+
+Never start a session in this clone or in a directory above it. The
+launcher runs on your host, so a session that can write it could change
+what runs there. To work on claude-airlock itself, use a second clone.
+
+To update, pull, then restart `claude-airlock --dashboard` if you keep it
+running:
+
+```
+git -C ~/.local/share/claude-airlock pull
 ```
 
 ## Usage

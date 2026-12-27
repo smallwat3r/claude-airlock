@@ -522,7 +522,7 @@ how you use the sandbox. The narrower ones:
   early on your `PATH` (direnv's `PATH_add`, `node_modules/.bin`). Start
   the launcher outside the virtual environment, with such directories
   after the system's on `PATH`, or with an explicit interpreter
-  (`/usr/local/bin/python3 ~/code/claude-airlock/bin/claude-airlock`).
+  (`/usr/local/bin/python3 ~/.local/share/claude-airlock/bin/claude-airlock`).
 - **Transcript directories can collide.** Claude Code names them after
   the project's path, with every character that is not an ASCII letter
   or digit turned into a dash, so `my-app` and `my_app` share one, and

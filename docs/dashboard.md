@@ -138,31 +138,27 @@ What such a session gets:
 
 **If claude-airlock is one of your projects**, its sessions can change
 the launcher, which runs on your host. The dashboard then starts no
-session from that checkout. Run `--dashboard` from a second clone that
-you never open in a session, and `git pull` there once you have read what
-changed:
-
-```
-git clone https://github.com/smallwat3r/claude-airlock.git ~/.local/share/claude-airlock
-~/.local/share/claude-airlock/bin/claude-airlock --dashboard
-```
+session from that checkout. Work on it in a second clone, run
+`--dashboard` from the [installed one](../README.md#install), which you
+never open in a session, and `git pull` there once you have read what
+changed.
 
 Restart `--dashboard` after each pull, it runs the old code until then.
-Keep both checkouts at the same version when you can: when they differ,
+Keep both clones at the same version when you can: when they differ,
 the dashboard restarts each time a session starts from the other one, and
 the older one refuses to run once the config file has a setting it does
 not know.
 
 To have `--dashboard` always running, make it a systemd service. Put this
 in `~/.config/systemd/user/airlock-dashboard.service`, with the path of
-your checkout, or of that clone:
+your clone if it is elsewhere:
 
 ```
 [Unit]
 Description=claude-airlock dashboard
 
 [Service]
-ExecStart=%h/code/claude-airlock/bin/claude-airlock --dashboard
+ExecStart=%h/.local/share/claude-airlock/bin/claude-airlock --dashboard
 KillMode=process
 SuccessExitStatus=143
 Restart=on-failure
