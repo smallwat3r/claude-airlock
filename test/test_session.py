@@ -2082,6 +2082,13 @@ class ImportNamesTest(LauncherTest):
         # have left, and nothing to say
         after = Imports([], ["after.md"], {"after.md"})
         assert self.imported("a\0b.md", "after.md") == after
+        # Nor for a CLAUDE.md that is a link, as one kept with others is
+        kept = self.home / "kept" / "CLAUDE.md"
+        kept.parent.mkdir()
+        (self.home / ".claude" / "CLAUDE.md").rename(kept)
+        (self.home / ".claude" / "CLAUDE.md").symlink_to(kept)
+        after.made.clear()
+        assert self.planned("@a\0b.md\n@~/.claude/after.md\n") == after
         assert capsys.readouterr().err == ""
 
     @pytest.mark.parametrize("name", ODD_NAMES.values(), ids=list(ODD_NAMES))

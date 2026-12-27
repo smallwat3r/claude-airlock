@@ -1185,7 +1185,8 @@ class TamperingTest(LauncherTest):
     )
     # Of a whole file: Claude Code takes the front matter off as it finds
     # its end, on a line of its own or not, and the comments of each piece
-    # of Markdown apart, whatever looks like the start of one above it
+    # of Markdown apart, whatever looks like the start or the end of one
+    # ahead of it
     WHOLE = (
         "---\npaths: src/**\n---@{}\n",
         "\ufeff---\r\na: b---@{}\r\n",
@@ -1193,6 +1194,10 @@ class TamperingTest(LauncherTest):
         "---\na: <!--\n---\n<!-- c -->@<!-- b -->{}\n",
         "- x<!--\n- <!-- c -->@<!-- b -->{}\n",
         "<!-- c\nd --> @<!-- b -->{} <!--\n",
+        "<?x --> y<!-- ?><!-- c -->@<!-- b -->{}\n",
+        "<![CDATA[ --> y<!-- ]]><!-- c -->@<!-- b -->{}\n",
+        "---\na: --> x<!-- ---<!-- c -->@<!-- b -->{}\n",
+        "<!-- c --> @<!-- b\\-->{}<!--\n",
     )
 
     def test_an_import_is_found_as_claude_code_finds_it(
@@ -1245,6 +1250,40 @@ class TamperingTest(LauncherTest):
                         " are tried, the rest",
                     )
                     assert look.imports.going()
+
+    def test_a_name_a_file_repeats_is_work_each_time(self):
+        # There is no path to try for the second one on, but a megabyte of
+        # them, read by each link to it, is half a minute gone
+        (self.project / "CLAUDE.md").write_text("@x.md " * 2000)
+        (self.project / "x.md").touch()
+        with unittest.mock.patch.object(bounded, "MOST_IMPORT_STEPS", 1000):
+            taken = watched.host_exec_fingerprint(
+                [str(self.project)], work=bounded.check_budget()
+            )
+        assert str(self.project / "x.md") in taken
+        spent = "what instructions import, past its limit of 1,000 steps, the rest"
+        assert bounded.left_out(taken) == [spent]
+
+    # No end of it in reach of its start, and more of them than are read
+    PAST_COMMENTS = (
+        f"@docs/<!-- {'c' * watched.MOST_WITH_COMMENTS} -->a.md\n",
+        "@docs/<!-- c -->n.md " * 5000 + "\n",
+    )
+
+    def test_an_import_with_more_comment_in_it_than_is_read_is_said(
+        self, subtests: pytest.Subtests
+    ):
+        instructions = self.project / "CLAUDE.md"
+        for text in self.PAST_COMMENTS:
+            with subtests.test(text=text[:30], size=len(text)):
+                instructions.write_text(f"{text}@rules.md\n")
+                (self.project / "rules.md").touch()
+                found = watched.imported_files(str(instructions), a_look())
+                assert found == bounded.Bounded(
+                    [str(self.project / "rules.md")],
+                    f"{instructions}: imports a file with more names in it than"
+                    " are tried, the rest",
+                )
 
     def test_what_instructions_import_takes_no_work_from_the_rest_of_the_check(self):
         # As many links to one file of such names as spend all there is
@@ -1318,6 +1357,32 @@ class TamperingTest(LauncherTest):
         )
         for name in ("style.md", "tabs.md"):
             assert result.stderr.count(f"  {docs / name}\n") == 1
+
+    def test_what_a_file_of_two_names_imports_is_found_by_each(self):
+        # Claude Code follows the one next to where the link leads, and the
+        # other is the same file (a hard link) in another place
+        docs = self.project / "docs"
+        docs.mkdir()
+        (docs / "agents.md").write_text("@style.md\n")
+        (docs / "style.md").write_text("@more.md\n")
+        (docs / "more.md").touch()
+        (self.project / "style.md").hardlink_to(docs / "style.md")
+        instructions = self.project / "CLAUDE.md"
+        instructions.symlink_to("docs/agents.md")
+        found = watched.imported_files(str(instructions), a_look())
+        named = [self.project / "style.md", docs / "style.md", docs / "more.md"]
+        assert found.found == [str(file) for file in named]
+
+    def test_linked_instructions_can_import_a_name_no_file_has(self):
+        # As a session can write it for the launches after it
+        (self.project / "docs").mkdir()
+        agents = self.project / "docs" / "agents.md"
+        agents.write_text("@a\0b.md and @tabs.md\n")
+        (self.project / "docs" / "tabs.md").touch()
+        (self.project / "CLAUDE.md").symlink_to("docs/agents.md")
+        result = self.launch(session="echo x >> docs/tabs.md")
+        assert result.stderr.count(f"  {self.project / 'docs' / 'tabs.md'}\n") == 1
+        assert "not checked" not in result.stderr
 
     def test_what_is_imported_through_a_linked_directory_is_found_once(self):
         docs, link = self.project / "docs", self.project / "link"
