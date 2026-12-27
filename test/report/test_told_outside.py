@@ -305,7 +305,7 @@ class OutsideSandboxTest:
                 == "OUTSIDE SANDBOX: " + event.fields["outside_sandbox"]
             )
         assert not any(went_wrong(event) for event in said[len(self.ACTING) :])
-        header = summary.summary(entries, PROJECT, 0, summary.flagged_shown(said))
+        header = summary.summary(entries, PROJECT, 0, summary.flagging(said).calls)
         counted = "outside     6 calls OUTSIDE SANDBOX, through Anthropic, see --failed"
         assert counted in header
 
@@ -391,7 +391,7 @@ class ServerSideTest:
         assert flagged(said)[0].startswith(
             "POSSIBLE INJECTION in https://example.org/install:"
         )
-        assert summary.planted_shown([said]) == summary.planted_reads(entries) == 1
+        assert summary.flagging([said]).planted == summary.planted_reads(entries) == 1
         _, ended = followed(entries)
         assert ended.fields["stage"] == "result"
         assert went_wrong(ended)
@@ -536,7 +536,7 @@ class SecretsFileTest:
             call("c2", "Read", file_path="~/.ssh/id_rsa"),
             call("c3", "Read", file_path="README.md"),
         ]
-        flagged = summary.flagged_shown(events(entries))
+        flagged = summary.flagging(events(entries)).calls
         assert flagged == summary.Flagged(secrets=2)
         assert (
             "secrets     2 calls of Claude Code's own tools on a SECRETS FILE,"

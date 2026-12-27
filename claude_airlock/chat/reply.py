@@ -611,16 +611,10 @@ def code_blocks(text: str) -> list[str]:
     return blocks
 
 
-def reply_lines(text: str, width: int | None, colour: bool) -> list[Styled]:
-    """A reply that is all there as its lines, see ReplyWriter."""
-    writer = ReplyWriter(width, colour)
-    return writer.feed(text) + writer.end()
-
-
 def reply_lines_within(
     text: str, width: int | None, colour: bool, lines: int, characters: int
 ) -> list[Styled] | None:
-    """A reply that is all there as its lines (see reply_lines), none
+    """A reply that is all there as its lines (see ReplyWriter), none
     when it has more of them than lines, or more characters on them than
     said: found as they are laid out, which stops there. For what is
     refused when it is longer (see MOST_ASKED_ROWS of asked.py): a text

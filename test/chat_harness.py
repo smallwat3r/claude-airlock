@@ -21,9 +21,10 @@ from harness import FOLDS_CASE, LAUNCH, ROOT, LauncherTest, Terminal, held_off
 
 from claude_airlock.chat import asking, pipe, status, talk
 from claude_airlock.chat import guard as guarding
+from claude_airlock.chat import reply as replying
 from claude_airlock.chat.terminal import console, libraries
 from claude_airlock.chat.terminal.page import Page
-from claude_airlock.report.layout import Layout
+from claude_airlock.report.layout import Layout, Styled
 from claude_airlock.sandbox.net.asked_hosts import Destination
 from claude_airlock.settings import Host
 
@@ -455,7 +456,7 @@ def run(*_docker, **pipes):
     return subprocess.Popen([sys.executable, claude], cwd=project, **pipes)
 
 def connect(on_end, page):
-    return pipe.Agent([], on_end, run, late=page)
+    return pipe.Agent([], on_end, page, run)
 
 layout = Layout.for_output(os.environ)
 sys.exit(talk.Chat(host, Sandbox("claude-lone"), layout, connect, Console(project)).run())
@@ -542,6 +543,14 @@ def before_the_user(asker: asking.Asker) -> None:
 def turns(said: str) -> int:
     """How many turns a chat said were over in what it wrote."""
     return said.count("# turn ")
+
+
+def reply_lines(
+    text: str, width: int | None = 80, colour: bool = False
+) -> list[Styled]:
+    """A reply that is all there as its lines, see ReplyWriter."""
+    writer = replying.ReplyWriter(width, colour)
+    return writer.feed(text) + writer.end()
 
 
 @contextlib.contextmanager

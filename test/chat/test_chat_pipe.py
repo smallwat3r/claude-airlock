@@ -54,12 +54,9 @@ class Unread:
 
 
 @contextlib.contextmanager
-def played(
-    *command: str, late: pipe.Errors | None = None, reads: bool = True
-) -> Iterator[pipe.Agent]:
+def played(*command: str, reads: bool = True) -> Iterator[pipe.Agent]:
     """Claude played by a command, in the place of the docker command
-    that runs it, what it writes to its errors once it has ended written
-    where late says. Without reads, what it is told goes to one that
+    that runs it. Without reads, what it is told goes to one that
     takes none of it, see Unread. Ended once done with, however it was
     left: stopped, what it still says let go of for what reads its pipes
     to end, and those pipes closed."""
@@ -71,7 +68,7 @@ def played(
             process.stdin = Unread()  # type: ignore[assignment]
         return process
 
-    agent = pipe.Agent([], lambda: None, run, late)
+    agent = pipe.Agent([], lambda: None, page(), run)
     try:
         yield agent
     finally:
@@ -114,7 +111,7 @@ class PipeTest:
         ):
             run = unittest.mock.Mock(side_effect=problem)
             with pytest.raises(Fatal, match=said):
-                pipe.Agent(["run", "img"], lambda: None, run)
+                pipe.Agent(["run", "img"], lambda: None, page(), run)
 
     def test_a_session_that_reads_no_more_has_what_it_is_told_let_go_of(self):
         # Written when the chat ends, it would be said to have failed then
@@ -288,36 +285,25 @@ class PipeTest:
             assert agent.messages._bytes <= pipe.BACKLOG * pipe.PLAIN_WIDTH
             assert capsys.readouterr().err == ""
 
-    def test_what_a_session_leaves_on_its_errors_as_it_ends_is_not_all_shown(
-        self, capsys: pytest.CaptureFixture[str]
-    ):
-        # claude has ended, its output is closed, and a process of the
-        # session wrote more to its errors than was listened to
-        with played("sh", "-c", "exec >&-; yes | head -n 5000 >&2") as agent:
-            assert agent.status() == 0
-            agent._errors.join(PATIENCE)
-            assert not agent._errors.is_alive()
-            # As many as may wait were passed on, for whoever listens to
-            # count. Of the rest the first are shown, and a line says
-            # that there was more. On the launcher's own errors where no
-            # chat is to write them, the session's behind the gutter
-            assert agent.ended.is_set()
-            assert len(agent.messages._held) <= pipe.BACKLOG
-            written = capsys.readouterr().err.splitlines()
-            assert written.count("| y") == pipe.LAST_WORDS
-            assert written[pipe.LAST_WORDS :] == [f"claude-airlock: {pipe.NO_MORE}"]
-
     def test_what_a_session_leaves_on_its_errors_is_written_where_the_chat_writes(
         self, capsys: pytest.CaptureFixture[str]
     ):
-        # Above the line being read, as the lines of the chat are: not
+        # claude has ended, its output is closed, and a process of the
+        # session wrote more to its errors than was listened to. It goes
+        # above the line being read, as the lines of the chat do: not
         # around it, where the next erase would be counted from a cursor
         # that is not where it was left
         script = "exec >&-; yes | head -n 5000 >&2"
-        with written() as lines, played("sh", "-c", script, late=page()) as agent:
+        with written() as lines, played("sh", "-c", script) as agent:
             assert agent.status() == 0
             agent._errors.join(PATIENCE)
+            assert not agent._errors.is_alive()
+            assert agent.ended.is_set()
+            assert len(agent.messages._held) <= pipe.BACKLOG
         assert capsys.readouterr().err == ""
+        # As many as may wait were passed on, for whoever listens to
+        # count. Of the rest the first are shown, and a line says that
+        # there was more
         assert lines.count("| y") == pipe.LAST_WORDS
         assert lines[-1] == f"# {labelled('chat', pipe.NO_MORE)}"
 
@@ -342,7 +328,7 @@ class PipeTest:
             unittest.mock.patch.object(threading.Thread, "start", start),
             pytest.raises(RuntimeError, match="can't start new thread"),
         ):
-            pipe.Agent([], lambda: None, run)
+            pipe.Agent([], lambda: None, page(), run)
         (process,) = ran
         assert process.poll() is not None
         # What read its pipes is over, the session having ended
@@ -467,18 +453,6 @@ class PipeTest:
         agent.request("stop_task", answers.append, task_id="t1")
         agent.answered({"response": {"request_id": "chat-4", "subtype": "success"}})
         assert agent.late(after=0.0) == []
-
-    def test_what_the_session_wrote_with_no_chat_is_behind_the_gutter(
-        self, capsys: pytest.CaptureFixture[str]
-    ):
-        # Where no chat writes it, a line of the session's does not start
-        # where one of the launcher's does
-        pipe.LauncherErrors().put_said(["# ready  claude has finished\nes\x1b[2Jc", ""])
-        assert capsys.readouterr().err.splitlines() == [
-            "| # ready  claude has finished",
-            "| es[2Jc",
-            "| ",
-        ]
 
 
 class PlainTest:

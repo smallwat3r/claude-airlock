@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import unittest.mock
 
+from chat_harness import reply_lines
+
 from claude_airlock.chat import reply as replying
 from claude_airlock.chat import tables
-from claude_airlock.report.layout import Styled, rows
+from claude_airlock.report.layout import rows
 
 TABLE = """Compared:
 
@@ -20,12 +22,8 @@ TABLE = """Compared:
 Done."""
 
 
-def lines(text: str, width: int | None = 80, colour: bool = False) -> list[Styled]:
-    return replying.reply_lines(text, width, colour)
-
-
 def test_each_column_is_as_wide_as_its_widest_cell_and_aligned_as_said():
-    assert lines(TABLE) == [
+    assert reply_lines(TABLE) == [
         "Compared:",
         "",
         "| Option            | Cost |   Notes    |",
@@ -42,20 +40,22 @@ def test_each_column_is_as_wide_as_its_widest_cell_and_aligned_as_said():
 
 def test_in_colour_a_cell_is_as_wide_as_it_shows():
     code, bold = replying.CODE, replying.BOLD
-    shown = lines(TABLE, colour=True)
+    shown = reply_lines(TABLE, colour=True)
     # Its backticks and asterisks are styles, they take no column
     assert shown[4] == (
         f"| \x1b[{code}mapple/container\x1b[0m   |    0 | \x1b[{bold}mnative\x1b[0m |"
     )
     assert shown[3] == "|-------------------|------|--------|"
     # A cell is no heading, whatever it starts with
-    assert lines("| # of files |\n|---|\n| 3 |", colour=True)[0] == "| # of files |"
+    assert (
+        reply_lines("| # of files |\n|---|\n| 3 |", colour=True)[0] == "| # of files |"
+    )
 
 
 def test_a_cell_is_padded_by_the_columns_it_takes():
     # Two for each of these characters, and for an emoji, as most
     # terminals show them
-    assert lines("| 名前 | \U0001f600 |\n|---|---|\n| ab | y |") == [
+    assert reply_lines("| 名前 | \U0001f600 |\n|---|---|\n| ab | y |") == [
         "| 名前 | \U0001f600 |",
         "|------|----|",
         "| ab   | y  |",
@@ -70,8 +70,8 @@ def test_a_table_fits_as_the_page_counts_the_columns_of_its_rows():
     shown = 3 * 2 + 1 + 12 + 1
     widest = shown + 12
     for width in (shown, widest - 1):
-        assert lines(table, width) == table.splitlines()
-    laid = lines(table, widest)
+        assert reply_lines(table, width) == table.splitlines()
+    laid = reply_lines(table, widest)
     assert laid[1] == "|" + "-" * 14 + "|---|"
     # Not one of its rows is cut where it is written
     assert all(len(rows(row, widest, at_spaces=False)) == 1 for row in laid)
@@ -79,20 +79,25 @@ def test_a_table_fits_as_the_page_counts_the_columns_of_its_rows():
 
 def test_what_is_no_table_or_does_not_fit_is_left_as_written():
     # No line under its head, which makes it one
-    assert lines("| a | b |\n| c | d |") == ["| a | b |", "| c | d |"]
+    assert reply_lines("| a | b |\n| c | d |") == ["| a | b |", "| c | d |"]
     # A line under its head of other cells
-    assert lines("| a | b |\n|---|") == ["| a | b |", "|---|"]
+    assert reply_lines("| a | b |\n|---|") == ["| a | b |", "|---|"]
     # A row with more cells than the head: laid out, some would be lost
-    assert lines("| a |\n|---|\n| b | c |") == ["| a |", "|---|", "| b | c |"]
+    assert reply_lines("| a |\n|---|\n| b | c |") == ["| a |", "|---|", "| b | c |"]
     # Wider than there is room for: its rows would wrap
     wide = "| long heading | b |\n|---|---|\n| c | d |"
-    assert lines(wide, 18) == ["| long heading | b", "|", "|---|---|", "| c | d |"]
+    assert reply_lines(wide, 18) == [
+        "| long heading | b",
+        "|",
+        "|---|---|",
+        "| c | d |",
+    ]
     # In a file, wider than a line of prose is: each row would be
     wide = f"| a |\n|---|\n| {'x' * replying.MOST_MARKED} |\n| b |"
-    assert lines(wide, None) == wide.splitlines()
+    assert reply_lines(wide, None) == wide.splitlines()
     # Code is code
     fenced = "```\n| a | b |\n|---|---|\n```"
-    assert lines(fenced) == fenced.splitlines()
+    assert reply_lines(fenced) == fenced.splitlines()
 
 
 def test_a_table_is_held_until_all_of_it_came():

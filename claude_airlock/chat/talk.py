@@ -937,7 +937,7 @@ def chat(
     console = Console(host.project_dir, history, sent)
 
     def connect(on_end: Callable[[], None], page: Page) -> Agent:
-        agent = Agent(docker_args, on_end, late=page)
+        agent = Agent(docker_args, on_end, page)
         on_started()
         return agent
 

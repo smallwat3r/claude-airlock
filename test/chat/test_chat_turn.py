@@ -9,7 +9,7 @@ import time
 import unittest.mock
 
 import pyte
-from chat_harness import lines_now, page, written
+from chat_harness import lines_now, page, reply_lines, written
 
 from claude_airlock.chat import reply as replying
 from claude_airlock.chat import said as saying
@@ -248,18 +248,18 @@ class ReplyTest:
         # Wrapped at its spaces, a line takes dozens of times its length
         # and seconds for some megabytes: one delta of a reply can be that
         long = "word " * 200_000
-        rows = replying.reply_lines(long, 80, False)
+        rows = reply_lines(long, 80, False)
         assert "".join(rows) == long
         assert {len(row) for row in rows[:-1]} == {80}
         # Each row under an indent of its own, no more of one than half a
         # row: the session makes it as long as it likes
         indented = "first\n" + " " * 1000 + "x" * 5000
-        rows = replying.reply_lines(indented, 80, False)
+        rows = reply_lines(indented, 80, False)
         assert max(map(len, rows)) == 80
         assert len(rows) == 2 + (6000 - 80) // 40
         assert rows[-1] == " " * 40 + "x" * 40
         # A line of prose is wrapped at its spaces as it was
-        prose = replying.reply_lines("a few words " * 20, 40, False)
+        prose = reply_lines("a few words " * 20, 40, False)
         assert prose[0] == "a few words a few words a few words a"
 
     def test_in_a_file_no_more_of_a_reply_is_kept_than_so_much(self):
@@ -370,7 +370,7 @@ class ReplyTest:
         # long to be read: found as it is laid out, not once it all is
         text = "Some **bold** words.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n```\nls\n```\n"
         for colour in (False, True):
-            whole = replying.reply_lines(text, 20, colour)
+            whole = reply_lines(text, 20, colour)
             within = replying.reply_lines_within(text, 20, colour, len(whole), 1000)
             assert within == whole
             assert (
@@ -401,7 +401,7 @@ class ReplyTest:
         # However long: a reply of millions of them is neither millions of
         # rows nor a list of them first
         told = "one\n\n\n \n\ntwo\n\u2028\u2029\nthree\n\n"
-        assert replying.reply_lines(told, None, False) == [
+        assert reply_lines(told, None, False) == [
             "one",
             "",
             "two",
@@ -524,7 +524,7 @@ class ReplyTest:
 
     def test_the_marks_of_a_long_line_are_found_in_one_pass(self):
         def lines(text: str) -> list[Styled]:
-            return replying.reply_lines(text, None, True)
+            return reply_lines(text, None, True)
 
         code, bold = replying.CODE, replying.BOLD
         # From a run of backticks to the next one of as many
@@ -551,7 +551,7 @@ class ReplyTest:
         ]
         started = time.monotonic()
         for line in crafted:
-            assert len(replying.reply_lines("\n".join([line] * 50), 80, True)) >= 50
+            assert len(reply_lines("\n".join([line] * 50), 80, True)) >= 50
         # And a line that comes in any number of pieces, never held whole:
         # given back a part at a time, all of it
         writer = replying.ReplyWriter(None, False)
@@ -618,7 +618,7 @@ class ReplyTest:
 
     def test_a_reply_without_colour_is_as_written_its_code_not_wrapped(self):
         text = "Run this now please:\n```sh\nmake test --keep-going\n```\n**done**"
-        assert replying.reply_lines(text, 12, False) == [
+        assert reply_lines(text, 12, False) == [
             "Run this now",
             "please:",
             "```sh",
@@ -631,7 +631,7 @@ class ReplyTest:
         code, bold = replying.CODE, replying.BOLD
 
         def lines(text: str, width: int | None = None) -> list[Styled]:
-            return replying.reply_lines(text, width, True)
+            return reply_lines(text, width, True)
 
         # The fences are left out, and the code is not read as Markdown
         assert lines("```py\nx = '**a**'\n\n```\nafter") == [
@@ -679,11 +679,11 @@ class ReplyTest:
     def test_a_reply_in_pieces_reads_as_the_whole(self):
         text = "\n\n  First.\n\n```\ncode\n\nmore\n```\nlast  \n\n"
         for colour in (False, True):
-            whole = replying.reply_lines(text, 20, colour)
+            whole = reply_lines(text, 20, colour)
             writer = replying.ReplyWriter(20, colour)
             pieces = [line for char in text for line in writer.feed(char)]
             assert pieces + writer.end() == whole
-        assert replying.reply_lines(text, None, False)[0] == "First."
+        assert reply_lines(text, None, False)[0] == "First."
 
     def test_a_whole_is_passed_over_for_the_pieces_of_its_own_message_alone(self):
         # A process of the session can write claude's output: a reply it

@@ -193,8 +193,7 @@ class HostileTest:
                 json.loads(event_json("s", event))
                 for line in layout.event(event):
                     assert "\x1b" not in line
-            summary.planted_shown(found)
-            summary.flagged_shown(found)
+            summary.flagging(found)
         summary.summary(entries, PROJECT, 0)
         summary.planted_reads(entries)
         calls.outside_sandbox_calls(entries)

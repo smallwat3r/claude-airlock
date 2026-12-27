@@ -159,7 +159,7 @@ def _given_planted(entries: list[dict]) -> int:
     """How many of the files read as instructions and of the texts of
     given.py and held_texts of told.py show signs, see planted_reads:
     each counts once by its path or by where it is from, as the header
-    of a trace counts them (see planted_shown). One given again as it was
+    of a trace counts them (see Flagging). One given again as it was
     is not looked at again, its signs are counted already."""
     looked: set[tuple[str, str, bytes]] = set()
     files: set[str] = set()
@@ -244,7 +244,7 @@ def marked(event: Event) -> frozenset[Flag]:
 class Flagged:
     """How many calls of a session the header of its trace says were
     flagged, as the events of its transcripts count them (see
-    flagged_shown): those that acted outside the sandbox, through
+    Flagging): those that acted outside the sandbox, through
     Anthropic (see outside_sandbox of calls.py), and those of Claude
     Code's own file tools on a file of secrets (see on_secrets)."""
 
@@ -336,18 +336,6 @@ def flagging(events: Iterable[Event]) -> Flagging:
     for event in events:
         made.add(event)
     return made
-
-
-def planted_shown(events: Iterable[Event]) -> int:
-    """The same count as planted_reads, by the events of a transcript
-    that tell of the signs, see Flagging."""
-    return flagging(events).planted
-
-
-def flagged_shown(events: Iterable[Event]) -> Flagged:
-    """The calls the events of a transcript flag, see Flagged and
-    Flagging."""
-    return flagging(events).calls
 
 
 def _planted_in(read: object, named: str, kind: object) -> set[tuple[object, str]]:
@@ -533,7 +521,7 @@ def overview(
     """The session at a glance, as labelled values: what ran it, when, at
     what cost, how many calls and how many of them failed, by the figures
     of its entries. With how many of what it read show signs of being
-    planted, as its events count them (see planted_shown)."""
+    planted, as its events count them (see Flagging)."""
     cost = _cost_state(entries)
 
     def seen(key: str) -> str:
@@ -723,7 +711,7 @@ def summary(
     figures: Figures | None = None,
 ) -> list[str]:
     """What to know before reading on. planted as for overview, flagged
-    as the events count the calls that were, see flagged_shown, and the
+    as the events count the calls that were, see Flagging, and the
     figures of the entries as the trace worked them out, from the entries
     when they are not given."""
     if figures is None:

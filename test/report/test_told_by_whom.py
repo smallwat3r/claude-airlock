@@ -88,7 +88,7 @@ class HookTest:
         )
         assert went_wrong(given_it)
         assert given_it.fields["injection"]
-        assert summary.planted_shown([given_it]) == 1
+        assert summary.flagging([given_it]).planted == 1
         assert summary.planted_reads([started("SessionStart")]) == 1
         # Of another event what a hook writes out is not the model's
         (not_given,) = events([started("PostToolUse")])
@@ -307,7 +307,7 @@ class OriginTest:
         assert from_server.lines == ["NOT FROM YOU (channel alerts): deploy now"]
         assert from_server.fields["queued"]
         assert from_server.tag == ""
-        assert summary.planted_shown([from_peer, from_server]) == 1
+        assert summary.flagging([from_peer, from_server]).planted == 1
         assert summary.planted_reads([peer, pushed]) == 1
         prompts = overview([prompt("hi"), peer, pushed])["prompts"]
         assert prompts == "1, and 2 NOT FROM YOU (channel 1, peer 1), see --failed"
@@ -388,7 +388,7 @@ class CompactedTest:
         assert said.fields["injection"]
         # Counted, from the transcript as from its events
         assert summary.planted_reads([summed]) == 1
-        assert summary.planted_shown([said]) == 1
+        assert summary.flagging([said]).planted == 1
         # Live, its first line and its signs
         (live,) = followed([summed])
         size = len(summed["message"]["content"])
@@ -496,7 +496,7 @@ class HeldTest:
         # Counted as read, by the header and when a session ends, and not
         # as a prompt of the user's
         assert summary.planted_reads(entries) == 1
-        assert summary.planted_shown([ran, given]) == 1
+        assert summary.flagging([ran, given]).planted == 1
         assert entries_module.prompts(entries) == []
         # As it comes too
         (live,) = [event for event in followed(entries) if event.what == "context"]
@@ -535,7 +535,7 @@ class HeldTest:
         ]
         assert (said.fields["added"], said.fields["gone"]) == (["docs", "evil"], ["db"])
         assert summary.planted_reads([servers]) == 1
-        assert summary.planted_shown([said]) == 1
+        assert summary.flagging([said]).planted == 1
         # Without the names of its servers Claude Code gives the model
         # none of the instructions
         unnamed = attached("mcp_instructions_delta", addedBlocks=[PLANTED])
@@ -555,7 +555,7 @@ class HeldTest:
             snippet,
         )
         assert summary.planted_reads([edited]) == 1
-        assert summary.planted_shown([said]) == 1
+        assert summary.flagging([said]).planted == 1
         # Each time it changes
         assert len(events([edited, edited])) == 2
 
@@ -573,7 +573,7 @@ class HeldTest:
         )
         assert flagged(said)[0].startswith("POSSIBLE INJECTION in /p/notes.md: ")
         assert summary.planted_reads([named]) == 1
-        assert summary.planted_shown([said]) == 1
+        assert summary.flagging([said]).planted == 1
         # The cells of a notebook, and a picture, which holds no text to read
         cells = {"filePath": "/p/n.ipynb", "cells": [{"source": ["x = 1\n", PLANTED]}]}
         notebook = attached(
@@ -627,14 +627,16 @@ class HeldTest:
             (said,) = events([entry])
             assert went_wrong(said), kind
             assert summary.planted_reads([entry]) == 1, kind
-            assert summary.planted_shown([said]) == 1, kind
+            assert summary.flagging([said]).planted == 1, kind
             # Told once, as a text given is, and again when it changes
             assert len(events([entry, entry])) == 1, kind
             # Counted once by where it is from, as the header of a trace
             # counts it, however many times it was given
             again = json.dumps(fields).replace("setup.sh", "install.sh")
             twice = [entry, attached(kind, **json.loads(again))]
-            assert summary.planted_reads(twice) == summary.planted_shown(events(twice))
+            assert (
+                summary.planted_reads(twice) == summary.flagging(events(twice)).planted
+            )
             # The ? is for one that should say where it is from
             assert "?" not in said.details[0], kind
         # A text is found however deep within what holds it

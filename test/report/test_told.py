@@ -294,14 +294,14 @@ class ToldTest:
         (told,) = events([forged])
         assert told.details == ["told (instructions): x"]
         assert (told.fields["kind"], told.fields["mode"]) == ("told", "instructions")
-        assert summary.planted_shown([told]) == 0
+        assert summary.flagging([told]).planted == 0
         # Nor is an event of that kind taken for more than it holds
         for files in (*ODD, [{"path": ["x"], "injection": [1]}]):
             fields = {"kind": "instructions", "files": files}
             odd = Event(1.0, Who.CLAUDE, "context", [], fields)
-            assert summary.planted_shown([odd]) == 0
+            assert summary.flagging([odd]).planted == 0
         bare = Event(1.0, Who.CLAUDE, "context", [], {"kind": "instructions"})
-        assert summary.planted_shown([bare]) == 0
+        assert summary.flagging([bare]).planted == 0
         # What the servers took back is not named as what an event says of
         # itself when it was taken out of the transcript
         servers = attached("mcp_instructions_delta", removedNames=["db"])

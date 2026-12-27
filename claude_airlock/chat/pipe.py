@@ -19,20 +19,16 @@ import itertools
 import json
 import queue
 import subprocess
-import sys
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Protocol
 
 from ..docker import docker_popen, unstartable
-from ..events import clean
 from ..files import MOST_LINE_HELD, bounded_lines, held_object
-from ..notice import warn
-from ..report.layout import GUTTER
 from ..report.transcripts.kinds import Block, Entry
 from .said import given
+from .terminal.page import Page
 
 # What claude is run with: print mode, JSON Lines both ways, its questions
 # about permissions asked over the same pipe, and a reply told as it is made
@@ -135,32 +131,6 @@ class Asked:
     late: bool = False
 
 
-class Errors(Protocol):
-    """Where what the session still writes to its errors once claude has
-    ended is written, see Agent._read_errors: the page of the chat, which
-    writes it among its lines (see Page), or the launcher's own errors.
-    The session's word, and a line of the launcher's own under a label."""
-
-    def put_said(self, texts: list[str]) -> None: ...
-
-    def note(self, label: str, text: str) -> None: ...
-
-
-class LauncherErrors:
-    """The launcher's own errors, where what the session writes there is
-    written when no chat is to write it: each line of it behind the
-    gutter, as a chat writes it (see Page.said), not where a line of the
-    launcher's starts."""
-
-    def put_said(self, texts: list[str]) -> None:
-        for text in texts:
-            for line in clean(text).splitlines() or [""]:
-                print(GUTTER + line, file=sys.stderr)
-
-    def note(self, _label: str, text: str) -> None:
-        warn(text)
-
-
 class Unread(enum.Enum):
     """What stands, among what claude said, for a line of its that was
     not taken in: too long, or holding too much once read. Nothing is
@@ -230,17 +200,17 @@ def _line(message: dict) -> bytes | None:
 
 class Agent:
     """Claude Code in its container, spoken to over the pipes of the
-    docker command that runs it. With run, what starts that command in
-    docker's place, given what docker_popen is. With late, where what
-    the session writes to its errors once claude has ended is written,
-    see _read_errors."""
+    docker command that runs it. What the session still writes to its
+    errors once claude has ended is written to the page, see
+    _read_errors. With run, what starts that command in docker's place,
+    given what docker_popen is."""
 
     def __init__(
         self,
         docker_args: list[str],
         on_end: Callable[[], None],
+        page: Page,
         run: Callable[..., subprocess.Popen] = docker_popen,
-        late: Errors | None = None,
     ):
         try:
             # A session of its own: Ctrl-C at the terminal is for the chat
@@ -256,7 +226,7 @@ class Agent:
         except OSError as problem:
             raise unstartable(problem, docker_args) from None
         self._on_end = on_end
-        self._late = late or LauncherErrors()
+        self._page = page
         # What is to be said to claude, a line each, then None when no
         # more is: written by a thread of its own, see _write. Added to
         # one at a time, how many wait is what may be added, see _say
@@ -394,9 +364,9 @@ class Agent:
             # for docker not to wait on a pipe that is full
             late += 1
             if late <= LAST_WORDS:
-                self._late.put_said([text])
+                self._page.put_said([text])
             elif late == LAST_WORDS + 1:
-                self._late.note("chat", NO_MORE)
+                self._page.note("chat", NO_MORE)
 
     def _passed_on(self, text: str, size: int) -> bool:
         """Have a line of the errors wait to be taken in with what claude
