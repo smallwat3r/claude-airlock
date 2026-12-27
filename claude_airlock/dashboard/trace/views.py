@@ -977,14 +977,14 @@ def made_view(
             if len(rows) >= ROWS_AT_ONCE:
                 db.executemany(EVENT_ADDED, rows)
                 rows.clear()
+        db.executemany(
+            REVIEWED_ADDED,
+            (
+                (place, _deflated(json.dumps(kept), deflated))
+                for place, kept in changes.reviewed()
+            ),
+        )
     db.executemany(EVENT_ADDED, rows)
-    db.executemany(
-        REVIEWED_ADDED,
-        (
-            (place, _deflated(json.dumps(kept), deflated))
-            for place, kept in changes.reviewed()
-        ),
-    )
     commands = made_commands(traced.events, ties)
     db.executemany(
         COMMAND_ADDED,
