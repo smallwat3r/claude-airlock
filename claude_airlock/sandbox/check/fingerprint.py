@@ -100,8 +100,10 @@ _IMPORT_AT = re.compile(
 # between two letters is a part of it.
 _HEADING = "#"
 _IMPORT_END = re.compile(rf"[*`<\[\]{_HEADING}]|!(?=\[)|(?<![^\W_])_|_(?![^\W_])|\Z")
-# Claude Code takes these out before it looks
+# Of a line a comment of Markdown ends on Claude Code reads the rest, once
+# it took the comments out of that, see _after_comments
 _COMMENT = ("<!--", "-->")
+_LINE_END = re.compile(r"[\r\n]")
 # What can follow such a path in a sentence and is no part of it
 _AFTER_IMPORT = " .,;:!?)]}'\"`"
 # No more files are followed from one file of instructions than this, and
@@ -117,7 +119,7 @@ MOST_IMPORTED_OF_TREE = 1000
 # it at every later one, and a kilobyte of those would be all the work
 # there is for the imports of a project.
 NAMED_FOR_EACH = 4
-NAMED_AT_LEAST = 64 * 1024
+NAMED_AT_LEAST = 256 * 1024
 NAME_COST = 12
 # The same of ~/.claude is CONFIG_FILES and CONFIG_TREES of settings.py.
 # Most of it is mounted read-only and cannot differ, unless
@@ -754,17 +756,32 @@ def _in_each_project(word: str, projects: Sequence[str]) -> list[str]:
     return found
 
 
-def _without_comments(text: str) -> str:
-    """A text of instructions without its comments, see _COMMENT."""
+def _without_comments(line: str) -> str:
+    """A line of instructions without the comments on it, see _COMMENT."""
     opens, closes = _COMMENT
     kept, at = [], 0
-    while (start := text.find(opens, at)) >= 0:
-        end = text.find(closes, start + len(opens))
+    while (start := line.find(opens, at)) >= 0:
+        end = line.find(closes, start + len(opens))
         if end < 0:
             break
-        kept.append(text[at:start])
+        kept.append(line[at:start])
         at = end + len(closes)
-    return "".join((*kept, text[at:]))
+    return "".join((*kept, line[at:]))
+
+
+def _after_comments(text: str) -> str:
+    """The lines of a text of instructions that a comment ends on, without
+    their comments, one of which can be within a path (@docs/<!-- x -->a.md
+    is read as @docs/a.md there). Each from its start, and from the end of
+    the first comment, which can have begun on a line above. Line by line,
+    as Claude Code does it: what looks like the start of a comment
+    elsewhere, in a span of code say, takes nothing of the lines below."""
+    lines: list[str] = []
+    for line in _LINE_END.split(text):
+        _, closed, rest = line.partition(_COMMENT[1])
+        if closed:
+            lines += (_without_comments(line), _without_comments(rest))
+    return "\n".join(lines)
 
 
 def _starts_by_word(text: str) -> Iterator[tuple[list[int], int]]:
@@ -821,13 +838,24 @@ def _names_in(text: str) -> Iterator[str]:
             waiting.append((start, end + 1, past))
 
 
+def _same_file(one: str, other: str) -> bool:
+    """Whether two paths lead to one file, not when either is not there."""
+    try:
+        return os.path.samefile(one, other)
+    except OSError:
+        return False
+
+
 class NamedImports:
     """The paths some files of instructions name to be read with them, and
-    those the files they name do: each @path in one once, a relative one
-    from where the file that names it is and ~ as home, with whether it is
-    a file, and the file that names it, the first read that does. Taken by
-    the word, which also takes what only looks like one, in a span of code
-    or a block of it, to miss none Claude Code would read.
+    those the files they name do: each @path in one once, ~ in it as home,
+    with whether it is a file, and the file that names it, the first read
+    that does. A relative one from where the file that names it is, and of
+    a file that is a link, or is reached through one, from where it leads
+    too: Claude Code takes it from there, and a session, which has the
+    user's own mounted as a file, from the first. Taken by the word, which
+    also takes what only looks like one, in a span of code or a block of
+    it, for none Claude Code reads to be missed.
 
     As far from them as IMPORT_DEPTH, and no more than most of them files.
     The nearest first, for what one file names not to push out what is
@@ -882,21 +910,33 @@ class NamedImports:
 
     def _named_by(self, file: str) -> Iterator[str]:
         """The paths one file names, no more of them than its length
-        allows, see NAMED_FOR_EACH: as it is, and without its comments."""
+        allows, see NAMED_FOR_EACH: as it is, and after its comments."""
         text = self._text(file)
-        for read in dict.fromkeys((text, _without_comments(text))):
+        beside, leads = os.path.dirname(file), os.path.dirname(os.path.realpath(file))
+        for read in (text, _after_comments(text)):
             left = NAMED_FOR_EACH * len(read) + NAMED_AT_LEAST
             for name in _names_in(read):
                 left -= len(name) + NAME_COST
                 if left < 0:
                     self.cut = "a file with more names in it than are tried"
                     break
-                path = os.path.join(
-                    os.path.dirname(file), expand_home(name, self._home)
-                )
-                if not (self._look.step() and self._look.parse(len(path))):
+                named = expand_home(name, self._home)
+                path = os.path.normpath(os.path.join(beside, named))
+                if not self._may_try(path):
                     return
-                yield os.path.normpath(path)
+                yield path
+                led = os.path.normpath(os.path.join(leads, named))
+                # Not once more by the path of a directory a link leads to
+                if led == path or _same_file(path, led):
+                    continue
+                if not self._may_try(led):
+                    return
+                yield led
+
+    def _may_try(self, path: str) -> bool:
+        """Whether one more path may be tried, which is a step of the work
+        and the bytes it is kept in."""
+        return self._look.step() and self._look.parse(len(path))
 
     def _text(self, file: str) -> str:
         """What a file says, nothing for one that is not there, is no plain

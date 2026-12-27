@@ -78,7 +78,7 @@ MOST_STEPS = 2_000_000
 # session's, and it can spell any number of paths, for none of the hooks
 # and the build files to be looked at. All the CLAUDE.md files of a
 # project with what they import come to a few megabytes at most, and
-# either count takes some 5 seconds here.
+# either count takes no more than some 15 seconds here.
 MOST_IMPORT_BYTES = 16 * 1024 * 1024
 MOST_IMPORT_STEPS = 500_000
 # And its deadline, a backstop for what no count foresaw (a slow file

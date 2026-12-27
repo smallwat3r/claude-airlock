@@ -1184,8 +1184,16 @@ class TamperingTest(LauncherTest):
         ("<!-- x --> @docs/<!-- y -->a.md <!-- z", "docs/a.md"),
     )
     # Of a whole file: Claude Code takes the front matter off as it finds
-    # its end, on a line of its own or not
-    FRONT = ("---\npaths: src/**\n---@{}\n", "\ufeff---\r\na: b---@{}\r\n")
+    # its end, on a line of its own or not, and the comments of each piece
+    # of Markdown apart, whatever looks like the start of one above it
+    WHOLE = (
+        "---\npaths: src/**\n---@{}\n",
+        "\ufeff---\r\na: b---@{}\r\n",
+        "Start with `x<!--`.\n\n<!-- c --> @<!-- b -->{}\n",
+        "---\na: <!--\n---\n<!-- c -->@<!-- b -->{}\n",
+        "- x<!--\n- <!-- c -->@<!-- b -->{}\n",
+        "<!-- c\nd --> @<!-- b -->{} <!--\n",
+    )
 
     def test_an_import_is_found_as_claude_code_finds_it(
         self, subtests: pytest.Subtests
@@ -1200,7 +1208,7 @@ class TamperingTest(LauncherTest):
                 found = watched.imported_files(str(instructions), a_look())
                 assert found == bounded.Bounded([str(file)])
                 file.unlink()
-        for text in self.FRONT:
+        for text in self.WHOLE:
             with subtests.test(text=text):
                 instructions.write_text(text.format("docs/a.md"))
                 (self.project / "docs" / "a.md").touch()
@@ -1269,7 +1277,7 @@ class TamperingTest(LauncherTest):
         assert bounded.left_out(taken) == [spent]
         assert str(skill) in taken
 
-    # A dozen imports in one word, as a list of them without spaces is
+    # Two dozen imports in one word, as a list of them without spaces is
     LISTS = (
         ("、", "**@docs/{}.md**"),
         (",", "[@docs/{}.md](docs/{}.md)"),
@@ -1283,7 +1291,7 @@ class TamperingTest(LauncherTest):
         docs = self.project / "docs"
         docs.mkdir()
         instructions = self.project / "CLAUDE.md"
-        names = [f"n{number}" for number in range(12)]
+        names = [f"n{number}" for number in range(24)]
         for name in names:
             (docs / f"{name}.md").touch()
         for between, line in self.LISTS:
@@ -1292,6 +1300,46 @@ class TamperingTest(LauncherTest):
                 instructions.write_text(f"必読：{imports}。\n")
                 found = watched.imported_files(str(instructions), a_look())
                 assert found == bounded.Bounded([str(docs / f"{n}.md") for n in names])
+
+    def test_what_linked_instructions_import_is_found_where_they_lead(self):
+        # Claude Code takes a relative path from there, and one file is
+        # often the instructions of several tools
+        docs, rules = self.project / "docs", self.project / ".claude" / "rules"
+        rules.mkdir(parents=True)
+        docs.mkdir()
+        for name, text in (("agents", "@style.md"), ("rule", "@../docs/tabs.md")):
+            (docs / f"{name}.md").write_text(text)
+        for name in ("style.md", "tabs.md"):
+            (docs / name).write_text("As it was.\n")
+        (self.project / "CLAUDE.md").symlink_to("docs/agents.md")
+        (rules / "rule.md").symlink_to("../../docs/rule.md")
+        result = self.launch(
+            session="for f in style tabs; do echo x >> docs/$f.md; done"
+        )
+        for name in ("style.md", "tabs.md"):
+            assert result.stderr.count(f"  {docs / name}\n") == 1
+
+    def test_what_is_imported_through_a_linked_directory_is_found_once(self):
+        docs, link = self.project / "docs", self.project / "link"
+        docs.mkdir()
+        (docs / "agents.md").write_text("@style.md, @../top.md and @../other/x.md")
+        (docs / "style.md").touch()
+        other = self.project / "deep" / "other"
+        other.mkdir(parents=True)
+        (self.project / "top.md").touch()
+        (other / "x.md").touch()
+        linked = self.project / "deep" / "link"
+        linked.symlink_to("../docs")
+        link.symlink_to("docs")
+        found = watched.imported_files(str(link / "agents.md"), a_look())
+        assert found.found == [str(link / "style.md"), str(self.project / "top.md")]
+        # The way it is named, and from where it leads, each its own file
+        found = watched.imported_files(str(linked / "agents.md"), a_look())
+        assert found.found == [
+            str(linked / "style.md"),
+            str(self.project / "top.md"),
+            str(other / "x.md"),
+        ]
 
     def test_what_comes_after_a_mark_that_is_not_of_markdown_is_no_import(self):
         instructions = self.project / "CLAUDE.md"
