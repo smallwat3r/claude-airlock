@@ -648,7 +648,6 @@ class AskingSessionTest(LauncherTest):
             {"CLAUDE_AIRLOCK_NET_ASK": "1"},
             {"CLAUDE_AIRLOCK_NET_FILTER": "1"},
         ):
-            (self.work / "log").unlink()
-            result = self.launch(**settings)
+            result = self.launch_anew(**settings)
             assert "NET_ASK" not in result.stderr
             assert not [f for f in result.flags if "NET_ASK" in f]

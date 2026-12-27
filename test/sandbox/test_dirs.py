@@ -31,12 +31,6 @@ class ExtraDirsTest(LauncherTest):
         self.ref = self.home / "ref"
         self.shared = self.home / "claude-shared"
 
-    def launch_anew(self, *args: str, **env: str):
-        """Launch with nothing noted of the launches before it, for a
-        check that looks at the session of more than one."""
-        (self.work / "log").unlink(missing_ok=True)
-        return self.launch(*args, **env)
-
     def test_read_only_dir(self):
         result = self.launch(
             "--add-dir-ro", "~/ref", "-p", "hello", CLAUDE_AIRLOCK_FEATURES=""

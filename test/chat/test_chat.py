@@ -94,7 +94,7 @@ class ChatTest(LineModeTest):
 
     def test_the_setting_runs_every_conversation_in_line_mode(self):
         def launched(*args: str, **env: str) -> list[str]:
-            (self.work / "log").unlink(missing_ok=True)
+            self.forget_calls()
             self.launched(*args, **env)
             return self.session_call()
 

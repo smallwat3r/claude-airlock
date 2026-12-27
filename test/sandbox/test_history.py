@@ -123,7 +123,7 @@ class HistoryTest(LauncherTest):
         for leads_to in (key, planted):
             (dotfiles / "history.jsonl").unlink()
             (dotfiles / "history.jsonl").symlink_to(leads_to)
-            (self.work / "log").unlink()
+            self.forget_calls()
             self.assert_refused(
                 self.launch(CLAUDE_AIRLOCK_SHARED_HISTORY="1"),
                 f"refusing to mount {shared}: it is, or goes through, a link out of"
@@ -271,4 +271,4 @@ class HistoryTest(LauncherTest):
             assert not_its in covered
             assert self.own in covered
             # The docker calls of the next launch alone
-            (self.work / "log").unlink()
+            self.forget_calls()

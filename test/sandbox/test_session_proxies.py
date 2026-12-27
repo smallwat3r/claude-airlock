@@ -222,7 +222,7 @@ class SocketProxyTest(LauncherTest):
     def test_a_proxy_just_started_is_waited_for_until_it_takes_connections(self):
         # By what its image has, before the session makes its first call
         for mode in (settings.SocketAccess.LIMITED, settings.SocketAccess.FULL):
-            (self.work / "log").unlink(missing_ok=True)
+            self.forget_calls()
             self.sidecar_for(mode)
             calls = self.calls()
             name = socket_proxy.SOCKET_PROXIES[mode].name
@@ -240,7 +240,7 @@ class SocketProxyTest(LauncherTest):
         # and a root filesystem it cannot write, but for where the config
         # is rendered from the rules
         for mode in (settings.SocketAccess.LIMITED, settings.SocketAccess.FULL):
-            (self.work / "log").unlink(missing_ok=True)
+            self.forget_calls()
             _, sidecar = self.sidecar_for(mode)
             image = sidecar.index(socket_proxy.PROXY_IMAGE)
             for option in (
@@ -325,7 +325,7 @@ class SocketProxyTest(LauncherTest):
         joined = [c[2] for c in self.calls() if c[:2] == ["network", "connect"]]
         assert joined == ["claude-a.net", "claude-b.net", "claude-airlock-net-ps"]
         # Started already, it joins the network of the session alone
-        (self.work / "log").unlink()
+        self.forget_calls()
         with (
             mock.patch.dict(os.environ, listed),
             mock.patch.object(shared_proxy.SharedProxy, "current", return_value=True),

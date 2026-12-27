@@ -110,8 +110,7 @@ class UnlistedTest(LauncherTest):
         unlisted.note_unlisted(self.host, NOTED)
         for asked in ("--continue", "-c"):
             # The calls of this launch alone
-            (self.work / "log").unlink()
-            result = self.launch(asked, "--model", "opus")
+            result = self.launch_anew(asked, "--model", "opus")
             assert result.status == 0, result.stderr
             assert result.command[-3:] == [f"--resume={KEPT}", "--model", "opus"]
 

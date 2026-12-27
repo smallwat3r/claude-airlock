@@ -60,7 +60,7 @@ class HomeTest(MountedHomeTest):
     def test_every_mount_in_it_has_something_to_go_over(self):
         for extra in ({}, {"CLAUDE_AIRLOCK_SHARED_HISTORY": "1"}):
             flags = self.launch(**extra).flags
-            (self.work / "log").unlink()
+            self.forget_calls()
             inside = [
                 flag.split(":")
                 for flag in flags
@@ -97,8 +97,7 @@ class HomeTest(MountedHomeTest):
         (self.base / "history.jsonl").unlink()
         (self.base / "history.jsonl").mkdir()
         (self.base / "history.jsonl" / "kept").touch()
-        (self.work / "log").unlink()
-        result = self.launch()
+        result = self.launch_anew()
         assert result.status == 0, result.stderr
         for name in ("settings.json", "history.jsonl"):
             assert stat.S_ISREG((self.base / name).lstat().st_mode), name
@@ -270,8 +269,7 @@ class HomeTest(MountedHomeTest):
                         shutil.rmtree(dotfiles)
                     if gone == "a file in the way":
                         dotfiles.write_text("")
-                    (self.work / "log").unlink(missing_ok=True)
-                    result = self.launch()
+                    result = self.launch_anew()
                     assert result.status == 0, (gone, result.stderr)
                     said = f"{kept} is not mounted, the session has an empty one"
                     assert f"{said}: it is a link to what does not exist" in (
@@ -281,8 +279,7 @@ class HomeTest(MountedHomeTest):
                         result.flags
                     )
                     # Where a session writes it, it ends the launch, said
-                    (self.work / "log").unlink(missing_ok=True)
-                    result = self.launch(CLAUDE_AIRLOCK_RW_CONFIG="1")
+                    result = self.launch_anew(CLAUDE_AIRLOCK_RW_CONFIG="1")
                     assert result.status == 1
                     assert f"refusing to mount {claude}" in result.stderr
                     assert "it is a link to what does not exist" in result.stderr
@@ -320,8 +317,7 @@ class HomeTest(MountedHomeTest):
                 os.symlink(dotfiles / name, kept)
                 left(dotfiles / name)
                 cover = empty if name == "skills" else stand_ins / name
-                (self.work / "log").unlink(missing_ok=True)
-                result = self.launch()
+                result = self.launch_anew()
                 assert result.status == 0, result.stderr
                 why = (
                     f"it is, or leads to, {found}, where a session has {takes}, and"
@@ -333,8 +329,7 @@ class HomeTest(MountedHomeTest):
                 assert f"--volume={cover}:{self.CLAUDE}/{name}:ro,z" in result.flags
                 assert not [f for f in result.flags if f"={kept}:" in f]
                 # Where a session writes it, it ends the launch, said
-                (self.work / "log").unlink(missing_ok=True)
-                result = self.launch(CLAUDE_AIRLOCK_RW_CONFIG="1")
+                result = self.launch_anew(CLAUDE_AIRLOCK_RW_CONFIG="1")
                 assert result.status == 1
                 assert f"refusing to mount {kept}: {why}" in result.stderr
                 assert "Traceback" not in result.stderr
@@ -472,7 +467,7 @@ class LinkedPartsTest(MountedHomeTest):
         (dotfiles / "hooks").mkdir()
         hooks.symlink_to(dotfiles / "hooks")
         assert self.launch(CLAUDE_AIRLOCK_RW_CONFIG="1").status == 0
-        (self.work / "log").unlink()
+        self.forget_calls()
         (dotfiles / "hooks").rmdir()
         (self.home / ".ssh").mkdir()
         (dotfiles / "hooks").symlink_to(self.home / ".ssh")
@@ -684,8 +679,7 @@ class LinkedPartsTest(MountedHomeTest):
         secret.rename(named)
         (skills / "deploy" / ".env").unlink()
         (skills / "deploy" / ".env").symlink_to(named)
-        (self.work / "log").unlink()
-        result = self.launch()
+        result = self.launch_anew()
         assert result.status == 0, result.stderr
         assert self.mounted_at(result.flags, target) == [
             f"--volume={skills}:{target}:ro,z"
@@ -702,15 +696,12 @@ class LinkedPartsTest(MountedHomeTest):
         hidden = f"--volume=/dev/null:{self.CLAUDE}/skills/deploy/creds.json:ro"
         assert hidden in self.launch().flags
         (skill / ".env").unlink()
-        (self.work / "log").unlink()
-        assert hidden in self.launch().flags
+        assert hidden in self.launch_anew().flags
         # Gone, and made again by its name: it is no longer remembered
         (skill / "creds.json").unlink()
-        (self.work / "log").unlink()
-        self.launch()
+        self.launch_anew()
         (skill / "creds.json").write_text("{}\n")
-        (self.work / "log").unlink()
-        assert hidden not in self.launch().flags
+        assert hidden not in self.launch_anew().flags
 
     def test_nothing_is_hidden_in_the_transcripts_the_history_covers(self):
         # A session of another project left a file of secrets among its
@@ -731,8 +722,7 @@ class LinkedPartsTest(MountedHomeTest):
         own = f"{projects}/{self.transcripts.name}/memory/.env"
         assert f"--volume=/dev/null:{own}:ro" in result.flags
         # Shared, nothing is covered, and all of them are searched
-        (self.work / "log").unlink()
-        result = self.launch(CLAUDE_AIRLOCK_SHARED_HISTORY="1")
+        result = self.launch_anew(CLAUDE_AIRLOCK_SHARED_HISTORY="1")
         assert result.status == 0, result.stderr
         assert f"--volume=/dev/null:{projects}/-home-other/.env:ro" in result.flags
         assert f"--volume=/dev/null:{own}:ro" in result.flags
@@ -751,8 +741,7 @@ class LinkedPartsTest(MountedHomeTest):
         assert self.launch("--add-dir", str(dotfiles)).status == 0
         (dotfiles / "plugins").rmdir()
         (dotfiles / "plugins").write_text("no directory\n")
-        (self.work / "log").unlink()
-        result = self.launch()
+        result = self.launch_anew()
         assert result.status == 1
         assert (
             f"refusing to mount {plugins}: it is, or leads to, a file, where a"

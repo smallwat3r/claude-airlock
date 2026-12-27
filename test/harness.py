@@ -21,7 +21,7 @@ import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 import pytest
 
@@ -498,6 +498,16 @@ class LauncherTest:
                 )
                 time.sleep(0.01)
         return Result(process, self.calls())
+
+    def launch_anew(self, *args: str, **options: Any) -> Result:
+        """Launch with nothing noted of the launches before it, for a check
+        that looks at the session of more than one."""
+        self.forget_calls()
+        return self.launch(*args, **options)
+
+    def forget_calls(self) -> None:
+        """Let go of what the fake docker was called with so far, see calls."""
+        (self.work / "log").unlink(missing_ok=True)
 
     def views_made(self) -> int:
         """How many makers of the views of the conversations were over in

@@ -183,7 +183,7 @@ class OptionsTest(LauncherTest):
             ("GITLAB_TOKEN:NPM_TOKEN", ["GITLAB_TOKEN"]),
             ("", []),
         ):
-            (self.work / "log").unlink(missing_ok=True)
+            self.forget_calls()
             said = {} if listed is None else {"CLAUDE_AIRLOCK_PASS_ENV": listed}
             result = self.launch(CLAUDE_BUFFER_NAME="*claude*", **secrets, **said)
             assert result.status == 0, result.stderr
@@ -220,8 +220,7 @@ class OptionsTest(LauncherTest):
         )
         # Passed by name, the value is not in the call
         for args in (AGENT_SDK_ARGS, ("-p", "--input-format=stream-json", "hi")):
-            (self.work / "log").unlink(missing_ok=True)
-            result = self.launch(*args, **told, **kept)
+            result = self.launch_anew(*args, **told, **kept)
             assert result.status == 0, result.stderr
             run = set(result.calls[session_index(result.calls)])
             assert {f"--env={name}" for name in told} <= run, args
@@ -229,8 +228,7 @@ class OptionsTest(LauncherTest):
         # Not to a session of a person's: Claude Code on the host gives its
         # commands CLAUDE_CODE_ENTRYPOINT, a launcher started by one has it
         for args in ((), ("-p", "hi"), ("--input-format", "text")):
-            (self.work / "log").unlink(missing_ok=True)
-            result = self.launch(*args, **told)
+            result = self.launch_anew(*args, **told)
             assert result.status == 0, result.stderr
             run = set(result.calls[session_index(result.calls)])
             assert not {f"--env={name}" for name in told} & run, args
@@ -238,8 +236,7 @@ class OptionsTest(LauncherTest):
     def test_a_network_without_the_host_is_never_made_with_it_instead(self):
         said = "Error response from daemon: invalid option"
         for version in ("28.1.1", ""):
-            (self.work / "log").unlink(missing_ok=True)
-            result = self.launch(
+            result = self.launch_anew(
                 CLAUDE_AIRLOCK_NET_FILTER="1",
                 FAKE_VERSION=version,
                 FAKE_NETWORK_REFUSED=said,
@@ -267,7 +264,7 @@ class OptionsTest(LauncherTest):
         assert [c[-1] for c in first.calls if c[:2] == ["network", "create"]] == [
             "claude-proj.net"
         ]
-        (self.work / "log").unlink()
+        self.forget_calls()
         # Another session of the project runs, with the name it took and
         # its network
         alive = Launcher(os.getpid(), process_started(os.getpid()))
@@ -323,7 +320,7 @@ class OptionsTest(LauncherTest):
     def test_the_network_of_a_session_goes_once_it_is_over(self):
         # Its proxy is on it, and its capture until it is collected
         def ended(on: str) -> list[list[str]]:
-            (self.work / "log").unlink(missing_ok=True)
+            self.forget_calls()
             listed = networks_env(("claude-proj.net", "", on), made=["claude-proj.net"])
             result = self.launch(CLAUDE_AIRLOCK_NET_FILTER="1", **listed)
             assert result.status == 0, result.stderr
@@ -365,7 +362,7 @@ class OptionsTest(LauncherTest):
         # still runs
         alive = Launcher(os.getpid(), process_started(os.getpid()))
         for label in ("", made_for("claude-proj", launcher=alive)[1]):
-            (self.work / "log").unlink(missing_ok=True)
+            self.forget_calls()
             on = "theirs"
             result = self.launch(**networks_env(("claude-proj.net", label, on)))
             self.assert_refused(result, "which no launcher that is gone left")
@@ -412,7 +409,7 @@ class OptionsTest(LauncherTest):
         for kept in ("claude-airlock-net", "claude-airlock-open-net-ps"):
             assert ["network", "rm", kept] not in result.calls
         # Once its sessions are gone
-        (self.work / "log").unlink()
+        self.forget_calls()
         free = networks_env(("claude-airlock-net", "", egress))
         calls = self.launch(**free).calls
         off = ["network", "disconnect", "--force", "claude-airlock-net", egress]
@@ -422,8 +419,7 @@ class OptionsTest(LauncherTest):
         said = "Error response from daemon: all predefined address pools have been"
         said += " fully subnetted"
         for filtered in ("0", "1"):
-            (self.work / "log").unlink(missing_ok=True)
-            result = self.launch(
+            result = self.launch_anew(
                 CLAUDE_AIRLOCK_NET_FILTER=filtered, FAKE_NETWORK_REFUSED=said
             )
             made = f"the docker network claude-proj.net was not made: {said}."
@@ -513,8 +509,7 @@ class OptionsTest(LauncherTest):
         proxies = "claude-airlock-ps-proxy\nclaude-egress-proxy\nclaude-other"
 
         def removed(**env: str) -> list[str]:
-            (self.work / "log").unlink(missing_ok=True)
-            calls = self.launch(FAKE_PS=proxies, **env).calls
+            calls = self.launch_anew(FAKE_PS=proxies, **env).calls
             removed = [call[-1] for call in calls if call[:2] == ["rm", "--force"]]
             # After the container of the session itself
             assert removed[0].startswith("claude-proj")
@@ -549,8 +544,7 @@ class OptionsTest(LauncherTest):
             with subtests.test(name=name):
                 project = self.home / name
                 project.mkdir()
-                (self.work / "log").unlink(missing_ok=True)
-                flags = self.launch(cwd=project).flags
+                flags = self.launch_anew(cwd=project).flags
                 assert f"--name={proxy}-2" in flags
                 assert f"--name={proxy}" not in flags
 
@@ -563,15 +557,14 @@ class OptionsTest(LauncherTest):
             with subtests.test(name=name):
                 project = self.home / name
                 project.mkdir()
-                (self.work / "log").unlink(missing_ok=True)
-                flags = self.launch(cwd=project).flags
+                flags = self.launch_anew(cwd=project).flags
                 assert f"--name={networks.DASHBOARD}-2" in flags
                 assert f"--name={networks.DASHBOARD}" not in flags
                 assert f"--network={networks.DASHBOARD}-2.net" in flags
 
     def test_two_launchers_do_not_take_the_same_name(self):
         assert "--name=claude-proj" in self.launch().flags
-        (self.work / "log").unlink()
+        self.forget_calls()
         # Another launcher has the name, its container is yet to start
         with open(self.state / "names" / "claude-proj", "w") as held:
             fcntl.flock(held, fcntl.LOCK_EX)
@@ -701,7 +694,7 @@ class ScratchTest(LauncherTest):
             assert said in result.stderr, (name, value)
             assert f"got: {value}" in result.stderr
             assert result.calls == []
-            (self.work / "log").unlink(missing_ok=True)
+            self.forget_calls()
 
     def test_a_limit_set_to_none_is_given_docker_and_said(self):
         result = self.launch(

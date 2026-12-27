@@ -136,5 +136,5 @@ class MountedHomeTest(LauncherTest):
             assert f"--volume={claude / name}:{self.CLAUDE}/{name}:{mode}" in (
                 result.flags
             )
-        (self.work / "log").unlink()
+        self.forget_calls()
         return dotfiles

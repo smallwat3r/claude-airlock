@@ -112,8 +112,7 @@ class HomeImportsTest(MountedHomeTest):
         """A launch with that as the user's CLAUDE.md, and the calls of
         that launch alone. Keyword arguments are its environment."""
         (self.home / ".claude" / "CLAUDE.md").write_text(text)
-        (self.work / "log").unlink(missing_ok=True)
-        result = self.launch(*args, **env)
+        result = self.launch_anew(*args, **env)
         assert result.status == 0, result.stderr
         return result
 

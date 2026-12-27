@@ -249,8 +249,7 @@ class DefaultSessionTest(LauncherTest):
         kept.write_text(f"[include]\n\tpath = {credentials}\n")
         kept.unlink()
         assert own.stat().st_nlink == 1
-        (self.work / "log").unlink()
-        launched = self.launch()
+        launched = self.launch_anew()
         assert launched.status == 0, launched.stderr
         assert f"--volume={credentials}:{credentials}:ro,z" not in launched.flags
         assert (
@@ -279,8 +278,7 @@ class DefaultSessionTest(LauncherTest):
         claude = self.home / ".claude"
         (claude / "CLAUDE.md").unlink(missing_ok=True)
         os.symlink(gone, claude / "CLAUDE.md")
-        (self.work / "log").unlink(missing_ok=True)
-        result = self.launch()
+        result = self.launch_anew()
         assert result.status == 0, result.stderr
         said = f"{claude / 'CLAUDE.md'} is not mounted, the session has an empty one"
         assert f"{said}: it is a link to what does not exist" in result.stderr
@@ -308,8 +306,7 @@ class DefaultSessionTest(LauncherTest):
         (dotfiles / "CLAUDE.md").unlink()
         for name in parts:
             (dotfiles / name).symlink_to(name)
-        (self.work / "log").unlink(missing_ok=True)
-        result = self.launch()
+        result = self.launch_anew()
         assert result.status == 0, result.stderr
         for name in parts:
             said = f"{claude / name} is not mounted, the session has an empty one"
@@ -593,8 +590,7 @@ class DefaultSessionTest(LauncherTest):
     def command(self, *args: str, **env: str) -> list[str]:
         """What claude is run with by a launch of its own, after the
         plugin of the image's language servers."""
-        (self.work / "log").unlink(missing_ok=True)
-        command = self.launch(*args, **env).command
+        command = self.launch_anew(*args, **env).command
         return command[2:] if command[:1] == ["--plugin-dir"] else command
 
     def test_claude_does_not_ask_before_it_uses_a_tool_unless_told_to(self):

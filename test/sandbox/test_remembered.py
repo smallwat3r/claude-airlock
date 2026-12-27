@@ -295,7 +295,6 @@ class RememberedTest(LauncherTest):
         (self.state / "remembered.json").write_text('{"written": [')
         (ref / "more").symlink_to(outside)
         for _ in range(2):
-            (self.work / "log").unlink(missing_ok=True)
-            result = self.launch("--add-dir-ro", str(ref / "more"))
+            result = self.launch_anew("--add-dir-ro", str(ref / "more"))
             self.assert_refused(result, "remembered.json could not be read")
             assert "Put it back as" in result.stderr

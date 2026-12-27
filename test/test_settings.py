@@ -12,11 +12,10 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
-from typing import Any
 from unittest import mock
 
 import pytest
-from harness import AGENT_SDK_ARGS, LAUNCHER, ROOT, LauncherTest, Result
+from harness import AGENT_SDK_ARGS, LAUNCHER, ROOT, LauncherTest
 
 from claude_airlock import __version__, errors, settings
 from claude_airlock.sandbox import session
@@ -600,12 +599,6 @@ class ConfigWrittenTest(LauncherTest):
         self.config = self.home / ".config" / "claude-airlock" / "config"
         self.config.parent.mkdir(parents=True)
 
-    def launch(self, *args: str, **options: Any) -> Result:
-        """Launch with nothing noted of the launches before it: these
-        look at more than one."""
-        (self.work / "log").unlink(missing_ok=True)
-        return super().launch(*args, **options)
-
     def kept_in(self, directory: Path) -> Path:
         """The config, kept in a directory as a link to it. The file."""
         kept = directory / "airlock-config"
@@ -625,13 +618,13 @@ class ConfigWrittenTest(LauncherTest):
         )
 
     def test_a_config_in_a_directory_a_session_was_given_is_refused(self):
-        assert self.launch("--add-dir", str(self.dotfiles)).status == 0
+        assert self.launch_anew("--add-dir", str(self.dotfiles)).status == 0
         kept = self.kept_in(self.dotfiles)
         said = self.refused(kept, self.dotfiles)
-        self.assert_refused(self.launch(), said)
+        self.assert_refused(self.launch_anew(), said)
         # With no session at all, as it is read for each
         for action in ("--dockerfile", "--rebuild", "--net-log"):
-            result = self.launch(action)
+            result = self.launch_anew(action)
             assert result.status == 1
             assert said in result.stderr
             assert result.calls == []
@@ -643,21 +636,21 @@ class ConfigWrittenTest(LauncherTest):
         (self.dotfiles / "config").symlink_to(elsewhere)
         self.config.symlink_to(self.dotfiles / "config")
         said = self.refused(elsewhere, self.dotfiles, str(self.dotfiles / "config"))
-        self.assert_refused(self.launch(), said)
+        self.assert_refused(self.launch_anew(), said)
         # Kept where no session writes, it is read
         self.config.unlink()
         self.config.symlink_to(elsewhere)
-        assert self.launch().status == 0
+        assert self.launch_anew().status == 0
 
     def test_a_config_in_a_directory_this_session_is_given_is_refused(self):
         # Never given before: refused before the session starts, which
         # would write it for the next launch to read
         kept = self.kept_in(self.dotfiles)
         said = self.refused(kept, self.dotfiles)
-        self.assert_refused(self.launch("--add-dir", str(self.dotfiles)), said)
-        self.assert_refused(self.launch(cwd=self.dotfiles), said)
+        self.assert_refused(self.launch_anew("--add-dir", str(self.dotfiles)), said)
+        self.assert_refused(self.launch_anew(cwd=self.dotfiles), said)
         # Nor remembered for it: no session was given it
-        assert self.launch().status == 0
+        assert self.launch_anew().status == 0
 
     def test_a_config_where_a_session_writes_of_claude_is_refused(self):
         # The plugins, which every session writes, kept elsewhere
@@ -666,14 +659,14 @@ class ConfigWrittenTest(LauncherTest):
         (self.home / ".claude" / "plugins").symlink_to(plugins)
         kept = self.kept_in(plugins)
         said = self.refused(kept, self.home / ".claude" / "plugins")
-        self.assert_refused(self.launch(), said)
+        self.assert_refused(self.launch_anew(), said)
 
     def test_a_config_of_more_than_one_name_is_refused(self):
         # Where the other name is cannot be told
         kept = self.home / "kept-config"
         kept.write_text("")
         os.link(kept, self.config)
-        result = self.launch()
+        result = self.launch_anew()
         self.assert_refused(
             result,
             f"refusing to read {self.config}: it is a file of 2 names (a hard"

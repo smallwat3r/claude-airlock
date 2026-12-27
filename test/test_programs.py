@@ -11,10 +11,9 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Any
 
 import pytest
-from harness import FAKE_DOCKER, LauncherTest, Result
+from harness import FAKE_DOCKER, LauncherTest
 
 from claude_airlock import programs, settings
 from claude_airlock.sandbox.mounts.withheld import OwnFiles, Written
@@ -30,12 +29,6 @@ class ProgramsWrittenTest(LauncherTest):
         self.tools = self.project / "bin"
         self.tools.mkdir()
         self.fakes = self.work / "bin"
-
-    def launch(self, *args: str, **options: Any) -> Result:
-        """Launch with nothing noted of the launches before it: these
-        look at more than one."""
-        (self.work / "log").unlink(missing_ok=True)
-        return super().launch(*args, **options)
 
     def planted(
         self, directory: Path, name: str = "docker", text: str = PLANTED
@@ -72,49 +65,49 @@ class ProgramsWrittenTest(LauncherTest):
 
     def test_a_program_a_session_could_leave_on_path_is_never_run(self):
         # A session of the project ran: it can have left one there since
-        assert self.launch().status == 0
+        assert self.launch_anew().status == 0
         planted = self.planted(self.tools)
         said = self.refused(planted, self.project)
         # Before anything is done, whatever the launcher is asked
         for action in ((), ("--trace",), ("--dockerfile",), ("--rebuild",)):
-            result = self.launch(*action, PATH=self.path(self.tools))
+            result = self.launch_anew(*action, PATH=self.path(self.tools))
             assert result.status == 1
             assert said in result.stderr
             assert result.calls == []
         assert not self.ran(planted)
         # Found after the launcher's own, it is not the one run, nor looked
         # for by what that runs
-        result = self.launch(PATH=self.path(last=self.tools))
+        result = self.launch_anew(PATH=self.path(last=self.tools))
         assert result.status == 0, result.stderr
         assert not self.ran(planted)
 
     def test_each_program_the_launcher_runs_is_held_to_it(self):
-        assert self.launch().status == 0
+        assert self.launch_anew().status == 0
         for name in programs.RUN:
             planted = self.planted(self.tools, name)
             # The fake docker ahead of it, but for docker itself
             first = [self.tools] if name == "docker" else [self.tools, self.fakes]
-            result = self.launch(PATH=self.path(*first))
+            result = self.launch_anew(PATH=self.path(*first))
             assert self.refused(planted, self.project, name) in result.stderr
             assert result.calls == []
             planted.unlink()
 
     def test_a_program_that_leads_where_a_session_writes_is_refused(self):
-        assert self.launch().status == 0
+        assert self.launch_anew().status == 0
         # The user's own directory, a link of it into the project
         mine = self.home / "tools"
         mine.mkdir()
         planted = self.planted(self.project / "scripts")
         (mine / "docker").symlink_to(planted)
         said = self.refused(mine / "docker", self.project)
-        self.assert_refused(self.launch(PATH=self.path(mine)), said)
+        self.assert_refused(self.launch_anew(PATH=self.path(mine)), said)
         # Or through a link in it that leads out, which a session points
         elsewhere = self.planted(self.home / "elsewhere")
         (self.project / "scripts" / "docker").unlink()
         (self.project / "scripts" / "docker").symlink_to(elsewhere)
         through = str(self.project / "scripts" / "docker")
         said = self.refused(mine / "docker", self.project, through=through)
-        self.assert_refused(self.launch(PATH=self.path(mine)), said)
+        self.assert_refused(self.launch_anew(PATH=self.path(mine)), said)
         # Or the directory on PATH a link into it
         (self.project / "scripts" / "docker").unlink()
         planted = self.planted(self.project / "scripts")
@@ -122,7 +115,7 @@ class ProgramsWrittenTest(LauncherTest):
         mine.rmdir()
         mine.symlink_to(self.project / "scripts")
         said = self.refused(mine / "docker", self.project)
-        self.assert_refused(self.launch(PATH=self.path(mine)), said)
+        self.assert_refused(self.launch_anew(PATH=self.path(mine)), said)
         assert not self.ran(planted)
         assert not self.ran(elsewhere)
 
@@ -133,11 +126,11 @@ class ProgramsWrittenTest(LauncherTest):
         # as it ends
         found = self.planted(self.tools, text=FAKE_DOCKER)
         said = self.refused(found, self.project)
-        self.assert_refused(self.launch(PATH=self.path(self.tools)), said)
+        self.assert_refused(self.launch_anew(PATH=self.path(self.tools)), said)
         mine = self.home / "tools"
         found = self.planted(mine, text=FAKE_DOCKER)
         said = self.refused(found, mine)
-        result = self.launch("--add-dir", str(mine), PATH=self.path(mine))
+        result = self.launch_anew("--add-dir", str(mine), PATH=self.path(mine))
         self.assert_refused(result, said)
 
     def test_what_the_programs_run_is_looked_for_where_no_session_writes(
@@ -184,12 +177,6 @@ class DockerConfigWrittenTest(LauncherTest):
         (self.kept / "config.json").write_text("{}\n")
         self.own = self.home / ".docker"
 
-    def launch(self, *args: str, **options: Any) -> Result:
-        """Launch with nothing noted of the launches before it: these
-        look at more than one."""
-        (self.work / "log").unlink(missing_ok=True)
-        return super().launch(*args, **options)
-
     def session_names_a_plugin(self) -> Path:
         """What a session given the dotfiles leaves there: a directory of
         plugins named in docker's config, and a docker-buildx in it for
@@ -216,14 +203,14 @@ class DockerConfigWrittenTest(LauncherTest):
     def test_a_config_of_docker_a_session_wrote_is_never_read_by_docker(self):
         # A session was given the dotfiles, and docker's config is kept
         # there since
-        assert self.launch("--add-dir", str(self.dotfiles)).status == 0
+        assert self.launch_anew("--add-dir", str(self.dotfiles)).status == 0
         plugin = self.session_names_a_plugin()
         self.own.mkdir()
         (self.own / "config.json").symlink_to(self.kept / "config.json")
         said = self.refused(self.own / "config.json")
         # Before docker is run at all, whatever the launcher is asked
         for action in ((), ("--trace",), ("--dockerfile",), ("--rebuild",)):
-            result = self.launch(*action)
+            result = self.launch_anew(*action)
             assert result.status == 1
             assert said in result.stderr
             assert result.calls == []
@@ -233,39 +220,39 @@ class DockerConfigWrittenTest(LauncherTest):
         self.own.mkdir()
         (self.own / "config.json").symlink_to(self.kept / "config.json")
         # Never given to a session, it is the user's own
-        assert self.launch().status == 0
+        assert self.launch_anew().status == 0
         # Refused before the session starts, which could write it for the
         # launcher's docker to read as it ends
-        result = self.launch("--add-dir", str(self.dotfiles))
+        result = self.launch_anew("--add-dir", str(self.dotfiles))
         self.assert_refused(result, self.refused(self.own / "config.json"))
 
     def test_each_thing_docker_reads_by_itself_is_held_to_it(self):
-        assert self.launch("--add-dir", str(self.dotfiles)).status == 0
+        assert self.launch_anew("--add-dir", str(self.dotfiles)).status == 0
         self.own.mkdir()
         (self.kept / "cli-plugins").mkdir()
         (self.kept / "contexts").mkdir()
         for name in programs.DOCKER_READS:
             assert (self.kept / name).exists()
             (self.own / name).symlink_to(self.kept / name)
-            result = self.launch()
+            result = self.launch_anew()
             assert self.refused(self.own / name) in result.stderr
             assert result.calls == []
             (self.own / name).unlink()
         # Or its whole directory a link there
         self.own.rmdir()
         self.own.symlink_to(self.kept)
-        result = self.launch()
+        result = self.launch_anew()
         assert self.refused(self.own / "config.json") in result.stderr
         assert result.calls == []
 
     def test_a_config_of_docker_under_another_name_is_refused(self):
         # The same file under two names, as some keep their dotfiles: a
         # session writes it in place under the other
-        assert self.launch("--add-dir", str(self.dotfiles)).status == 0
+        assert self.launch_anew("--add-dir", str(self.dotfiles)).status == 0
         self.own.mkdir()
         os.link(self.kept / "config.json", self.own / "config.json")
         self.session_names_a_plugin()
-        result = self.launch()
+        result = self.launch_anew()
         assert result.status == 1
         assert (
             f"refusing to run docker, which reads {self.own / 'config.json'}: it"
@@ -274,15 +261,15 @@ class DockerConfigWrittenTest(LauncherTest):
         assert result.calls == []
 
     def test_the_directory_docker_is_told_to_read_is_the_one_asked_about(self):
-        assert self.launch("--add-dir", str(self.dotfiles)).status == 0
+        assert self.launch_anew("--add-dir", str(self.dotfiles)).status == 0
         self.session_names_a_plugin()
         # Named by the variable docker takes it from, in the dotfiles
-        result = self.launch(DOCKER_CONFIG=str(self.kept))
+        result = self.launch_anew(DOCKER_CONFIG=str(self.kept))
         assert self.refused(self.kept / "config.json") in result.stderr
         assert result.calls == []
         # Relative, it is looked for from the project, which a session
         # was given
-        result = self.launch(DOCKER_CONFIG="tools/docker")
+        result = self.launch_anew(DOCKER_CONFIG="tools/docker")
         assert result.status == 1
         assert (
             "refusing to run docker, which reads tools/docker/config.json: it"
@@ -294,7 +281,7 @@ class DockerConfigWrittenTest(LauncherTest):
         self.own.symlink_to(self.kept)
         elsewhere = self.home / "elsewhere"
         elsewhere.mkdir()
-        assert self.launch(DOCKER_CONFIG=str(elsewhere)).status == 0
+        assert self.launch_anew(DOCKER_CONFIG=str(elsewhere)).status == 0
         # Set but empty is not set, to docker
-        result = self.launch(DOCKER_CONFIG="")
+        result = self.launch_anew(DOCKER_CONFIG="")
         assert self.refused(self.own / "config.json") in result.stderr

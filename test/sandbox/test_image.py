@@ -8,10 +8,9 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
 
 import pytest
-from harness import LAUNCHER, LauncherTest, Result
+from harness import LAUNCHER, LauncherTest
 
 from claude_airlock import settings
 from claude_airlock.sandbox import image
@@ -282,15 +281,9 @@ class FeaturesWrittenTest(LauncherTest):
     def dotfiles_given(self, sandbox: None) -> None:
         self.dotfiles = self.home / "dotfiles"
         self.dotfiles.mkdir()
-        assert self.launch("--add-dir", str(self.dotfiles)).status == 0
+        assert self.launch_anew("--add-dir", str(self.dotfiles)).status == 0
         self.features = self.home / ".config" / "claude-airlock" / "features"
         self.features.mkdir(parents=True)
-
-    def launch(self, *args: str, **options: Any) -> Result:
-        """Launch with nothing noted of the launches before it: these
-        look at more than one."""
-        (self.work / "log").unlink(missing_ok=True)
-        return super().launch(*args, **options)
 
     def kept(self, name: str, text: str, link: Path) -> Path:
         """A file of the features kept in the repository, a link to it
@@ -309,20 +302,20 @@ class FeaturesWrittenTest(LauncherTest):
     def test_a_list_of_features_kept_where_a_session_writes_is_refused(self):
         listing = self.features.parent / "features.txt"
         kept = self.kept("features.txt", "go\n", listing)
-        self.assert_refused(self.launch(), self.refused(listing, kept))
-        self.assert_refused(self.launch("--rebuild"), self.refused(listing, kept))
+        self.assert_refused(self.launch_anew(), self.refused(listing, kept))
+        self.assert_refused(self.launch_anew("--rebuild"), self.refused(listing, kept))
         # Not read where the environment selects
-        assert self.launch(CLAUDE_AIRLOCK_FEATURES="go").status == 0
+        assert self.launch_anew(CLAUDE_AIRLOCK_FEATURES="go").status == 0
 
     def test_a_fragment_kept_where_a_session_writes_is_refused_when_read(self):
         fragment = self.features / "mine.Dockerfile"
         kept = self.kept("mine.Dockerfile", "RUN true\n", fragment)
         said = self.refused(fragment, kept)
-        self.assert_refused(self.launch(CLAUDE_AIRLOCK_FEATURES="mine"), said)
+        self.assert_refused(self.launch_anew(CLAUDE_AIRLOCK_FEATURES="mine"), said)
         # Every feature is read where none is selected
-        self.assert_refused(self.launch("--dockerfile"), said)
+        self.assert_refused(self.launch_anew("--dockerfile"), said)
         # One that is not selected is not read
-        assert self.launch(CLAUDE_AIRLOCK_FEATURES="go").status == 0
+        assert self.launch_anew(CLAUDE_AIRLOCK_FEATURES="go").status == 0
         # Nor a file the build copies with the fragment
         fragment.unlink()
         fragment.write_text("COPY mine/ /opt/mine/\n")
@@ -330,7 +323,7 @@ class FeaturesWrittenTest(LauncherTest):
         tool = self.features / "mine" / "lib" / "tool"
         kept = self.kept("tool", "one\n", tool)
         said = self.refused(tool, kept)
-        self.assert_refused(self.launch(CLAUDE_AIRLOCK_FEATURES="mine"), said)
+        self.assert_refused(self.launch_anew(CLAUDE_AIRLOCK_FEATURES="mine"), said)
         # Nor what is copied through a link to a directory there
         tool.unlink()
         (self.dotfiles / "lib").mkdir()
@@ -339,7 +332,7 @@ class FeaturesWrittenTest(LauncherTest):
         (self.features / "mine" / "lib").symlink_to(self.dotfiles / "lib")
         lib = self.features / "mine" / "lib"
         said = self.refused(lib, self.dotfiles / "lib")
-        self.assert_refused(self.launch(CLAUDE_AIRLOCK_FEATURES="mine"), said)
+        self.assert_refused(self.launch_anew(CLAUDE_AIRLOCK_FEATURES="mine"), said)
 
     def test_a_directory_of_features_where_a_session_writes_is_refused(self):
         # A fragment a session put there would stand in for one of the
@@ -348,9 +341,9 @@ class FeaturesWrittenTest(LauncherTest):
         (self.dotfiles / "features").mkdir()
         self.features.symlink_to(self.dotfiles / "features")
         said = self.refused(self.features, self.dotfiles / "features")
-        self.assert_refused(self.launch(CLAUDE_AIRLOCK_FEATURES="go"), said)
+        self.assert_refused(self.launch_anew(CLAUDE_AIRLOCK_FEATURES="go"), said)
         # None of it is read where no feature is selected
-        assert self.launch(CLAUDE_AIRLOCK_FEATURES="").status == 0
+        assert self.launch_anew(CLAUDE_AIRLOCK_FEATURES="").status == 0
 
 
 class InstallTest(LauncherTest):
@@ -386,8 +379,7 @@ class InstallTest(LauncherTest):
             settings_json = {"statusLine": {"type": "command", "command": command}}
             settings_file = self.home / ".claude" / "settings.json"
             settings_file.write_text(json.dumps(settings_json))
-        (self.work / "log").unlink(missing_ok=True)
-        return self.launch(**env)
+        return self.launch_anew(**env)
 
     def test_no_statusline_is_mounted_unless_settings_name_one(self):
         # But for the label of the session's container, each launch's own
