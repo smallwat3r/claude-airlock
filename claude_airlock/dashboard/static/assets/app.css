@@ -4260,8 +4260,8 @@ button.ev__link[aria-pressed="true"] {
     position: static;
     flex-wrap: wrap;
     height: auto;
-    gap: 0 var(--space-2);
-    padding: var(--space-1) var(--space-3) 0;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-3) 0;
   }
 
   .nav {
@@ -4273,7 +4273,7 @@ button.ev__link[aria-pressed="true"] {
   }
 
   .nav__link {
-    min-height: var(--size-control);
+    min-height: var(--size-head);
   }
 
   .statusline {
