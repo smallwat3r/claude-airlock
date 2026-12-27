@@ -5,168 +5,37 @@ serves it, and asked over HTTP."""
 from __future__ import annotations
 
 import asyncio
-import http.client
 import json
 import os
 import re
 import select
 import socket
-import threading
 import time
-from collections.abc import Callable, Iterator
-from email.message import Message
+from collections.abc import Callable
 from http.cookies import SimpleCookie
 from pathlib import Path
 from typing import cast
 
 import pytest
 import uvicorn
+from dashboard_harness import GIVEN, SECURED, AppTest
 from harness import LauncherTest
-from starlette.types import ASGIApp
 from uvicorn.protocols.http.flow_control import FlowControl
 
 from claude_airlock.dashboard import __main__ as dashboard_main
 from claude_airlock.dashboard import web
 from claude_airlock.dashboard.access import (
     CODE_SECONDS,
-    IMPORT_MAP_HASH,
     SECURITY_HEADERS,
     Access,
     made_code,
     made_token,
 )
-from claude_airlock.dashboard.api import wired
 from claude_airlock.dashboard.data.live import MOST_SUBSCRIBERS
 from claude_airlock.dashboard.host import sidecar
 from claude_airlock.dashboard.web import connections, guard
 from claude_airlock.dashboard.web.routes import pages, stream
 from claude_airlock.files import private_dir
-
-GIVEN = "B" * 43
-# What every answer says about itself, written out here: read from where
-# the guard takes it, a header dropped there would be held to nothing.
-# But for the hash of the page's import map, which is the page's
-SECURED = {
-    "Content-Security-Policy": (
-        f"default-src 'none'; script-src 'self' '{IMPORT_MAP_HASH}';"
-        " style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self';"
-        " manifest-src 'self'; base-uri 'none'; form-action 'none';"
-        " frame-ancestors 'none'; require-trusted-types-for 'script';"
-        " trusted-types 'none'"
-    ),
-    "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "no-referrer",
-    "Cross-Origin-Opener-Policy": "same-origin",
-    "Cross-Origin-Resource-Policy": "same-origin",
-    "X-Frame-Options": "DENY",
-    "Permissions-Policy": (
-        "camera=(), microphone=(), geolocation=(), usb=(), payment=(),"
-        " clipboard-read=()"
-    ),
-}
-
-
-class Answer:
-    """What the dashboard answered: its status, headers and body."""
-
-    def __init__(self, status: int, headers: Message, body: bytes) -> None:
-        self.status = status
-        self.headers = headers
-        self.body = body
-
-    def json(self) -> dict:
-        assert self.headers["Content-Type"] == "application/json"
-        return json.loads(self.body)
-
-
-class AppTest(LauncherTest):
-    """A check of the dashboard served for the state directory of the
-    check's home, the fake docker answering what the feed asks: the app
-    its container runs and what it serves it with (main of __main__.py),
-    on a port the system gives, in a thread of the check."""
-
-    @pytest.fixture(autouse=True)
-    def served(self, sandbox: None, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-        listening = socket.socket()
-        listening.bind(("127.0.0.1", 0))
-        self.port = listening.getsockname()[1]
-        self.wired = wired(self.host)
-        kept = Path(private_dir(self.host.state.dashboard_dir))
-        (kept / sidecar.TOKEN_FILE).write_text(GIVEN + "\n")
-        # Where a launcher writes the codes of one use down
-        self.codes = Path(private_dir(str(kept / sidecar.CODES)))
-        # As docker run sets them, see _options of sidecar.py
-        monkeypatch.setenv("HOME", str(self.home))
-        monkeypatch.setenv("XDG_STATE_HOME", self.host.state_home)
-        monkeypatch.setenv("XDG_CONFIG_HOME", self.host.config_home)
-        # The dashboard of the check's own project, for the check to ask
-        monkeypatch.setattr(dashboard_main, "wired", lambda host: self.wired)
-        ran: list[tuple[ASGIApp, dict]] = []
-        monkeypatch.setattr(uvicorn, "run", lambda app, **told: ran.append((app, told)))
-        assert dashboard_main.main(["--port", str(self.port)]) == 0
-        ((made, options),) = ran
-        # On the socket of the check, quiet, and not waited for as long
-        # once it is over
-        options = {**options, "log_level": "critical", "timeout_graceful_shutdown": 1}
-        del options["host"], options["port"]
-        server = uvicorn.Server(uvicorn.Config(made, **options))
-        self.server = server
-        thread = threading.Thread(
-            target=server.run, kwargs={"sockets": [listening]}, daemon=True
-        )
-        thread.start()
-        deadline = time.monotonic() + 30
-        while not server.started:
-            assert thread.is_alive()
-            assert time.monotonic() < deadline
-            time.sleep(0.02)
-        try:
-            yield
-        finally:
-            server.should_exit = True
-            thread.join(10)
-            listening.close()
-
-    def ask(
-        self,
-        path: str,
-        *,
-        method: str = "GET",
-        host: str | None = None,
-        headers: dict[str, str] | None = None,
-    ) -> Answer:
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
-        try:
-            connection.putrequest(method, path, skip_host=True)
-            connection.putheader("Host", host or f"127.0.0.1:{self.port}")
-            for name, value in (headers or {}).items():
-                connection.putheader(name, value)
-            connection.endheaders()
-            response = connection.getresponse()
-            return Answer(response.status, response.headers, response.read())
-        finally:
-            connection.close()
-
-    def with_token(self, path: str, **asked) -> Answer:
-        return self.ask(path, headers={"Authorization": f"Bearer {GIVEN}"}, **asked)
-
-    def open_stream(
-        self,
-    ) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse]:
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
-        connection.request(
-            "GET",
-            "/api/v1/stream",
-            headers={
-                "Host": f"127.0.0.1:{self.port}",
-                "Authorization": f"Bearer {GIVEN}",
-            },
-        )
-        return connection, connection.getresponse()
-
-    def assert_secured(self, answer: Answer, cache: str) -> None:
-        for name, value in {**SECURED, "Cache-Control": cache}.items():
-            assert answer.headers.get_all(name) == [value], name
 
 
 class PageTest(AppTest):
