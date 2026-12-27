@@ -131,5 +131,5 @@ export const samplesOf = (health, points) => health.samples + points.length - he
  * @param {Run} run
  */
 export function captureLater(run) {
-  return records(run, "connections") ? `, what its capture holds shows ${ONCE_OVER}` : "";
+  return records(run, "connections") ? `, the rest ${ONCE_OVER}` : "";
 }

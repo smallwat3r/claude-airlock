@@ -77,10 +77,7 @@ export function Projects({ q }) {
   }, [all, free.join(" ")]);
 
   return [
-    h(PageHeader, {
-      title: "projects",
-      meta: "every directory claude-airlock ran a session in",
-    }),
+    h(PageHeader, { title: "projects" }),
     h(
       "div",
       { class: "toolbar" },
@@ -284,7 +281,7 @@ function ProjectStatsPanel({ slug, root, reloads }) {
       h(
         "p",
         { class: "boxes__about" },
-        `of ${fmt.plural(answer.conversations, "conversation")}${pending}, each its ${MOST_MIXED} most of each list`,
+        `${fmt.plural(answer.conversations, "conversation")}${pending}, the top ${MOST_MIXED} of each`,
       ),
       h(
         "div",
@@ -518,7 +515,7 @@ export function ProjectPage({ project: slug, q }) {
         ? h(
             "p",
             { class: "unlisted" },
-            `the latest ${fmt.count(said.conversations)} are listed, ${fmt.count(said.left_out)} older are not: claude-airlock --trace list has them`,
+            `the latest ${fmt.count(said.conversations)}, claude-airlock --trace list has the ${fmt.count(said.left_out)} older`,
           )
         : null,
     ),

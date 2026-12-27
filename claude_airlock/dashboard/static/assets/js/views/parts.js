@@ -139,8 +139,7 @@ export function openTags(started) {
  * follow the run, whichever page is open and since whenever
  * @param {number} samples
  */
-export const samplesSaid = (samples) =>
-  `${fmt.plural(samples, "sample")}, the latest the dashboard followed`;
+export const samplesSaid = (samples) => `the latest ${fmt.plural(samples, "sample")}`;
 
 /**
  * The latest point of a run's health, as the live feed saw it
@@ -244,7 +243,7 @@ export function SaidStart({ said, slug, id }) {
         title: "All of it, among those around it",
         className: "said__all",
       },
-      "all of it in the events",
+      "open in events",
     ),
   );
 }
@@ -312,11 +311,7 @@ export function Unlisted({ all, listed, one }) {
 export function CutShort({ listed, more, what }) {
   if (!(more > 0)) return null;
   const which = what ? `${fmt.count(listed)} ${what}` : fmt.count(listed);
-  return h(
-    "p",
-    { class: "unlisted" },
-    `the first ${which} are listed, ${fmt.count(more)} after them are not`,
-  );
+  return h("p", { class: "unlisted" }, `the first ${which}, ${fmt.count(more)} more not listed`);
 }
 
 /**
@@ -759,8 +754,7 @@ function TabLinks({ slug, conversation, figures }) {
 
 // What is said of figures the dashboard made of a part of a
 // conversation's transcripts alone
-const CUT_FIGURES =
-  "of the first part of its transcripts alone, the dashboard reads no further: claude-airlock --trace says them whole";
+const CUT_FIGURES = "only the start of its transcripts was read, claude-airlock --trace has it all";
 
 /**
  * All a row of a run holds, as it opens: its conversation's title and
@@ -809,7 +803,7 @@ export function ConversationRowDetail({ one, slug }) {
       ["id", one.id],
       one.opens === false ? ["page", `none, ${TRACE_ALONE.why}`] : null,
       fmt.isNumber(one.last) ? ["written", fmt.fullTime(one.last)] : null,
-      one.removed ? ["transcript", "removed, the launcher's copy of it left"] : null,
+      one.removed ? ["transcript", "removed, a copy of it is kept"] : null,
       one.figures?.cut ? ["figures", CUT_FIGURES] : null,
       one.opens !== false
         ? ["open on", h(TabLinks, { slug, conversation: one, figures: one.figures })]

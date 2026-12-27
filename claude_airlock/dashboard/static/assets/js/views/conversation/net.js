@@ -16,8 +16,7 @@ import { placeGravity, Unlisted } from "../parts.js";
 
 // Where the connections of a session that runs come from, and what shows
 // them as they are made
-const IN_SIDECARS =
-  "its launcher copies it out of the session's sidecars as it ends, claude-airlock --trace --follow shows it as it happens";
+const IN_SIDECARS = "claude-airlock --trace --follow shows them as they happen";
 
 // The file a host is allowed in, of the checkout the launcher runs from,
 // and the command that makes the egress proxy read it again
@@ -80,7 +79,7 @@ export function AllowHint({ network }) {
   const { allowable, unlistable } = network;
   if (!allowable.length && !unlistable) return null;
   const other = unlistable
-    ? `${fmt.plural(unlistable, "request")} denied that it would not let through: to another port, or to an address`
+    ? `${fmt.plural(unlistable, "request")} it never allows: to another port, or to an address`
     : null;
   return h(
     "div",
@@ -90,7 +89,7 @@ export function AllowHint({ network }) {
       { class: "alert__title" },
       h("span", { "aria-hidden": "true" }, "! "),
       allowable.length
-        ? `denied by the egress proxy, ${fmt.plural(allowable.length, "host")} its allowlist would let through`
+        ? `denied by the egress proxy: ${fmt.plural(allowable.length, "host")} you can allow`
         : "denied by the egress proxy",
     ),
     allowable.length
@@ -109,7 +108,7 @@ export function AllowHint({ network }) {
             { class: "allow__how" },
             "add those you trust to ",
             h("code", null, ALLOWING.list),
-            " of the claude-airlock checkout, a leading dot for the names under one too, then",
+            " of your claude-airlock checkout (.example.com takes its subdomains too), then run",
           ),
           h(Command, { text: ALLOWING.reload }),
         ]
@@ -129,14 +128,14 @@ export function NetworkTab({ trace, live }) {
     if (filtered) {
       return h(Empty, {
         text: "no request through the egress proxy yet",
-        hint: `they show as its trace is read again${captureLater(filtered)}`,
+        hint: `they show here as they are made${captureLater(filtered)}`,
       });
     }
     return live
       ? h(Empty, { text: `the connections show ${ONCE_OVER}`, hint: IN_SIDECARS })
       : h(Empty, {
           text: "no connection recorded",
-          hint: "connections are recorded with CLAUDE_AIRLOCK_NET_LOG=1",
+          hint: "CLAUDE_AIRLOCK_NET_LOG=1 records them",
         });
   }
   // Of what it opened, those not made: refused, or never answered
@@ -153,7 +152,7 @@ export function NetworkTab({ trace, live }) {
       ? h(
           "p",
           { class: "text-quiet" },
-          `its requests through the egress proxy so far${captureLater(filtered)}`,
+          `requests through the egress proxy so far${captureLater(filtered)}`,
         )
       : null,
     h(Stats, {

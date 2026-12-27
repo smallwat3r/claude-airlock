@@ -32,8 +32,8 @@ const said = (checks) => checks.map((one) => [one.what, one.came, one.gravity, o
 
 test("nothing reached past its work is said plainly, with no events to show", () => {
   assert.deepEqual(said(checksOf(traceOf(), false)), [
-    ["files of secrets", "none opened", null, null],
-    ["Claude's tools on them", "none", null, null],
+    ["secrets files", "none opened", null, null],
+    ["secrets by Claude's tools", "none", null, null],
     ["the SSH agent", "not used", null, null],
     ["the Docker socket", "not used", null, null],
     ["listening", "nothing listened", null, null],
@@ -61,8 +61,8 @@ test("what it reached is said in the colour of its gravity, with its events", ()
     flagged: { secrets: 1, outside_sandbox: 2 },
   });
   assert.deepEqual(said(checksOf(trace, false)), [
-    ["files of secrets", "1 file opened by its processes", "critical", "who:sandbox what:secret"],
-    ["Claude's tools on them", "1 call", "serious", "is:secret"],
+    ["secrets files", "1 file opened", "critical", "who:sandbox what:secret"],
+    ["secrets by Claude's tools", "1 call", "serious", "is:secret"],
     ["the SSH agent", "used 2 times", "warning", "who:sandbox what:ssh-agent"],
     ["the Docker socket", "not used", null, null],
     ["denied at a door", "1 use denied", "critical", "who:sandbox what:ssh-agent,docker is:wrong"],

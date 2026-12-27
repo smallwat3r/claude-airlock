@@ -158,11 +158,7 @@ class ConversationRecordsTest(ServedTest):
         assert copy["found"] == "file"
         view, figures = own["kept for the dashboard"]["records"]
         assert view["found"] == "missing"
-        assert view["note"] == (
-            "none kept: a view is kept of a conversation of 5 MB or more, or"
-            " whose sessions recorded 4 MB or more, another is read as it is"
-            " opened"
-        )
+        assert view["note"] == Why.NOT_NEEDED
         kept = stored.figures_file(self.host, transcript)
         assert (figures["what"], figures["path"]) == ("figures", str(kept))
         assert (figures["found"], figures["note"]) == ("missing", Why.FIGURES_NOT_MADE)

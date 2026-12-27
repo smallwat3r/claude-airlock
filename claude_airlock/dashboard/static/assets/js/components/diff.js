@@ -224,8 +224,7 @@ function HunkDrawn({
         {
           class: "dhunk__comment",
           type: "button",
-          title:
-            "Comment on these lines. On some of them alone, press the number of one, or drag over those of several",
+          title: "Comment on these lines, or click the number of one, or drag over several",
           onClick: whole,
         },
         "comment",

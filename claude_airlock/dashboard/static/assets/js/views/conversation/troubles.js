@@ -45,26 +45,26 @@ const FLAGS = Object.freeze([
   },
   {
     key: "outside_sandbox",
-    one: "call acted outside the sandbox, through Anthropic",
-    many: "calls acted outside the sandbox, through Anthropic",
+    one: "call ran outside the sandbox, at Anthropic",
+    many: "calls ran outside the sandbox, at Anthropic",
     query: EVENT_QUERY.outsideSandbox,
   },
   {
     key: "secrets",
-    one: "call of Claude's file tools on a file of secrets",
-    many: "calls of Claude's file tools on files of secrets",
+    one: "call of Claude's tools on a secrets file",
+    many: "calls of Claude's tools on secrets files",
     query: EVENT_QUERY.secrets,
   },
   {
     key: "removed",
-    one: "entry taken out of the transcript after the launcher copied it",
-    many: "entries taken out of the transcript after the launcher copied it",
+    one: "entry removed from the transcript later",
+    many: "entries removed from the transcript later",
     query: EVENT_QUERY.removed,
   },
   {
     key: "put_in",
-    one: "entry put in the transcript after the launcher copied it",
-    many: "entries put in the transcript after the launcher copied it",
+    one: "entry added to the transcript later",
+    many: "entries added to the transcript later",
     query: EVENT_QUERY.putIn,
   },
 ]);
@@ -193,11 +193,7 @@ export function TroublesSection({ slug, id, trace, first }) {
       h(
         EventsLink,
         { slug, id, q: EVENT_QUERY.wrong, title: "Every event that went wrong" },
-        more
-          ? `${fmt.plural(more, "event")} more, all in the events`
-          : trace.tally.wrong > 1
-            ? `all ${fmt.plural(trace.tally.wrong, "event")} in the events`
-            : "in the events",
+        more ? `${fmt.plural(more, "more event")}` : "open in events",
       ),
     ),
   );

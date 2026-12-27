@@ -253,19 +253,16 @@ function placeColumns(slug) {
  * @param {PlacesSessions} sessions
  */
 function sessionsSaid(sessions) {
-  const parts = [`of ${fmt.plural(sessions.read, "session")} whose capture was read`];
+  const parts = [`${fmt.plural(sessions.read, "session")} read`];
   if (sessions.pending)
     parts.push(`${fmt.count(sessions.pending)} still being read, the list fills in`);
-  if (sessions.running)
-    parts.push(`${fmt.count(sessions.running)} running, whose capture is read once over`);
+  if (sessions.running) parts.push(`${fmt.count(sessions.running)} running, read once over`);
   if (sessions.not_recorded) parts.push(`${fmt.count(sessions.not_recorded)} not recorded`);
-  if (sessions.not_kept)
-    parts.push(`${fmt.count(sessions.not_kept)} whose capture is no longer kept`);
-  if (sessions.not_read)
-    parts.push(`${fmt.count(sessions.not_read)} whose capture was too large to read`);
+  if (sessions.not_kept) parts.push(`${fmt.count(sessions.not_kept)} no longer kept`);
+  if (sessions.not_read) parts.push(`${fmt.count(sessions.not_read)} too large to read`);
   if (sessions.left_out) parts.push(`${fmt.count(sessions.left_out)} older left out`);
   if (sessions.places_left_out) {
-    parts.push(`${fmt.count(sessions.places_left_out)} places past what is kept of a session`);
+    parts.push(`${fmt.count(sessions.places_left_out)} places not kept`);
   }
   return parts.join(", ");
 }
@@ -444,13 +441,7 @@ function Places({ slug, q }) {
 /** @param {{ q: string }} props */
 export function Network({ q }) {
   useTitle("network");
-  return [
-    h(PageHeader, {
-      title: "network",
-      meta: "every place the sessions of this machine reached, as their captures saw",
-    }),
-    h(Places, { slug: "", q }),
-  ];
+  return [h(PageHeader, { title: "network" }), h(Places, { slug: "", q })];
 }
 
 /**

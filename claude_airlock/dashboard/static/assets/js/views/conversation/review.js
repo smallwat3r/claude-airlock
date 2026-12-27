@@ -353,7 +353,7 @@ export function Review({ slug, id, trace, project }) {
       ? h(
           "p",
           { class: "unlisted" },
-          `the first ${fmt.count(trace.changes.files)} files are shown, ${fmt.plural(trace.changes.unlisted, "call")} on others are not`,
+          `the first ${fmt.count(trace.changes.files)} files, ${fmt.plural(trace.changes.unlisted, "call")} on others left out`,
         )
       : null,
   );

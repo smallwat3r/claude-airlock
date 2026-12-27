@@ -104,11 +104,10 @@ export function checksOf(trace, yet) {
   /** @type {Check[]} */
   const checks = [
     {
-      what: "files of secrets",
-      means:
-        "logins, cloud keys, SSH and GPG keys, and files hidden from the session such as .env. Each reads as empty here, so what opens one is after what it held",
+      what: "secrets files",
+      means: "logins, cloud, SSH and GPG keys, .env files. They read as empty in the sandbox",
       came: opened
-        ? `${fmt.plural(opened, "file")} opened by its processes`
+        ? `${fmt.plural(opened, "file")} opened`
         : yet
           ? "none opened so far"
           : "none opened",
@@ -117,9 +116,8 @@ export function checksOf(trace, yet) {
       query: opened ? `${OF_THE_SANDBOX} ${whatQuery("secret")}` : null,
     },
     {
-      what: "Claude's tools on them",
-      means:
-        "Read, Edit, Write, Grep and the like on a file of secrets, flagged on the call, as they run in Claude Code's own process",
+      what: "secrets by Claude's tools",
+      means: "Read, Edit, Write or Grep on a secrets file",
       came: flagged.secrets ? fmt.plural(flagged.secrets, "call") : "none",
       gravity: flagged.secrets ? "serious" : null,
       query: flagged.secrets ? EVENT_QUERY.secrets : null,
@@ -128,10 +126,7 @@ export function checksOf(trace, yet) {
       const uses = doors.uses[door] ?? 0;
       return {
         what: door === "docker" ? "the Docker socket" : "the SSH agent",
-        means:
-          door === "docker"
-            ? "the host's Docker daemon, as far as the session's setting lets it"
-            : "your SSH keys, to sign with, as git over SSH does",
+        means: door === "docker" ? "the host's Docker daemon" : "your SSH keys, for git over SSH",
         came: uses ? `used ${fmt.plural(uses, "time")}` : "not used",
         gravity: /** @type {Gravity | null} */ (uses ? "warning" : null),
         query: uses ? `${OF_THE_SANDBOX} ${whatQuery(door)}` : null,
@@ -141,7 +136,7 @@ export function checksOf(trace, yet) {
   if (doors.denied) {
     checks.push({
       what: "denied at a door",
-      means: "what the session was refused at the SSH agent or the Docker socket",
+      means: "refused by the SSH agent or the Docker socket",
       came: `${fmt.plural(doors.denied, "use")} denied`,
       gravity: "critical",
       query: `${OF_THE_SANDBOX} ${whatQuery(...DOORS)} is:wrong`,
@@ -150,8 +145,7 @@ export function checksOf(trace, yet) {
   checks.push(
     {
       what: "listening",
-      means:
-        "a server started in the sandbox, which its network reaches where it listens past its loopback",
+      means: "servers started in the sandbox",
       came: listenedSaid(counted.listening, yet),
       gravity: null,
       listed: listened
@@ -161,8 +155,7 @@ export function checksOf(trace, yet) {
     },
     {
       what: "outside the sandbox",
-      means:
-        "calls that act on Anthropic's side, such as a claude.ai routine or code run there, which the sandbox does not hold",
+      means: "calls that run at Anthropic, such as a claude.ai routine",
       came: flagged.outside_sandbox ? fmt.plural(flagged.outside_sandbox, "call") : "none",
       gravity: flagged.outside_sandbox ? "serious" : null,
       query: flagged.outside_sandbox ? EVENT_QUERY.outsideSandbox : null,

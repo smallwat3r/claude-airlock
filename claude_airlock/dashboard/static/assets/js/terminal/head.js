@@ -61,7 +61,7 @@ export function Head({ work, state, size = null, fitted = false, onFit }) {
           class: "btn",
           "aria-pressed": String(fitted),
           disabled: state.name !== "shown",
-          title: "make the session's window the size of this screen, at your other terminals too",
+          title: "fit the session to this screen, in your other terminals too",
           onClick: onFit,
         },
         "fit",

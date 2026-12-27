@@ -180,12 +180,9 @@ const HELP = [
   [
     "the events",
     [
-      [["d"], "the time since the one before each, or not"],
-      [
-        ["f"],
-        "follow the row: its call, what ran under it and its connections, or its subagent, again for all",
-      ],
-      [["c"], "of a filtered list, show the row among the events around it"],
+      [["d"], "show or hide the time since the previous event"],
+      [["f"], "follow the row: its call, programs and connections, again for all"],
+      [["c"], "show the row among the events around it"],
     ],
   ],
   [
@@ -208,7 +205,7 @@ const HELP = [
     [
       [["←", "→"], "the call or connection before or after"],
       [["enter"], "show it in the events"],
-      [["esc"], "let go of it, then see all the time again after a drag zoomed in"],
+      [["esc"], "let go of it, then zoom out"],
     ],
   ],
   [
@@ -216,11 +213,8 @@ const HELP = [
     [
       [["status:running"], "a key and its value, a list after a comma: what:bash,read"],
       [["-is:call"], "a minus for the opposite"],
-      [
-        ["link:a1.3"],
-        "the events tied to a call (7), a subagent (a1) or a connection (n2), as f puts it",
-      ],
-      [["near:120"], "the events around one, by its place, as c puts it"],
+      [["link:a1.3"], "what goes with a call (7), a subagent (a1) or a connection (n2)"],
+      [["near:120"], "the events around one"],
       [['"two words"'], "words kept together, every word must be found"],
     ],
   ],
@@ -394,9 +388,7 @@ function AlertsButton() {
       class: cx("sl__seg sl__button", on ? "sl__seg--quiet" : "sl__seg--warning"),
       type: "button",
       "aria-keyshortcuts": "a",
-      title: on
-        ? "Denials, secrets files opened and low health pop up as they come, mute them (a)"
-        : "Muted, show denials, secrets files opened and low health as they come (a)",
+      title: on ? "Alerts pop up as they come, mute them (a)" : "Alerts are muted, show them (a)",
       onClick: switchAlerts,
     },
     on ? "alerts on" : "alerts muted",
@@ -801,7 +793,7 @@ function start() {
     stream,
     (since) => {
       const now = serverNow();
-      const text = `the log has nothing from ${fmt.time(since)} to ${fmt.time(now)}, while this page was out of sight`;
+      const text = `the log has nothing from ${fmt.time(since)} to ${fmt.time(now)}, this page was hidden`;
       store.addAbsence({ project: null, text }, now - since);
     },
     document,

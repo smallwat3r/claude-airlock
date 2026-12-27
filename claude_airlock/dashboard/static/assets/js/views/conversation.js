@@ -183,9 +183,12 @@ function spentItems(figures, leads = {}) {
       label: "calls",
       value: fmt.count(figures.calls),
       detail:
-        figures.failed || figures.refused
-          ? `${fmt.count(figures.failed)} failed, ${fmt.count(figures.refused)} refused`
-          : null,
+        [
+          figures.failed ? `${fmt.count(figures.failed)} failed` : null,
+          figures.refused ? `${fmt.count(figures.refused)} refused` : null,
+        ]
+          .filter(Boolean)
+          .join(", ") || null,
       tone: /** @type {Tone | null} */ (figures.failed ? "warning" : null),
     },
     {
@@ -242,11 +245,11 @@ function FilesTab({ slug, id, trace, project, opened }) {
         items: outsideMarked(figures.read),
         opened,
         all: counted.read.all,
-        empty: "no file was read with Read",
+        empty: "no file was read",
         first: FIRST_FILES,
       }),
       h(ListBox, {
-        title: "searched, with Grep and Glob",
+        title: "searches",
         items: outsideMarked(figures.searched),
         opened,
         all: counted.searched.all,
@@ -254,7 +257,7 @@ function FilesTab({ slug, id, trace, project, opened }) {
         first: FIRST_FILES,
       }),
       h(ListBox, {
-        title: "pages fetched, by host",
+        title: "pages fetched",
         items: figures.pages,
         opened,
         all: counted.pages.all,
@@ -276,14 +279,10 @@ function LiveHealth({ id, points, tail }) {
   if (!run)
     return h(Empty, {
       text: `the health shows ${ONCE_OVER}`,
-      hint: "the page of its session draws it as it runs",
+      hint: "the page of its session shows it live",
     });
   return [
-    h(
-      "p",
-      { class: "text-quiet" },
-      `${samplesSaid(points.length)}, the whole of its health shows ${ONCE_OVER}`,
-    ),
+    h("p", { class: "text-quiet" }, `${samplesSaid(points.length)}, all of them ${ONCE_OVER}`),
     h(HealthBoard, { points, empty: healthMissing(run), runsOn: tail }),
   ];
 }
@@ -313,7 +312,7 @@ function HealthAtOnce() {
   return h(
     "p",
     { class: "unlisted" },
-    "Sessions of the project ran at once in this conversation's time: their health is not drawn as one. Each reading is in the events, starting with its container.",
+    "several sessions ran at once: the health of each is in the events",
   );
 }
 
@@ -359,15 +358,20 @@ export function HealthTab({ slug, id, trace, live, tail, points }) {
         ? h(LiveHealth, { id: trace.id, points, tail })
         : h(Empty, {
             text: "no health recorded",
-            hint: "memory, CPU and processes are recorded with CLAUDE_AIRLOCK_PROC_LOG=1",
+            hint: "CLAUDE_AIRLOCK_PROC_LOG=1 records it",
           }),
     ];
   }
   const samples = samplesOf(health, points);
-  const drawn = points.length < samples ? `, ${fmt.count(points.length)} drawn` : "";
   return [
     ended,
-    h("p", { class: "text-quiet" }, `${fmt.plural(samples, "sample")}${drawn}`),
+    points.length < samples
+      ? h(
+          "p",
+          { class: "text-quiet" },
+          `${fmt.count(points.length)} of ${fmt.count(samples)} samples drawn`,
+        )
+      : null,
     h(TracedHealth, { slug, id, trace, tail, points }),
   ];
 }
@@ -477,9 +481,9 @@ function RecordTab({ trace, project, runs, slug, id, live }) {
         ],
       ],
     }),
-    h("p", { class: "ev__label" }, "where it is kept, on the host"),
+    h("p", { class: "ev__label" }, "files on the host"),
     h(KeptOnHost, { slug, id, made: trace.made }),
-    h("p", { class: "ev__label" }, "header, as --trace writes it"),
+    h("p", { class: "ev__label" }, "the header of its trace"),
     h(
       "pre",
       { class: "code-block", tabIndex: 0, role: "region", "aria-label": "The header of the trace" },
@@ -539,7 +543,7 @@ function ConversationTabs({
 }
 
 // What a panel says while the trace is read
-const READING_TRACE = "reading the trace, a long conversation takes a few seconds";
+const READING_TRACE = "reading the trace";
 
 /**
  * The figures of a conversation as the dashboard made them before its
@@ -591,45 +595,61 @@ function TraceReading({ brief, embedded, tab, q, onSelect }) {
 }
 
 /**
- * What is said of the other sessions that ran in a container a session
- * of the conversation's own ran in too, the sessions of a project one
- * after another: when each ran, which is all that tells its events
- * from the conversation's own. Nothing where there is none.
+ * The sessions that ran in a container of the conversation's own
+ * @param {string} name
  * @param {TraceRead["others"]["alike"]} alike
  */
-function alikeSaid(alike) {
-  if (!alike.length) return "";
-  const when = alike.map((one) => `${one.name} from ${fmt.when(one.from)} to ${fmt.when(one.to)}`);
-  return ` In the events, nothing but its time tells what one did in a container of this conversation's own: ${fmt.listed(when)}.`;
+const ranIn = (name, alike) => alike.filter((one) => one.name === name);
+
+/**
+ * A session's container, and of one that ran in a container of the
+ * conversation's own, the time it did: its events do not name it, when
+ * they were is all that tells them from the conversation's
+ * @param {string} name
+ * @param {TraceRead["others"]["alike"]} alike
+ */
+function otherNamed(name, alike) {
+  const ran = ranIn(name, alike);
+  if (!ran.length) return name;
+  const first = Math.min(...ran.map((one) => one.from));
+  const last = Math.max(...ran.map((one) => one.to));
+  const times = `${fmt.timeAmong(first, first, last)} to ${fmt.timeAmong(last, first, last)}`;
+  return `${name} (${ran.length > 1 ? `${fmt.count(ran.length)} sessions, ` : ""}${times})`;
 }
 
 /**
- * What is said once over a conversation's tabs of the other sessions of
- * its project that ran in its time. With its own session known, that the
- * tabs leave their record out: its events and its commands alone list
- * it, each line starting with its container, and of one that ran in a
- * container of its own, when: the events do not name a container where
- * the trace has one alone. Where which is its own is not known, that
- * every tab counts what each did. Nothing of a conversation alone in its
- * time.
+ * What is said over a conversation's tabs of the other sessions of its
+ * project that ran in its time: how many of its events are theirs, or
+ * that every tab counts them all where which is its own is not known.
+ * Nothing of a conversation alone in its time.
  * @param {{ others: TraceRead["others"] }} props
  */
 export function OthersSaid({ others }) {
   const { sessions, alike, counted } = others;
-  if (!counted.all) return null;
-  const unnamed = counted.all - sessions.length;
-  const named = fmt.listed([...sessions, ...(unnamed > 0 ? [`${fmt.count(unnamed)} more`] : [])]);
-  const ran = "ran in this conversation's time";
-  const [who, did] =
-    counted.all > 1
-      ? ["other sessions of the project", "What they did"]
-      : ["another session of the project", "What it did"];
+  if (!counted.all || (others.own_known && !counted.count)) return null;
+  // Several can have run in a container named once
+  const unnamed = sessions.reduce(
+    (left, name) => left - Math.max(1, ranIn(name, alike).length),
+    counted.all,
+  );
+  const named = fmt.listed([
+    ...sessions.map((name) => otherNamed(name, alike)),
+    ...(unnamed > 0 ? [`${fmt.count(unnamed)} more`] : []),
+  ]);
+  if (!others.own_known) {
+    const both = counted.all > 2 ? "all of them" : "both";
+    return h(
+      "p",
+      { class: "unlisted" },
+      `${fmt.count(counted.all)} sessions ran at once, every tab counts ${both}: ${named}`,
+    );
+  }
+  const events = `${fmt.plural(counted.count, "event")} here ${counted.count > 1 ? "are" : "is"}`;
+  const whose = counted.all > 1 ? `${fmt.count(counted.all)} other sessions` : "another session";
   return h(
     "p",
-    { class: "unlisted" },
-    others.own_known
-      ? `${named}, ${who}, ${ran}. ${did}, ${fmt.plural(counted.count, "event")}, is in the events and the commands, each starting with its container, and in no other tab.${alikeSaid(alike)}`
-      : `${named}, sessions of the project, ${ran}, and which is its own is not known: every tab counts what ${counted.all > 2 ? "all of them" : "both"} did.`,
+    { class: "unlisted", title: "Listed in events and commands, left out of the other tabs" },
+    `${events} of ${whose}: ${named}`,
   );
 }
 
@@ -643,18 +663,10 @@ export function OthersSaid({ others }) {
 function LiveBar({ trace, problem, tagged, following, onFollow, onRefresh }) {
   const run = runningOf(trace.id);
   const filtered = run?.started?.net_filter ?? false;
-  /** @type {string[]} */
-  const asItRuns = [
-    ...(filtered ? ["requests through the egress proxy"] : []),
-    ...(records(run, "processes") ? ["programs"] : []),
-    // Of the one session of its project that runs, see useHealth
-    ...(loneRunOf(trace.id) ? ["health"] : []),
-  ];
-  const later = filtered ? "the rest" : "its connections";
-  const shown =
-    run && asItRuns.length
-      ? `the sandbox's ${fmt.listed(asItRuns)} ${asItRuns.length > 1 ? "show" : "shows"} as it runs, ${later} ${ONCE_OVER}`
-      : `the sandbox's connections, programs and health show ${ONCE_OVER}`;
+  // Of what is recorded of a sandbox, whether some shows as it runs: its
+  // health is of the one session of its project that runs, see useHealth
+  const live = filtered || records(run, "processes") || loneRunOf(trace.id);
+  const later = !run || !live ? "connections, programs and health" : "connections";
   return h(
     "div",
     { class: "live-bar", role: "group", "aria-label": "Reading the trace again" },
@@ -664,7 +676,7 @@ function LiveBar({ trace, problem, tagged, following, onFollow, onRefresh }) {
       { class: "live-bar__said" },
       problem
         ? h("span", { class: "text-critical" }, `could not read it again: ${said(problem)}`)
-        : `read ${fmt.time(trace.made)}, ${shown}`,
+        : `read ${fmt.time(trace.made)}, ${later} show ${ONCE_OVER}`,
     ),
     h(
       "span",

@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { h, render } from "preact";
-import { when } from "/assets/js/format.js";
+import { timeAmong } from "/assets/js/format.js";
 import * as store from "/assets/js/store.js";
 import { HealthTab, OthersSaid, tokensDetail } from "/assets/js/views/conversation.js";
 import { healthOn, samplesOf } from "/assets/js/views/conversation/live.js";
@@ -246,9 +246,7 @@ function drawnText(component) {
   return text;
 }
 
-test("the other sessions of its time are named once, with what of them the tabs leave out", () => {
-  const LEFT_OUT =
-    "is in the events and the commands, each starting with its container, and in no other tab.";
+test("the other sessions of its time are named once, with how many events are theirs", () => {
   /** @param {string[]} sessions @param {number} all @param {number} count @param {object[]} [alike] */
   const said = (sessions, all, count, alike = []) =>
     drawnText(
@@ -263,27 +261,30 @@ test("the other sessions of its time are named once, with what of them the tabs 
     );
   assert.equal(
     said(["claude-api-2"], 1, 14),
-    `claude-api-2, another session of the project, ran in this conversation's time. What it did, 14 events, ${LEFT_OUT}`,
+    "14 events here are of another session: claude-api-2",
   );
   assert.equal(
     said(["claude-api-2", "claude-api-3"], 2, 1),
-    `claude-api-2 and claude-api-3, other sessions of the project, ran in this conversation's time. What they did, 1 event, ${LEFT_OUT}`,
+    "1 event here is of 2 other sessions: claude-api-2 and claude-api-3",
   );
   // More of them than the trace names
-  assert.ok(said(["a", "b"], 9, 40).startsWith("a, b and 7 more, other sessions of the project,"));
+  assert.equal(said(["a", "b"], 9, 40), "40 events here are of 9 other sessions: a, b and 7 more");
   // A name is the launcher's, and drawn as text all the same
-  assert.ok(said(["<b>x</b>"], 1, 1).startsWith("<b>x</b>, another session"));
+  assert.ok(said(["<b>x</b>"], 1, 1).endsWith(": <b>x</b>"));
   // One that ran in a container of its own, between two of them: the
   // events name no container where the trace has one, its time tells
   const between = said(["claude-api"], 1, 2, [{ name: "claude-api", from: 3600, to: 7200 }]);
-  assert.ok(between.startsWith("claude-api, another session of the project, ran in"));
-  assert.ok(
-    between.endsWith(
-      ` In the events, nothing but its time tells what one did in a container of this conversation's own: claude-api from ${when(3600)} to ${when(7200)}.`,
-    ),
-  );
-  // Nothing of a conversation alone in its time
+  const times = (/** @type {number} */ from, /** @type {number} */ to) =>
+    `${timeAmong(from, from, to)} to ${timeAmong(to, from, to)}`;
+  assert.ok(between.endsWith(`: claude-api (${times(3600, 7200)})`));
+  const several = said(["claude-api"], 2, 5, [
+    { name: "claude-api", from: 7200, to: 9000 },
+    { name: "claude-api", from: 3600, to: 5400 },
+  ]);
+  assert.ok(several.endsWith(`: claude-api (2 sessions, ${times(3600, 9000)})`));
+  // Nothing of a conversation alone in its time, or where they left none
   assert.equal(said([], 0, 0), "");
+  assert.equal(said(["a"], 1, 0), "");
 });
 
 test("where which session is its own is not known, the line says the tabs count each", () => {
@@ -296,16 +297,15 @@ test("where which session is its own is not known, the line says the tabs count 
     );
   assert.equal(
     said(["claude-api", "claude-api-2"], 2),
-    "claude-api and claude-api-2, sessions of the project, ran in this conversation's time, and which is its own is not known: every tab counts what both did.",
+    "2 sessions ran at once, every tab counts both: claude-api and claude-api-2",
   );
-  assert.ok(said(["a", "b", "c"], 3).endsWith("every tab counts what all of them did."));
-  assert.ok(said(["a", "b"], 9).startsWith("a, b and 7 more, sessions of the project,"));
+  assert.ok(said(["a", "b", "c"], 3).includes("every tab counts all of them"));
+  assert.ok(said(["a", "b"], 9).endsWith(": a, b and 7 more"));
   // One session alone in its time is its own, known or not
   assert.equal(said([], 0), "");
 });
 
-const AT_ONCE =
-  "Sessions of the project ran at once in this conversation's time: their health is not drawn as one. Each reading is in the events, starting with its container.";
+const AT_ONCE = "several sessions ran at once: the health of each is in the events";
 
 /**
  * What the health tab of conversation c draws and what its card says,
@@ -352,7 +352,7 @@ function runningSaid(ids, points) {
 
 test("live, the health tab draws the stream's readings of the one session of its project that runs", () => {
   const points = [point(10, 300 * 2 ** 20)];
-  const LIVE = "1 sample, the latest the dashboard followed, the whole of its health shows";
+  const LIVE = "the latest 1 sample, all of them once the session is over";
   try {
     // Two that ran at once before, the conversation carried on in one
     // alone: under what its trace says of those, the one that runs

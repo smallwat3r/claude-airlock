@@ -111,7 +111,7 @@ function SandboxFacts({ run }) {
   if (!started) {
     return h(Empty, {
       text: "how it was started is not recorded",
-      hint: "sessions of an earlier claude-airlock have no record of it",
+      hint: "it is of an earlier claude-airlock",
     });
   }
   return h(Facts, {
@@ -207,7 +207,7 @@ function LiveNow({ run }) {
       ? h(
           "p",
           { class: "now__seen" },
-          `${fmt.plural(seen.events, "event")} seen since the dashboard followed it`,
+          `${fmt.plural(seen.events, "event")} seen`,
           seen.wrong
             ? h("span", { class: "text-critical" }, `, ${fmt.count(seen.wrong)} flagged`)
             : null,
@@ -373,7 +373,7 @@ function RunConversations({ run }) {
     : [
         "no conversation yet",
         run.status === "running"
-          ? "its transcript shows here once Claude Code writes it"
+          ? "it shows here once Claude Code writes it"
           : "this session left no transcript",
       ];
   return [
@@ -403,7 +403,7 @@ function RunConversations({ run }) {
       ? h(
           Panel,
           {
-            title: "every conversation of this session",
+            title: "conversations",
             count: run.all_conversations.length,
             flush: true,
           },
@@ -490,10 +490,7 @@ export function RunPage({ run: id }) {
             kept: false,
             label: "Latest events of this session",
             idle: () =>
-              /** @type {const} */ ([
-                "waiting for activity",
-                "what this session does shows here as it does it, from when the dashboard opened",
-              ]),
+              /** @type {const} */ (["waiting for activity", "what this session does shows here"]),
           })
         : null,
     ),

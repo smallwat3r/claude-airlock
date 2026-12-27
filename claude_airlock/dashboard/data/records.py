@@ -68,8 +68,6 @@ from ...settings import Host
 from ...state import Lines
 from .catalogue import Run
 from .stored import (
-    KEPT_FROM_BYTES,
-    KEPT_FROM_RECORDED_BYTES,
     RecordsHeld,
     failed_file,
     figures_file,
@@ -151,63 +149,30 @@ class Why(enum.StrEnum):
     one that is, as a page says it."""
 
     LINK = "a link, not followed"
-    LINK_ON_THE_WAY = "a link in the place of a directory on its way, not followed"
-    OTHER_ON_THE_WAY = "something else in the place of a directory on its way"
+    LINK_ON_THE_WAY = "behind a link, not followed"
+    OTHER_ON_THE_WAY = "something else is in its place"
     CLOSED = "closed to the dashboard"
-    COVERED = (
-        "the dashboard is not given it: its directory is covered in the"
-        " dashboard's container"
-    )
-    NOT_YET = (
-        "not made yet: the launcher copies it out of the sidecar as the session ends"
-    )
-    BEING_WRITTEN = "being written: the launcher finishes it as the session ends"
-    SAID_ALOUD = (
-        "what the watcher said so far, the record itself is copied out as the"
-        " session ends"
-    )
-    LOST = "lost: it could not be copied out of its sidecar as the session ended"
-    LET_GO = (
-        "let go of: the launcher keeps what a session left for the days set"
-        " (CLAUDE_AIRLOCK_KEEP_DAYS), and the latest within a most of its own"
-    )
-    UNNAMED = (
-        "no record names one: the launcher was killed before it kept it, or"
-        " the line that named it was let go of with its age"
-    )
+    COVERED = "not given to the dashboard"
+    NOT_YET = "kept once the session ends"
+    BEING_WRITTEN = "being written"
+    SAID_ALOUD = "so far, the rest once the session ends"
+    LOST = "lost: it could not be copied as the session ended"
+    LET_GO = "removed with its age (CLAUDE_AIRLOCK_KEEP_DAYS)"
+    UNNAMED = "none: the launcher was killed, or it was removed with its age"
     UNKNOWN = "not known: how the session was started was not noted"
-    NO_REQUEST = "none kept: no request of it was noted with its bodies"
-    NO_REQUEST_YET = "none kept yet: each is kept as it is sent"
-    UNLOGGED = (
-        "not given to the dashboard: its volume was not there as the dashboard"
-        " started, the next session that starts it gives it"
-    )
-    TRANSCRIPT_GONE = "removed: the launcher's copy of it is what is read"
+    NO_REQUEST = "no request was recorded"
+    NO_REQUEST_YET = "no request yet"
+    UNLOGGED = "there once the dashboard starts again"
+    TRANSCRIPT_GONE = "removed, a copy of it is kept"
     GONE = "removed"
     GONE_SINCE = "gone since it was listed"
-    NO_COPY = (
-        "none: the launcher copies a transcript as a session of the project writes it"
-    )
-    COPY_OF_GONE = "its transcript is gone: this copy is what is read of it"
-    UNSETTLED = (
-        "not kept: a session of its time still ran as it was made, it is made"
-        " again once that is over"
-    )
-    NOT_MADE = (
-        "not kept: the next session of the project that starts the"
-        " dashboard makes it, the latest conversations first within the room"
-        " kept for the project. Until then it is read as it is opened"
-    )
-    FIGURES_NOT_MADE = (
-        "not kept: the next session of the project that starts the"
-        " dashboard makes them, the latest conversations first within the"
-        " room kept for the project. Until then they are read as they are"
-        " listed"
-    )
-    FAILED = (
-        "not made: its making failed, the log of the views says why, it is"
-        " made again once its files change"
-    )
+    NO_COPY = "no copy was made"
+    COPY_OF_GONE = "the transcript is gone, this copy is read"
+    UNSETTLED = "made once the sessions of its time are over"
+    NOT_NEEDED = "not needed, the conversation is short"
+    NOT_MADE = "not made yet"
+    FIGURES_NOT_MADE = "not made yet"
+    FAILED = "not made: the log of the views says why"
 
 
 @dataclass(frozen=True)
@@ -580,12 +545,7 @@ def _view(host: Host, transcript: Path) -> Record:
     elif os.path.lexists(unsettled_file(host, transcript)):
         missing = Why.UNSETTLED
     elif not long_to_make(made_of_files(host, transcript), RecordsHeld(host)):
-        missing = (
-            f"none kept: a view is kept of a conversation of"
-            f" {KEPT_FROM_BYTES >> 20} MB or more, or whose sessions recorded"
-            f" {KEPT_FROM_RECORDED_BYTES >> 20} MB or more, another is read as it"
-            " is opened"
-        )
+        missing = Why.NOT_NEEDED
     else:
         missing = Why.NOT_MADE
     return _kept(host, What.VIEW, str(view_file(host, transcript)), missing)

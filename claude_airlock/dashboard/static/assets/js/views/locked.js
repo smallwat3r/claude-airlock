@@ -72,7 +72,7 @@ export function Locked({ onUnlocked }) {
     h(
       "p",
       null,
-      "The dashboard answers the browser that opened the address it prints, which holds its key. Print it on the host and open it here:",
+      "This browser has no key to the dashboard. Print its address on the host and open it here:",
     ),
     h(Command, { text: local ? "claude-airlock --dashboard" : "claude-airlock --dashboard --url" }),
     local
@@ -85,11 +85,7 @@ export function Locked({ onUnlocked }) {
           h(Command, { text: "ssh -L 29480:127.0.0.1:29480 you@host" }),
         ]
       : null,
-    h(
-      "p",
-      { class: "text-quiet" },
-      "Opened in another tab, this one goes back to where it was by itself.",
-    ),
+    h("p", { class: "text-quiet" }, "This tab goes on by itself once it has the key."),
   );
 }
 

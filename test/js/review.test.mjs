@@ -100,7 +100,7 @@ test("a part says why it does not go on from the one before it", () => {
   const part = { rewritten: false, hunks: [] };
   assert.equal(partNote([part], 0), null);
   assert.match(partNote([part, part], 1) ?? "", /something else changed/);
-  assert.match(partNote([{ ...part, rewritten: true }], 0) ?? "", /written whole/);
+  assert.match(partNote([{ ...part, rewritten: true }], 0) ?? "", /overwritten/);
 });
 
 test("what no diff has is said, and why there is none", () => {
@@ -108,5 +108,5 @@ test("what no diff has is said, and why there is none", () => {
   assert.deepEqual(missingSaid(fileOf("a", { parts })), []);
   assert.match(missingSaid(fileOf("a", { parts, unseen: 2 })).join(), /^2 calls changed it/);
   assert.match(missingSaid(fileOf("a", { failed: 1 })).join(), /every call on it failed/);
-  assert.match(missingSaid(fileOf("a")).join(), /nothing is left/);
+  assert.match(missingSaid(fileOf("a")).join(), /was undone/);
 });

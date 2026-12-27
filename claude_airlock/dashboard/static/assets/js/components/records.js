@@ -70,7 +70,7 @@ export const placeOf = (one) => (one.volume ? `${one.volume}:${one.path}` : one.
 export const copyOf = (one) => (one.altered ? null : one.path);
 
 // What is said of a path the server had to change to show it
-const ALTERED = "its name holds what is not shown, or is longer than is shown: not copied";
+const ALTERED = "its name is not shown whole, so not copied";
 
 /**
  * What the note of a record says: why it is not there, what more there

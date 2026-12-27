@@ -335,16 +335,10 @@ function CommandRan({ one }) {
  */
 function RanUnderSaid({ call, slug, id }) {
   if (!call) {
-    return h(
-      "span",
-      { class: "text-quiet" },
-      "no call: it ran while none ran, a hook or what claude started itself",
-    );
+    return h("span", { class: "text-quiet" }, "no call: a hook, or claude itself");
   }
   const shared =
-    call.programs > 1
-      ? `, its output shared by the ${fmt.count(call.programs)} programs it ran`
-      : "";
+    call.programs > 1 ? `, one output for its ${fmt.count(call.programs)} programs` : "";
   return [
     h(
       EventsLink,
@@ -401,11 +395,7 @@ function CommandDetail({ one, slug, id, made, stale }) {
             "git",
             [
               gitDoes(git),
-              h(
-                "span",
-                { class: "text-quiet" },
-                git.reaches ? ", reaches a remote" : ", works where it is",
-              ),
+              h("span", { class: "text-quiet" }, git.reaches ? ", reaches a remote" : ", local"),
             ],
           ]
         : null,
@@ -604,10 +594,10 @@ export function CommandsTab({ slug, id, trace, live, tail, opened }) {
   const { commands } = trace;
   if (!commands.all)
     return programsLive(trace.id, live)
-      ? h(Empty, { text: "no command yet", hint: "they show as its trace is read again" })
+      ? h(Empty, { text: "no command yet", hint: "they show here as they run" })
       : h(Empty, {
           text: "no command recorded",
-          hint: "the programs a session starts are recorded with CLAUDE_AIRLOCK_PROC_LOG=1",
+          hint: "CLAUDE_AIRLOCK_PROC_LOG=1 records them",
         });
   return [
     h(ProcessesChart, { slug, id, trace, live, tail, filter }),

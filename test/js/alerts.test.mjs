@@ -132,16 +132,16 @@ test("of no request denied the network says nothing of the allowlist", () => {
 test("the hosts the allowlist would let through are copied a line each", () => {
   const hint = AllowHint({ network: network(["files.pythonhosted.org", "pypi.org"], 2) });
   const text = textOf(hint);
-  assert.match(text, /denied by the egress proxy, 2 hosts its allowlist would let through/);
+  assert.match(text, /denied by the egress proxy: 2 hosts you can allow/);
   assert.match(text, /files\.pythonhosted\.org\npypi\.org/);
   assert.match(text, /docker\/allowed-domains\.txt/);
-  assert.match(text, /2 requests denied that it would not let through/);
+  assert.match(text, /2 requests it never allows/);
   const copied = findProps(hint, (props) => typeof props.text === "string").map((one) => one.text);
   assert.deepEqual(copied, ["files.pythonhosted.org\npypi.org\n", "claude-airlock --net-reload"]);
 });
 
 test("of denials it would not let through alone, those are said", () => {
   const text = textOf(AllowHint({ network: network([], 1) }));
-  assert.match(text, /^! denied by the egress proxy1 request denied that it would not/);
+  assert.match(text, /^! denied by the egress proxy1 request it never allows/);
   assert.doesNotMatch(text, /net-reload/);
 });

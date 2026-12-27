@@ -64,8 +64,8 @@ export function statSigns({ added, removed }) {
  * @param {number} at
  */
 export function partNote(parts, at) {
-  if (parts[at]?.rewritten) return "written whole over what it held, which was not recorded";
-  if (at > 0) return "something else changed the file here, the lines after are of it since then";
+  if (parts[at]?.rewritten) return "overwritten, what it held was not recorded";
+  if (at > 0) return "something else changed the file in between";
   return null;
 }
 
@@ -156,13 +156,13 @@ function CallsList({ file, slug, id }) {
 export function missingSaid(file) {
   return [
     file.unseen
-      ? `${fmt.plural(file.unseen, "call")} changed it without a record of what changed`
+      ? `${fmt.plural(file.unseen, "call")} changed it, what changed was not recorded`
       : null,
-    file.left_out ? `${fmt.plural(file.left_out, "call")} on it left out, past what is kept` : null,
+    file.left_out ? `${fmt.plural(file.left_out, "more call")} on it not kept` : null,
     !file.parts.length && !file.unseen && !file.left_out
       ? file.failed === file.changes
         ? "every call on it failed, nothing changed"
-        : "nothing is left of what was changed"
+        : "all that was changed was undone"
       : null,
   ].filter((line) => line !== null);
 }

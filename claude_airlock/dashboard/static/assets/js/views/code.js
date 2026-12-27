@@ -38,11 +38,11 @@ const FIRST_SHOWN = ["README.md", "README.rst", "README.txt", "README"];
 // Why a file is not shown, in words
 /** @type {Readonly<Record<NonNullable<CodeFile["why"]>, string>>} */
 const WHY = Object.freeze({
-  gone: "there is no such file now",
-  secret: "not shown, its name is one of files of secrets",
-  git: "not shown, git's own files can hold a token",
-  "not-plain": "not shown, it is a link, no plain file, or one hidden as holding secrets",
-  closed: "the dashboard may not read it",
+  gone: "this file is gone",
+  secret: "hidden: a file of secrets",
+  git: "hidden: git's own files can hold a token",
+  "not-plain": "hidden: a link, a special file or a file of secrets",
+  closed: "the dashboard cannot read it",
   binary: "not text",
 });
 
@@ -244,7 +244,7 @@ function Files({ slug, listed, file, onOpen }) {
  */
 function LeftOut({ listed: { passed_over: passedOver, hidden, cut } }) {
   const said = [
-    cut ? "too many files, those deepest are left out" : null,
+    cut ? "too many files, the deepest are left out" : null,
     passedOver.length ? `without ${fmt.listed(passedOver)}` : null,
     hidden ? `${fmt.plural(hidden, "file")} of secrets not shown` : null,
   ].filter((line) => line !== null);
@@ -300,9 +300,7 @@ function FileShown({ slug, path, comments, scope, reads }) {
         : text === null
           ? h("p", { class: "fdiff__note" }, answer.why ? WHY[answer.why] : "not shown")
           : h(FileText, { path, text, comments, scope }),
-      answer?.cut
-        ? h("p", { class: "fdiff__note" }, "the start of a file too long to be shown whole")
-        : null,
+      answer?.cut ? h("p", { class: "fdiff__note" }, "too long, only its start is shown") : null,
     ),
   );
 }
@@ -367,12 +365,12 @@ function Browser({ project, listed, reads }) {
 /** @type {Readonly<Record<"off" | "missing", { text: string, hint: string }>>} */
 const NOT_SHOWN = Object.freeze({
   off: {
-    text: "the dashboard is not given the code of your projects",
-    hint: "CLAUDE_AIRLOCK_DASHBOARD_CODE=1 in ~/.config/claude-airlock/config shows it, read-only, once the dashboard is started again",
+    text: "the code browser is off",
+    hint: "set CLAUDE_AIRLOCK_DASHBOARD_CODE=1 in ~/.config/claude-airlock/config and start the dashboard again",
   },
   missing: {
-    text: "the dashboard was not given the code of this project",
-    hint: "it is as the next session starts, or claude-airlock --dashboard, which says why where it cannot be",
+    text: "the code of this project is not here yet",
+    hint: "start a session in it, or claude-airlock --dashboard again",
   },
 });
 

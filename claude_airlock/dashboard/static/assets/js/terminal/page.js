@@ -39,7 +39,7 @@ const MOST_LOOKS = 600;
 const KEYBOARD = "(hover: hover) and (pointer: fine)";
 // What is said of a text the session does not show, see givePrompt
 const UNSEEN =
-  "not entered: the session does not show it. Clear the box to answer a question, with the number of a choice or the arrows and enter";
+  "not entered: the session may be asking a question. Clear the box, then answer with a number or the arrows and enter";
 // Why the terminal of a run is not asked for
 const NONE = "this session has no terminal to show: it is over, or runs outside tmux";
 

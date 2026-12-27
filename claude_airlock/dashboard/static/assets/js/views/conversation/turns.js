@@ -118,8 +118,7 @@ export function turnsCard(counted) {
 
 // How a turn's cost is had: Claude Code says what a session cost, not
 // what each step did
-const COST_SHARE =
-  "Claude Code says what the session cost, not what each step did: each turn has its share, by the tokens its steps used at the API's prices for each kind";
+const COST_SHARE = "Its share of the session's cost, by the tokens it used";
 
 /**
  * Of the time a turn worked, the share its calls ran, to sort by
@@ -259,17 +258,13 @@ function TurnDetail({ turn, slug, id, live }) {
       tokens.steps
         ? [
             "steps",
-            `${fmt.count(tokens.steps)}, ${fmt.tokens(tokens.out)} out${tokens.thinking ? ` (${fmt.tokens(tokens.thinking)} thinking)` : ""}, ${fmt.tokens(tokens.in)} in of which ${fmt.tokens(tokens.new)} not cached`,
+            `${fmt.count(tokens.steps)}, ${fmt.tokens(tokens.out)} out${tokens.thinking ? ` (${fmt.tokens(tokens.thinking)} thinking)` : ""}, ${fmt.tokens(tokens.in)} in, ${fmt.tokens(tokens.new)} not cached`,
           ]
         : null,
       fmt.isNumber(turn.cost)
         ? [
             "cost",
-            h(
-              "span",
-              { title: COST_SHARE },
-              `${fmt.cost(turn.cost)}, its share of the session's by what its steps used`,
-            ),
+            h("span", { title: COST_SHARE }, `${fmt.cost(turn.cost)}, by the tokens it used`),
           ]
         : null,
       tokens.context ? ["context", `at most ${fmt.tokens(tokens.context)}`] : null,

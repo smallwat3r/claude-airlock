@@ -63,7 +63,7 @@ export function Tag({ tone = "neutral", title, children }) {
 // What a conversation no page opens says of itself, in a word and why
 export const TRACE_ALONE = {
   word: "--trace alone",
-  why: "its transcript's name is not one a page opens by, claude-airlock --trace shows it",
+  why: "it has no page, claude-airlock --trace shows it",
 };
 
 /**

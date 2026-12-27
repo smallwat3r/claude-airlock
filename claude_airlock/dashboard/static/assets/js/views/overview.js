@@ -300,12 +300,9 @@ function NotesAbout() {
   return h(
     "p",
     { class: "notes__about text-quiet" },
-    "the log follows the running sessions from when the dashboard picked them up, as it" +
-      " opened or as they started. a note says what that leaves out of the log: of a session" +
-      " already running, all but its last few events, or what was read late or could not be" +
-      " read. ",
+    "the log starts when the dashboard opened. ",
     h("code", null, "claude-airlock --trace"),
-    " shows the whole of a session.",
+    " shows a whole session.",
   );
 }
 
@@ -324,7 +321,7 @@ function Notes() {
         "span",
         null,
         `notes ${fmt.count(notes.length)}`,
-        h("span", { class: "text-quiet" }, ": what the log leaves out, and why"),
+        h("span", { class: "text-quiet" }, ": what the log leaves out"),
       ),
     ),
     h(NotesAbout, null),
@@ -374,7 +371,7 @@ export function Overview({ q }) {
     : null;
 
   return [
-    h(PageHeader, { title: "overview", meta: "every claude-airlock session of this machine" }),
+    h(PageHeader, { title: "overview" }),
     h(
       "div",
       { class: "stats-slot" },
@@ -403,7 +400,7 @@ export function Overview({ q }) {
       payload && !running.length
         ? h(Empty, {
             text: "no session is running",
-            hint: "sessions started with claude-airlock in any project show here as they start",
+            hint: "run claude-airlock in a project and it shows here",
           })
         : h(RunningTable, { running }),
     ),
@@ -425,7 +422,7 @@ export function Overview({ q }) {
         idle: () =>
           /** @type {const} */ ([
             store.runs.value?.totals.running ? "waiting for activity" : "no session is running",
-            "what the running sessions do shows here as they do it",
+            "what they do shows here",
           ]),
       }),
     ),

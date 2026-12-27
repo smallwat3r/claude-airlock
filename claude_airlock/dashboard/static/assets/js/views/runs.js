@@ -48,7 +48,7 @@ function reachNote(answer) {
     parts.push(`${fmt.plural(answer.pending, "session")} still being read, the list fills in`);
   if (answer.left_out) {
     parts.push(
-      `the latest ${fmt.count(answer.all - answer.left_out)} looked through for where they reached, ${fmt.count(answer.left_out)} older left out`,
+      `searched the latest ${fmt.count(answer.all - answer.left_out)}, ${fmt.count(answer.left_out)} older left out`,
     );
   }
   return parts.join(". ");
@@ -70,10 +70,7 @@ export function Runs({ q }) {
     RUN_COLUMNS;
 
   return [
-    h(PageHeader, {
-      title: "sessions",
-      meta: "every session recorded on this machine, the latest first",
-    }),
+    h(PageHeader, { title: "sessions" }),
     h(
       "div",
       { class: "toolbar" },
