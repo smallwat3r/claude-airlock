@@ -384,7 +384,7 @@ function ThemeButton() {
   return h(
     "button",
     {
-      class: "btn btn--sm topbar__theme",
+      class: "btn topbar__theme",
       type: "button",
       "aria-label": `Theme ${shown}, switch to ${next}`,
       title: `switch to ${next} (t)`,
