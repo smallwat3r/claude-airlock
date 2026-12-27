@@ -73,9 +73,11 @@ ROUTINES_STATE = ".state"
 # the project itself. Said with what Claude remembers of the project, see
 # agent_memory_dirs.
 AGENT_MEMORY = (".claude/agent-memory", ".claude/agent-memory-local")
-# The files of instructions, by their name wherever they are. Each can
-# name others to be read with it, see imported_files.
+# The files of instructions, by their name wherever they are, and the tree
+# whose Markdown files are instructions too. Each can name others to be
+# read with it, see imported_files.
 INSTRUCTION_NAMES = frozenset(("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"))
+INSTRUCTION_TREE = "rules"
 # How a file of instructions names another to be read with it: an @, then
 # its path. A path ends at a space, unless a backslash is ahead of it, and
 # at any other backslash. These are the spaces of JavaScript, which Claude
@@ -861,20 +863,24 @@ def claude_files(
     _noted_in, which is not looked into at all: a link there is the
     session's to point at a directory of another tree."""
     watched = [os.path.join(root, name) for name in files]
+    instructions = [
+        file for file in watched if os.path.basename(file) in INSTRUCTION_NAMES
+    ]
     for name in trees:
         tree = os.path.join(root, name)
         noted = _noted_in(tree)
         found = tree_files(
             tree, within=within, look=look, passed_over=[noted] if noted else []
         )
-        watched += found.into(fingerprint)
+        files_of_tree = found.into(fingerprint)
+        watched += files_of_tree
+        if os.path.basename(name) == INSTRUCTION_TREE:
+            instructions += [file for file in files_of_tree if file.endswith(".md")]
     for name in command_files:
         settings = os.path.join(root, name)
         watched += _named_files(settings, root, projects or (root,), look)
-    for name in files:
-        if os.path.basename(name) in INSTRUCTION_NAMES:
-            imported = imported_files(os.path.join(root, name), look)
-            watched += imported.into(fingerprint)
+    for file in instructions:
+        watched += imported_files(file, look).into(fingerprint)
     return watched
 
 

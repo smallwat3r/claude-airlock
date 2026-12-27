@@ -1068,6 +1068,23 @@ class TamperingTest(LauncherTest):
         assert "other.md" not in result.stderr
         assert "CLAUDE.md" not in result.stderr
 
+    def test_a_file_a_rule_has_claude_read_is_reported(self):
+        # Claude Code reads what the Markdown files of .claude/rules
+        # import as it does what the CLAUDE.md does, from where each is
+        rules, docs = self.project / ".claude" / "rules", self.project / "docs"
+        for directory in (rules / "go", docs):
+            directory.mkdir(parents=True)
+        (rules / "style.md").write_text("@../../docs/tabs.md\n")
+        (rules / "go" / "names.md").write_text("@../../../docs/names.md\n")
+        (rules / "notes.txt").write_text("@../../docs/other.md\n")
+        for name in ("tabs.md", "names.md", "other.md"):
+            (docs / name).write_text("As it was.\n")
+        result = self.launch(session="for f in docs/*; do echo x >> $f; done")
+        for changed in ("tabs.md", "names.md"):
+            assert f"  {docs / changed}\n" in result.stderr
+        assert "other.md" not in result.stderr
+        assert "style.md" not in result.stderr
+
     def test_instructions_that_name_each_other_hold_no_check(self):
         first, second = self.project / "CLAUDE.md", self.project / "second.md"
         first.write_text("@second.md\n")
