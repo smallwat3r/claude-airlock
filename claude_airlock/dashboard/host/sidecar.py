@@ -23,7 +23,8 @@ reaches it from elsewhere, through a proxy of theirs in front of its port
 (CLAUDE_AIRLOCK_DASHBOARD_URL), --dashboard prints an address there too,
 and --url that one alone. With CLAUDE_AIRLOCK_DASHBOARD_TERMINAL that
 address also lets the browser type into the sessions, by a key of its
-own.
+own, and with CLAUDE_AIRLOCK_DASHBOARD_START start one, which --dashboard
+does for it for as long as it holds the dashboard up (see starter.py).
 
   DASHBOARD         the dashboard, on DASHBOARD_WEB, where its port is
                     published on the host's loopback, and on
@@ -41,10 +42,12 @@ is asked of the rule for what a session is given of the host, and left
 out when that keeps it back (see Read). And the egress proxy's log,
 read-only, in the proxy's group, which the log is readable to: what the
 filtered sessions ask of the proxy shows as they run. The one thing of
-the state directory it can do more with than read is the sockets the
-launchers show the terminals of their sessions at, where the user has
-turned that on: each takes what is typed for its session, and nothing
-for tmux or the host (see remote/door.py). Not what the state directory
+the state directory it can do more with than read is two kinds of
+sockets, where the user has turned them on: those the launchers show the
+terminals of their sessions at, each of which takes what is typed for its
+session, and nothing for tmux or the host (see remote/door.py), and that
+of --dashboard, which takes the name of a project to start a session in,
+and nothing else of it (see starter.py). Not what the state directory
 holds that a session's secrets would be reached through: the sockets of
 the SSH agent, of tmux and of gVisor's record (a read-only mount keeps
 none from being connected to), the login of the sandbox, what is sent to
@@ -132,6 +135,7 @@ from ...sandbox.session import SESSION_LABEL
 from ...settings import DOCKERFILE_DIR, NAME, DashboardRuns, Host, Settings, variable
 from ...state import Lock
 from ..access import CODE_SECONDS, entry_url, made_code, made_token, token_mark
+from .starter import sessions_started
 
 # The containers and the networks, see the module: the dashboard's own
 # name is kept with those no session is given (see RESERVED_NAMES of
@@ -249,15 +253,21 @@ NEW_KEY = "--new-key"
 @dataclass(frozen=True)
 class Elsewhere:
     """How the user reaches the dashboard from other machines: the address
-    of the proxy they run in front of it, empty for none, and whether the
-    terminals of the sessions are shown and typed into there."""
+    of the proxy they run in front of it, empty for none, whether the
+    terminals of the sessions are shown and typed into there, and whether
+    a session is started from there."""
 
     url: str = ""
     terminal: bool = False
+    start: bool = False
 
     @classmethod
     def of(cls, settings: Settings) -> Elsewhere:
-        return cls(settings.dashboard_url, settings.dashboard_terminal)
+        return cls(
+            settings.dashboard_url,
+            settings.dashboard_terminal,
+            settings.dashboard_start,
+        )
 
 
 # The dashboard reached on this machine alone
@@ -568,6 +578,7 @@ class Started:
         command = (
             *([f"--url={elsewhere.url}"] if elsewhere.url else []),
             *(["--terminal"] if elsewhere.terminal else []),
+            *(["--start"] if elsewhere.start else []),
             *([f"--proxy-log={EGRESS_ACCESS_LOG}"] if logged else []),
         )
         read = Read.of(host)
@@ -1047,6 +1058,8 @@ def _shown(
         there = ""
         if elsewhere.url:
             typed = ", to type into the sessions too" if elsewhere.terminal else ""
+            if elsewhere.start:
+                typed = ", to start sessions and type into them too"
             there = f"or elsewhere{typed}:\n  {_way_in(host, elsewhere.url)}\n"
         said(
             sys.stderr,
@@ -1056,10 +1069,8 @@ def _shown(
             f" within {CODE_SECONDS:.0f} seconds, {NAME} --dashboard {URL} prints"
             f" another. {_how_long(runs, holding=True)}\n",
         )
-        try:
+        with sessions_started(settings, host), contextlib.suppress(KeyboardInterrupt):
             threading.Event().wait()
-        except KeyboardInterrupt:
-            pass
     finally:
         ending.letting_go(aloud=holding and runs.let_go)
         os.close(use)

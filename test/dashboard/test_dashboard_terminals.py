@@ -1,6 +1,7 @@
 """The terminals of the running sessions as the dashboard serves them
 (web/terminals.py and its routes): who is shown one and types into it,
-and what the launcher of the session is asked."""
+and what the launcher of the session is asked. And the sessions started
+from there (web/starting.py), by the same key."""
 
 from __future__ import annotations
 
@@ -25,12 +26,18 @@ from harness import LauncherTest
 from claude_airlock.dashboard.access import TERMINAL_PAGE_HEADERS, made_code
 from claude_airlock.dashboard.api import wired
 from claude_airlock.dashboard.data.containers import list_containers
-from claude_airlock.dashboard.web import terminals
-from claude_airlock.recording.unix_socket import PrivateSocket, sockets_of
+from claude_airlock.dashboard.web import starting, terminals
+from claude_airlock.recording.unix_socket import (
+    PrivateSocket,
+    launcher_socket,
+    launcher_sockets,
+)
 from claude_airlock.remote import wire
 
 SESSION = "claude-proj"
-SHOWN = f"/api/v1/terminals/{SESSION}"
+# The process id of its launcher, as docker_listing labels it
+LAUNCHER = 4242
+SHOWN = f"/api/v1/terminals/{LAUNCHER}"
 NAME = "machine.tailnet.ts.net"
 PATIENCE = 20.0
 
@@ -39,8 +46,12 @@ class ALauncher:
     """What stands for the launcher of a session: it tells each page the
     terminal it is given to show, and keeps what it is asked."""
 
-    def __init__(self, directory: str, session: str = SESSION) -> None:
-        self.socket = PrivateSocket(directory, session, socket.SOCK_STREAM, 8)
+    def __init__(self, directory: str, launcher: int = LAUNCHER) -> None:
+        self.socket = PrivateSocket(directory, None, socket.SOCK_STREAM, 8)
+        # Under the process id of the launcher it stands for
+        path = launcher_socket(directory, launcher)
+        os.rename(self.socket.path, path)
+        self.socket.path = path
         self.pages: queue.Queue[socket.socket] = queue.Queue()
         self.asked: queue.Queue[wire.Asked | None] = queue.Queue()
         threading.Thread(target=self._serve, daemon=True).start()
@@ -88,14 +99,14 @@ class TerminalsTest(AppTest):
     """The dashboard as the user reaches it from a tablet, the terminals
     of the sessions shown there."""
 
-    TOLD = (f"--url=https://{NAME}", "--terminal")
+    TOLD: tuple[str, ...] = (f"--url=https://{NAME}", "--terminal")
 
     @pytest.fixture(autouse=True)
     def launched(self, served: None) -> None:
         self.launcher = self.launches()
 
-    def launches(self, session: str = SESSION) -> ALauncher:
-        launcher = ALauncher(self.host.state.terminals_dir, session)
+    def launches(self, process: int = LAUNCHER) -> ALauncher:
+        launcher = ALauncher(self.host.state.terminals_dir, process)
         self.cleanup.callback(launcher.close)
         return launcher
 
@@ -182,15 +193,12 @@ class ShownTest(TerminalsTest):
         shown.line()
         assert [shown.line() for _ in range(3)] == [b"\n"] * 3
 
-    def test_the_socket_a_launcher_left_is_passed_over(self):
-        # One that was killed, latest of the two
-        directory = self.host.state.terminals_dir
-        left = sockets_of(directory, SESSION)[0].replace(".sock", "0.sock")
+    def test_the_socket_a_launcher_left_shows_nothing(self):
+        # One that was killed
         with socket.socket(socket.AF_UNIX) as dead:
-            dead.bind(left)
-        os.utime(left, (time.time() + 60, time.time() + 60))
-        assert sockets_of(directory, SESSION)[0] == left
-        assert self.shown().view()
+            dead.bind(launcher_socket(self.host.state.terminals_dir, LAUNCHER + 1))
+        shown = self.shown(f"/api/v1/terminals/{LAUNCHER + 1}")
+        assert shown.answer.status == 404
 
     def test_no_more_are_shown_at_once_than_the_most(
         self, monkeypatch: pytest.MonkeyPatch
@@ -261,18 +269,24 @@ class RefusedTest(TerminalsTest):
         assert self.launcher.asked.empty()
 
     def test_a_page_types_into_the_terminal_it_is_shown_alone(self):
-        self.launches("claude-other")
+        other = LAUNCHER + 1
+        self.launches(other)
         view = self.shown().view()
-        for path in (f"{SHOWN}/nothing", f"/api/v1/terminals/claude-other/{view}"):
+        for path in (f"{SHOWN}/nothing", f"/api/v1/terminals/{other}/{view}"):
             status, said = self.post(path, ENTER)
             assert status == 410
             assert b"no longer shown" in said
         assert self.launcher.asked.empty()
 
     def test_a_session_without_a_terminal_has_none_to_show(self):
-        shown = self.shown("/api/v1/terminals/claude-none")
+        shown = self.shown("/api/v1/terminals/77")
         assert shown.answer.status == 404
         assert b"outside tmux" in shown.answer.read()
+
+    @pytest.mark.parametrize("name", ["0", "-1", "claude-proj", "9" * 30, "1.5"])
+    def test_what_is_no_process_id_has_none(self, name: str):
+        shown = self.shown(f"/api/v1/terminals/{name}")
+        assert 400 <= shown.answer.status < 500
 
     @pytest.mark.parametrize("path", ["/api/v1/runs", "/api/v1/stream", "/", "/x"])
     def test_nothing_else_is_asked_with_more_than_get(self, path: str):
@@ -283,6 +297,137 @@ class RefusedTest(TerminalsTest):
         answer = self.ask(SHOWN, method=method, host=NAME, headers=self.cookies())
         assert answer.status == 405
         assert answer.headers["Allow"] == "GET, POST"
+
+
+class AStarter:
+    """What stands for --dashboard on the host: it gives whoever asks it
+    for a session the one answer, none to be let go of, and keeps what it
+    is asked."""
+
+    def __init__(self, directory: str, answer: bytes) -> None:
+        self.socket = PrivateSocket(directory, None, socket.SOCK_STREAM, 4)
+        self.answer = answer
+        self.asked: queue.Queue[str] = queue.Queue()
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self) -> None:
+        while (asker := self.socket.accept()) is not None:
+            with asker, asker.makefile("rb") as lines:
+                self.asked.put(wire.start_asked(lines.readline()))
+                asker.sendall(self.answer)
+
+    def close(self) -> None:
+        self.socket.close()
+
+
+class StartTest(TerminalsTest):
+    TOLD = (*TerminalsTest.TOLD, "--start")
+
+    WANTED = wire.start("proj-1a2b3c4d")
+
+    def starts(self, answer: bytes) -> AStarter:
+        made = AStarter(self.host.state.starters_dir, answer)
+        self.cleanup.callback(made.close)
+        return made
+
+    def test_a_session_is_asked_for_and_its_launcher_told(self):
+        starter = self.starts(wire.started(LAUNCHER))
+        status, said = self.post(starting.SESSIONS, self.WANTED)
+        assert (status, json.loads(said)) == (201, {"launcher": LAUNCHER})
+        assert starter.asked.get(timeout=PATIENCE) == "proj-1a2b3c4d"
+        # By which its terminal is shown
+        assert self.shown().view()
+
+    @pytest.mark.parametrize(
+        ("answer", "why"),
+        [
+            (wire.refused("refusing to run in /x"), "refusing to run in /x"),
+            (b"", "did not say whether"),
+            (b'{"launcher": "4242"}\n', "did not say whether"),
+        ],
+    )
+    def test_why_none_is_started_is_told(self, answer: bytes, why: str):
+        self.starts(answer)
+        status, said = self.post(starting.SESSIONS, self.WANTED)
+        assert status == 409
+        assert why in json.loads(said)["error"]
+
+    def test_one_that_does_not_answer_is_not_waited_for_long(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(starting, "ANSWER_SECONDS", 0.2)
+        directory = self.host.state.starters_dir
+        silent = PrivateSocket(directory, None, socket.SOCK_STREAM, 4)
+        self.cleanup.callback(silent.close)
+        status, said = self.post(starting.SESSIONS, self.WANTED)
+        assert status == 409
+        assert "does not answer" in json.loads(said)["error"]
+
+    def test_it_needs_the_command_on_the_host_and_the_pages_are_told(self):
+        def told() -> str:
+            overview = self.with_token("/api/v1/overview").json()
+            return overview["host"]["starts"]
+
+        assert told() == "down"
+        status, said = self.post(starting.SESSIONS, self.WANTED)
+        assert status == 409
+        assert "--dashboard does not run on the host" in json.loads(said)["error"]
+        starter = self.starts(wire.started(LAUNCHER))
+        assert told() == "up"
+        # One that was killed, latest of the two, is passed over
+        directory = self.host.state.starters_dir
+        left = launcher_socket(directory, 1)
+        with socket.socket(socket.AF_UNIX) as dead:
+            dead.bind(left)
+        os.utime(left, (time.time() + 60, time.time() + 60))
+        assert launcher_sockets(directory)[0] == left
+        assert self.post(starting.SESSIONS, self.WANTED)[0] == 201
+        assert starter.asked.get(timeout=PATIENCE)
+
+    @pytest.mark.parametrize(
+        ("body", "headers", "status"),
+        [
+            (WANTED, {"Cookie": ""}, 401),
+            (WANTED, {"Cookie": f"__Host-airlock_terminal={TERMINAL_KEY}"}, 401),
+            (WANTED, {"Cookie": "", "Authorization": f"Bearer {GIVEN}"}, 403),
+            (WANTED, {"Host": "127.0.0.1"}, 403),
+            (WANTED, {"Origin": ""}, 403),
+            (WANTED, {"Origin": "https://evil.example"}, 403),
+            (WANTED, {"Content-Type": "text/plain"}, 415),
+            (b"", {}, 400),
+            (b'{"start": ""}', {}, 400),
+            (b'{"start": {"path": "/"}}', {}, 400),
+            (b" " * (wire.MOST_START + 1), {}, 413),
+        ],
+    )
+    def test_none_is_asked_for_but_by_a_page_of_the_address_with_the_key(
+        self, body: bytes, headers: dict[str, str], status: int
+    ):
+        starter = self.starts(wire.started(LAUNCHER))
+        assert self.post(starting.SESSIONS, body, headers)[0] == status
+        assert starter.asked.empty()
+
+    @pytest.mark.parametrize("method", ["GET", "PUT", "DELETE"])
+    def test_it_is_asked_with_post_alone(self, method: str):
+        path, cookies = starting.SESSIONS, self.cookies()
+        answer = self.ask(path, method=method, host=NAME, headers=cookies)
+        assert answer.status == 405
+        assert answer.headers["Allow"] == "POST"
+
+
+class NoStartTest(TerminalsTest):
+    """The terminals shown, and no session started from there: that is
+    turned on by itself."""
+
+    def test_none_is_started_whoever_would(self):
+        starter = AStarter(self.host.state.starters_dir, wire.started(LAUNCHER))
+        self.cleanup.callback(starter.close)
+        status, said = self.post(starting.SESSIONS, StartTest.WANTED)
+        assert status == 403
+        assert "CLAUDE_AIRLOCK_DASHBOARD_START=1" in json.loads(said)["error"]
+        assert starter.asked.empty()
+        overview = self.with_token("/api/v1/overview").json()
+        assert overview["host"]["starts"] == "off"
 
 
 class PageTest(TerminalsTest):
@@ -339,10 +484,11 @@ class RunTest(LauncherTest):
             (run,) = made.dashboard.runs()["runs"]
             return run["terminal"]
 
-        assert said() is False
+        assert said() is None
         launcher = ALauncher(self.host.state.terminals_dir)
-        assert said() is True
+        # By the process id of its launcher, which its terminal is asked by
+        assert said() == LAUNCHER
         # One its launcher ended and is not gone yet
-        assert said("exited") is False
+        assert said("exited") is None
         launcher.close()
-        assert said() is False
+        assert said() is None

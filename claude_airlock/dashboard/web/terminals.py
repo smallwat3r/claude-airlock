@@ -1,5 +1,7 @@
 """The terminals the pages show: for each, a connection to the launcher
-of its session (see remote/door.py), which shows it and types into it.
+of its session (see remote/door.py), which shows it and types into it. A
+launcher is known by its process id, which docker's label of its session
+says, and whoever started it before it has one (see starting.py).
 
 What a page asks for names its view, which its own stream told it: it
 types only where it is shown what comes of it, and into the terminal it
@@ -12,7 +14,7 @@ import contextlib
 import secrets
 from collections.abc import AsyncIterator
 
-from ...recording.unix_socket import sockets_of
+from ...recording.unix_socket import launcher_socket
 from ...remote import wire
 from ..api import API
 
@@ -36,11 +38,11 @@ class View:
 
     def __init__(
         self,
-        session: str,
+        launcher: int,
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
     ) -> None:
-        self.session = session
+        self.launcher = launcher
         self.id = secrets.token_urlsafe(16)
         self._reader = reader
         self._writer = writer
@@ -87,29 +89,30 @@ class Terminals:
         self._directory = directory
         self._shown: dict[str, View] = {}
 
-    async def show(self, session: str) -> View:
-        """A new view of the terminal of a session, by the name of its
-        container. Raises NoTerminal when it has none."""
+    async def show(self, launcher: int) -> View:
+        """A new view of the terminal of a launcher. Raises NoTerminal
+        when it has none."""
         if len(self._shown) >= MOST_SHOWN:
             raise NoTerminal("too many terminals are open, close one")
-        for path in sockets_of(self._directory, session) if self._directory else ():
+        if self._directory:
+            path = launcher_socket(self._directory, launcher)
             with contextlib.suppress(OSError):
                 async with asyncio.timeout(ANSWER_SECONDS):
                     reader, writer = await asyncio.open_unix_connection(
                         path, limit=wire.MOST_LINE
                     )
-                view = View(session, reader, writer)
+                view = View(launcher, reader, writer)
                 self._shown[view.id] = view
                 return view
         raise NoTerminal(
             "this session has no terminal to show: it is over, or runs outside tmux"
         )
 
-    def shown(self, session: str, view: str) -> View:
-        """An open view of a session's terminal by its id. Raises
+    def shown(self, launcher: int, view: str) -> View:
+        """An open view of a launcher's terminal by its id. Raises
         NoTerminal when there is none."""
         found = self._shown.get(view)
-        if found is None or found.session != session:
+        if found is None or found.launcher != launcher:
             raise NoTerminal("the terminal is no longer shown on this page")
         return found
 

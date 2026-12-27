@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .errors import Fatal
+from .files import expand_home
 from .state import State
 
 # The checkout's docker directory, found from where this package
@@ -219,6 +220,9 @@ class Settings:
     # Whether the dashboard shows the terminal of a session in tmux and
     # types into it, at that address alone, see remote/door.py
     dashboard_terminal: bool = False
+    # Whether --dashboard starts a session when the dashboard asks for one
+    # there, see dashboard/host/starter.py
+    dashboard_start: bool = False
     # None is ~/claude-shared when it exists, "" no shared directory
     shared_dir: str | None = None
     extra_dirs: tuple[str, ...] = ()
@@ -241,6 +245,11 @@ class Host:
     @property
     def user_conf(self) -> str:
         return os.path.join(self.config_home, NAME)
+
+    @property
+    def config_file(self) -> str:
+        # The user's defaults for the settings, see load_settings
+        return os.path.join(self.user_conf, "config")
 
     @property
     def claude_dir(self) -> str:
@@ -316,11 +325,27 @@ def _base_dir(env: Mapping[str, str], name: str, default: str) -> str:
     return said if os.path.isabs(said) else default
 
 
-def detect_host(env: Mapping[str, str]) -> Host:
+def _named_project(named: str, home: str) -> str:
+    """The path of a project that is named (--detach=DIR), as it is
+    written, whatever is there by now: where a session could have put a
+    link in its place, it is asked of the links on its way as any project
+    is, see refuse_withheld_dirs. Fatal for one not written whole: the
+    launcher runs again in tmux, given the same, from the project."""
+    path = expand_home(named, home)
+    if not os.path.isabs(path):
+        raise Fatal(f"name the project by its whole path, or from ~, got: {named}")
+    return os.path.normpath(path)
+
+
+def detect_host(env: Mapping[str, str], named: str = "") -> Host:
+    """The host as an environment has it, its project the one named, or
+    the working directory when none is."""
     home = env.get("HOME") or str(Path.home())
     return Host(
         home=home,
-        project_dir=_project_path(_logical_cwd()),
+        project_dir=_project_path(
+            _named_project(named, home) if named else _logical_cwd()
+        ),
         config_home=_base_dir(env, "XDG_CONFIG_HOME", os.path.join(home, ".config")),
         state_home=_base_dir(
             env, "XDG_STATE_HOME", os.path.join(home, ".local", "state")
@@ -846,6 +871,15 @@ SETTINGS = (
         loosens=None,
     ),
     Setting(
+        "DASHBOARD_START",
+        Kind.SWITCH,
+        "1 has --dashboard start the sessions the dashboard asks for, with"
+        " DASHBOARD_TERMINAL",
+        # Whoever may type there may start sessions too, in every project
+        environment=False,
+        loosens=None,
+    ),
+    Setting(
         "SHARED_DIR",
         Kind.NAME,
         "scratch directory shared between sessions, empty for none",
@@ -1044,8 +1078,9 @@ def load_settings(env: Mapping[str, str], config_file: str) -> Settings:
     file its setting does not take, also where the environment wins: it
     is as wrong at the next launch, and what the environment loosens is
     told against it, see loosened. And so does a setting the environment
-    is not to say, see Setting.environment, and the terminal of the
-    dashboard without an address of HTTPS to show it at."""
+    is not to say, see Setting.environment, the terminal of the dashboard
+    without an address of HTTPS to show it at, and the sessions it starts
+    without their terminal."""
     file_values = _read_config_file(config_file)
     defaults = Settings()
     known = {setting.variable for setting in SETTINGS} | SESSION_SAID
@@ -1084,7 +1119,23 @@ def load_settings(env: Mapping[str, str], config_file: str) -> Settings:
             f"{config_file}: {variable('dashboard_terminal')}=1 needs an https"
             f" address in {variable('dashboard_url')}"
         )
+    if settings.dashboard_start and not settings.dashboard_terminal:
+        # Asked for with the key to the terminals, and shown in one
+        raise Fatal(
+            f"{config_file}: {variable('dashboard_start')}=1 needs"
+            f" {variable('dashboard_terminal')}=1"
+        )
     return settings
+
+
+def _default_said(setting: Setting) -> str:
+    """The default of a setting as the config file would say it."""
+    default = getattr(Settings(), setting.field)
+    if isinstance(default, bool):
+        return str(int(default))
+    if isinstance(default, enum.Enum):
+        return str(default.value)
+    return ":".join(default) if isinstance(default, tuple) else str(default)
 
 
 def loosened(env: Mapping[str, str], config_file: str) -> list[str]:
@@ -1102,7 +1153,6 @@ def loosened(env: Mapping[str, str], config_file: str) -> list[str]:
     file says, and a session writes that file. Of values load_settings has
     read: one it refuses never gets here."""
     file_values = _read_config_file(config_file)
-    defaults = Settings()
     lines = []
     for setting in SETTINGS:
         loosens = setting.loosens
@@ -1111,9 +1161,7 @@ def loosened(env: Mapping[str, str], config_file: str) -> list[str]:
         said, kept = _said(setting, env), _said(setting, file_values)
         of = f"of {config_file}"
         if kept is None and loosens.by_default:
-            default = getattr(defaults, setting.field)
-            kept = ":".join(default) if setting.kind is Kind.LIST else str(default)
-            of = "by default"
+            kept, of = _default_said(setting), "by default"
         if said and kept is not None and loosens.when(said, kept):
             lines.append(
                 f"{setting.variable}={said} of the environment {loosens.says}"
@@ -1121,6 +1169,33 @@ def loosened(env: Mapping[str, str], config_file: str) -> list[str]:
                 " not yours"
             )
     return lines
+
+
+def tightened(env: Mapping[str, str], config_file: str) -> dict[str, str]:
+    """What the environment holds a session to that the user's config
+    file does not, or its default where the file says nothing: each such
+    variable with its value. A restriction it sets, the filter on or a
+    lower limit, a shorter list of what a session is given, and what it
+    hides and protects besides the file, which add up. The other way
+    round from loosened: what is said there is not here, a list that
+    names both more and less than another among it. Of values
+    load_settings has read, as there."""
+    file_values = _read_config_file(config_file)
+    found = {}
+    for setting in SETTINGS:
+        said, in_file = _said(setting, env), _said(setting, file_values)
+        if said is None:
+            continue
+        if setting.kind is Kind.MERGED:
+            found[setting.variable] = said
+        loosens = setting.loosens
+        if loosens is None:
+            continue
+        kept = _default_said(setting) if in_file is None else in_file
+        told = in_file is not None or loosens.by_default
+        if loosens.when(kept, said) and not (told and loosens.when(said, kept)):
+            found[setting.variable] = said
+    return found
 
 
 def moved(env: Mapping[str, str], host: Host) -> list[str]:

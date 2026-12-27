@@ -58,6 +58,11 @@ export interface Host {
   egress_proxy: string;
   state_dir: string;
   version: string;
+  /**
+   * Whether a session can be started from here: off where the user has not
+   * turned that on, down where no --dashboard runs on the host to do it.
+   */
+  starts: "off" | "down" | "up";
 }
 
 /** What the runs of the last day come to, of those whose figures were made. */
@@ -183,6 +188,8 @@ export interface Started {
   servers: string[];
   /** Where the model's API is besides Anthropic's. */
   model_hosts: string[];
+  /** The settings its environment held it to that the config file does not, NAME=value each. */
+  tightened: string[];
   network: "open" | "filtered" | "filtered, asks";
   /** The limits said for people, memory 4g, processes 512, all CPUs. */
   limits: string;
@@ -271,8 +278,13 @@ export interface Run {
   figures: ListedFigures | null;
   /** Null unless the live feed saw it running. */
   live: Live | null;
-  /** Whether its terminal can be shown, see terminal/page.js. */
-  terminal: boolean;
+  /** The process id of its launcher, where that shows its terminal. */
+  terminal: number | null;
+}
+
+/** POST /sessions: the process id of the launcher of the session started. */
+export interface StartAnswer {
+  launcher: number;
 }
 
 /** The keys the page of a terminal has a button for, as tmux names them. */
@@ -292,6 +304,16 @@ export type TerminalTold =
   | { screen: string; size: [number, number] }
   | { out: string }
   | { over: string };
+
+/** What a terminal is of, as its page says it. */
+export interface TerminalWork {
+  /** The name of its project. */
+  project: string;
+  title: string;
+  /** Its page in the dashboard, and what that is a page of. */
+  href: string;
+  place: "session" | "project";
+}
 
 /** How the page of a terminal is connected to it. */
 export type TerminalState =

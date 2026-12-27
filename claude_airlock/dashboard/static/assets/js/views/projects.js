@@ -12,6 +12,7 @@ import * as store from "../store.js";
 import { RankedBars } from "../components/chart.js";
 import { listCount, pagedTable } from "../components/paged.js";
 import { FilterInput, holdsAll, parseQuery, useFilter } from "../components/search.js";
+import { StartButton, startSession } from "../components/starting.js";
 import { dataTable } from "../components/table.js";
 import {
   Box,
@@ -199,6 +200,7 @@ export function ProjectHeader({ project, current }) {
       title: project.name,
       status: project.running ? h(Status, { name: "running" }) : null,
       meta: h("span", { class: "head__path" }, project.path),
+      actions: h(StartButton, { onStart: () => startSession(project) }),
     }),
     h(ProjectNav, { slug: project.slug, current }),
   ];

@@ -16,10 +16,11 @@ from __future__ import annotations
 import dataclasses
 import math
 import time
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from ..errors import Fatal
 from ..events import Event, Kind, Who, flat
 from ..notice import warn
 from ..sandbox.mounts.extra_dirs import ExtraDir
@@ -100,6 +101,9 @@ class Start:
     # model's API is besides Anthropic's (see ModelPlaces of model_api.py).
     # As they were before docker run, a session can write them later
     model_hosts: tuple[str, ...] = ()
+    # The settings its environment held it to that the config file does
+    # not, NAME=value each, see tightened of settings.py
+    tightened: tuple[str, ...] = ()
 
     @classmethod
     def of(
@@ -198,6 +202,12 @@ class Start:
         besides Anthropic's, see model_hosts."""
         return dataclasses.replace(self, model_hosts=tuple(hosts))
 
+    def with_tightened(self, said: Mapping[str, str]) -> Start:
+        """This start, of a session its environment held to those
+        settings, each by its variable, see tightened of settings.py."""
+        settings = tuple(f"{name}={value}" for name, value in said.items())
+        return dataclasses.replace(self, tightened=settings)
+
     def fields(self) -> dict[str, object]:
         """The start as the values of its event."""
         said = dataclasses.asdict(self)
@@ -252,6 +262,24 @@ def note_start(host: Host, session: str, start: Start) -> Event:
     said = {"did": STARTED, **dataclasses.asdict(start)}
     start_record(host).add(host.project_dir, session, **said)
     return _shown({**said, "t": time.time(), "session": session})
+
+
+def tightened_before(host: Host) -> dict[str, str]:
+    """The settings the environment of this project's latest session held
+    it to, each by its variable, see Start.tightened: none of a project
+    none is noted of. Fatal where that was too long to be noted, one
+    started without them would be held to less, and nothing would say
+    so."""
+    notes = start_record(host).read(host.project_dir, 0.0, math.inf)
+    starts = [note for note in notes if note.get("did") == STARTED]
+    latest: dict = starts[-1] if starts else {}
+    if "tightened" in _texts(latest, LEFT_OUT):
+        raise Fatal(
+            "the settings the environment of its last session held it to were"
+            " too long to be noted"
+        )
+    said = (text.partition("=") for text in Start.from_note(latest).tightened)
+    return {name: value for name, _, value in said}
 
 
 def note_end(

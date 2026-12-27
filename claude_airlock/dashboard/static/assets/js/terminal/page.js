@@ -1,6 +1,7 @@
 // The page of a running session's terminal: what it shows as it shows it,
 // under a bar that says whose it is (head.js), over the keys and the box to
-// write in (dock.js).
+// write in (dock.js). That of a session just started from the dashboard is
+// shown from its first line on, before docker has the session.
 
 import { h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -8,6 +9,8 @@ import { api, isAbort, Locked } from "../api.js";
 import { cx, keep, kept } from "../dom.js";
 import { Scanner } from "../components/ui.js";
 import { Icon } from "../icons.js";
+import { link, startedIn } from "../router.js";
+import { runName } from "../views/parts.js";
 import { Connection, MOST_TYPED } from "./connection.js";
 import { Composer, KeyBar, keepFocus, Outcome, Told } from "./dock.js";
 import { Head, STATES } from "./head.js";
@@ -15,7 +18,7 @@ import { uncovered } from "./keyboard.js";
 import { bytesOf, Screen } from "./screen.js";
 
 /** @import { TargetedClipboardEvent } from "preact" */
-/** @import { Run, TerminalAsked, TerminalState, TerminalTold } from "../types" */
+/** @import { Run, TerminalAsked, TerminalState, TerminalTold, TerminalWork } from "../types" */
 
 // Where a browser keeps that its reader has the session's window left as
 // large as it is, see fit
@@ -23,18 +26,50 @@ const UNFITTED_KEY = "airlock-terminal-unfitted";
 // How long the page waits for its window to keep still before it measures
 // the room for the terminal again
 const STILL_MS = 250;
+// How often the run of a session just started is looked for, and how many
+// times: its image can have to be built first
+const LOOK_MS = 3000;
+const MOST_LOOKS = 600;
+// Why the terminal of a run is not asked for
+const NONE = "this session has no terminal to show: it is over, or runs outside tmux";
+
+/**
+ * A run as the page of its terminal says it
+ * @param {Run} run
+ * @returns {TerminalWork}
+ */
+const workOf = (run) => ({
+  project: run.project.name,
+  title: runName(run),
+  href: `/${link.run(run.id)}`,
+  place: "session",
+});
+
+/**
+ * A session just started, as the page of its terminal says it until its
+ * run is found: its project by the name its records have, less what tells
+ * two of a name apart
+ * @param {string} slug
+ * @returns {TerminalWork}
+ */
+export const startedWork = (slug) => ({
+  project: slug.replace(/-[0-9a-f]{8}$/, ""),
+  title: "new session",
+  href: `/${link.project(slug)}`,
+  place: "project",
+});
 
 /**
  * What the page says in place of a terminal it has nothing of: that it is
  * on its way, or why it is not
- * @param {{ state: TerminalState, run: Run | null }} props
+ * @param {{ state: TerminalState, work: TerminalWork | null }} props
  */
-function Blank({ state, run }) {
+function Blank({ state, work }) {
   return h(
     "div",
     { class: "tty__blank" },
     "why" in state
-      ? h(Outcome, { state, run })
+      ? h(Outcome, { state, work })
       : // Said by the mark in the head
         h(
           "p",
@@ -46,10 +81,10 @@ function Blank({ state, run }) {
 }
 
 /**
- * The terminal of a run, as it is read from the launcher of the session
- * @param {{ run: Run }} props
+ * The terminal of a session, as it is read from its launcher
+ * @param {{ launcher: number, work: TerminalWork }} props
  */
-function LiveTerminal({ run }) {
+function LiveTerminal({ launcher, work }) {
   const box = useRef(/** @type {HTMLDivElement | null} */ (null));
   const screen = useRef(/** @type {Screen | null} */ (null));
   const connection = useRef(/** @type {Connection | null} */ (null));
@@ -99,7 +134,7 @@ function LiveTerminal({ run }) {
         await drawn.draw(bytesOf(told.screen), told.size);
       } else if ("out" in told) await drawn.write(bytesOf(told.out));
     };
-    const live = new Connection(run.container, take, setState);
+    const live = new Connection(launcher, take, setState);
     screen.current = drawn;
     connection.current = live;
     live.open();
@@ -111,7 +146,7 @@ function LiveTerminal({ run }) {
       live.close();
       drawn.close();
     };
-  }, [run.container]);
+  }, [launcher]);
 
   // The room for the terminal, by the box as it is without the tablet's
   // keyboard: that covers it, and does not make it another size
@@ -162,7 +197,7 @@ function LiveTerminal({ run }) {
   };
 
   return [
-    h(Head, { run, state, size, fitted, onFit: toggleFit }),
+    h(Head, { work, state, size, fitted, onFit: toggleFit }),
     h(
       "main",
       { class: cx("tty__pane", !ready && !over && "tty__pane--stale"), "aria-label": "Terminal" },
@@ -171,7 +206,7 @@ function LiveTerminal({ run }) {
         { class: "tty__room" },
         h("div", { class: "tty__screen", ref: box, onPasteCapture: pasted }),
       ),
-      size ? null : h(Blank, { state, run }),
+      size ? null : h(Blank, { state, work }),
       away
         ? h(
             "button",
@@ -189,7 +224,7 @@ function LiveTerminal({ run }) {
     h(
       "footer",
       { class: "dock" },
-      size ? h(Outcome, { state, run }) : null,
+      size ? h(Outcome, { state, work }) : null,
       notice ? h(Told, { tone: "critical", glyph: "×", text: notice }) : null,
       over ? null : h(KeyBar, { ready, ask }),
       // What was written and not sent stays, for the reader to copy
@@ -198,19 +233,25 @@ function LiveTerminal({ run }) {
   ];
 }
 
+/** @param {TerminalWork} work */
+const sayTitle = (work) => {
+  document.title = `${work.project}: terminal - airlock`;
+};
+
 /**
- * The page, for the run named in its address
+ * The terminal of a run, once it is read which
  * @param {{ id: string }} props
  */
-export function TerminalPage({ id }) {
+function RunTerminal({ id }) {
   const [run, setRun] = useState(/** @type {Run | null} */ (null));
   const [why, setWhy] = useState("");
   useEffect(() => {
     const reading = new AbortController();
     api.run(id, reading.signal).then(
       ({ run: found }) => {
-        document.title = `${found.project.name}: terminal - airlock`;
+        sayTitle(workOf(found));
         setRun(found);
+        if (found.terminal === null) setWhy(NONE);
       },
       (problem) => {
         if (problem instanceof Locked) location.replace("/#/locked");
@@ -219,12 +260,63 @@ export function TerminalPage({ id }) {
     );
     return () => reading.abort();
   }, [id]);
-  if (run) return h(LiveTerminal, { run });
+  const work = run && workOf(run);
+  if (work && run.terminal !== null) return h(LiveTerminal, { launcher: run.terminal, work });
   const state = /** @type {TerminalState} */ (
     why ? { name: "refused", why } : { name: "connecting" }
   );
   return [
-    h(Head, { run, state }),
-    h("main", { class: "tty__pane", "aria-label": "Terminal" }, h(Blank, { state, run })),
+    h(Head, { work, state }),
+    h("main", { class: "tty__pane", "aria-label": "Terminal" }, h(Blank, { state, work })),
   ];
+}
+
+/**
+ * The terminal of a session just started. Its run is looked for
+ * meanwhile, and once there is one the page is that of its terminal, by
+ * its address too.
+ * @param {{ slug: string, launcher: number }} props
+ */
+function StartedTerminal({ slug, launcher }) {
+  const [work, setWork] = useState(() => startedWork(slug));
+  useEffect(() => sayTitle(work), [work]);
+  useEffect(() => {
+    const looking = new AbortController();
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let next;
+    /** @param {number} left */
+    const look = async (left) => {
+      try {
+        const { runs } = await api.runs({ slug }, looking.signal);
+        const run = runs.find((one) => one.terminal === launcher);
+        if (run) {
+          history.replaceState(null, "", link.terminal(run.id));
+          setWork(workOf(run));
+          return;
+        }
+      } catch (problem) {
+        if (isAbort(problem)) return;
+        if (problem instanceof Locked) {
+          location.replace("/#/locked");
+          return;
+        }
+      }
+      if (left) next = setTimeout(look, LOOK_MS, left - 1);
+    };
+    look(MOST_LOOKS);
+    return () => {
+      looking.abort();
+      clearTimeout(next);
+    };
+  }, [slug, launcher]);
+  return h(LiveTerminal, { launcher, work });
+}
+
+/**
+ * The page, for the run named in its address, or the session just started
+ * @param {{ id: string }} props
+ */
+export function TerminalPage({ id }) {
+  const started = startedIn(id);
+  return started ? h(StartedTerminal, { key: id, ...started }) : h(RunTerminal, { key: id, id });
 }

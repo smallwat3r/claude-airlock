@@ -14,9 +14,7 @@ from claude_airlock.sandbox.runtime import session_runtime
 from claude_airlock.settings import detect_host, load_settings
 
 host = detect_host(os.environ)
-runtime = session_runtime(
-    load_settings(os.environ, os.path.join(host.user_conf, "config"))
-)
+runtime = session_runtime(load_settings(os.environ, host.config_file))
 if runtime.JOINABLE:
     print("watcher")
 elif runtime.monitored(host.state.pod_init_config):

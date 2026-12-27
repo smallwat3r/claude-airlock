@@ -12,7 +12,7 @@ from fastapi.responses import Response, StreamingResponse
 from starlette.background import BackgroundTask
 
 from ....remote import wire
-from ..dependencies import Segment, ServedDep, types
+from ..dependencies import LauncherId, Segment, ServedDep, body_of, types
 from ..terminals import NoTerminal, View
 
 router = APIRouter(prefix="/terminals", dependencies=[Depends(types)])
@@ -25,10 +25,10 @@ async def _lines(view: View) -> AsyncIterator[bytes]:
         yield line
 
 
-@router.get("/{session}")
-async def shown(session: Segment, held: ServedDep) -> Response:
+@router.get("/{launcher}")
+async def shown(launcher: LauncherId, held: ServedDep) -> Response:
     try:
-        view = await held.terminals.show(session)
+        view = await held.terminals.show(launcher)
     except NoTerminal as problem:
         raise HTTPException(404, str(problem)) from None
     return StreamingResponse(
@@ -39,26 +39,18 @@ async def shown(session: Segment, held: ServedDep) -> Response:
     )
 
 
-@router.post("/{session}/{view}", status_code=204)
+@router.post("/{launcher}/{view}", status_code=204)
 async def asked(
-    session: Segment, view: Segment, request: Request, held: ServedDep
+    launcher: LauncherId, view: Segment, request: Request, held: ServedDep
 ) -> Response:
-    """Do one thing the page asks of the terminal it shows. Of JSON
-    alone: a page of another site cannot send that without being asked
-    about first, which is refused."""
-    if request.headers.get("content-type") != "application/json":
-        raise HTTPException(415, "only JSON is taken")
-    body = bytearray()
-    async for part in request.stream():
-        body += part
-        if len(body) > wire.MOST_ASKED:
-            raise HTTPException(413, "too much to type at once")
+    """Do one thing the page asks of the terminal it shows."""
+    body = await body_of(request, wire.MOST_ASKED)
     try:
-        wanted = wire.asked(bytes(body))
+        wanted = wire.asked(body)
     except ValueError:
         raise HTTPException(400, "nothing the terminal can be asked for") from None
     try:
-        await held.terminals.shown(session, view).ask(wanted)
+        await held.terminals.shown(launcher, view).ask(wanted)
     except NoTerminal as problem:
         raise HTTPException(410, str(problem)) from None
     return Response(status_code=204)

@@ -21,13 +21,12 @@ from pathlib import Path
 import pytest
 from harness import LauncherTest
 
-from claude_airlock.recording.unix_socket import sockets_of
+from claude_airlock.recording.unix_socket import launcher_socket, launcher_sockets
 from claude_airlock.remote import door, wire
 from claude_airlock.remote.wire import Fitted, Key, Pasted, Pressed, Size, Typed
 from claude_airlock.settings import Settings
 from claude_airlock.tmux import Pane
 
-SESSION = "claude-proj"
 PATIENCE = 20.0
 # As a client in control mode, shows a terminal of 10 by 2 and writes to
 # it what is typed. What is typed makes it do as tmux does for a client
@@ -121,7 +120,7 @@ class FakeDoorTest(LauncherTest):
         monkeypatch.setenv("FAKE_TMUX_LOG", str(self.log))
         monkeypatch.setattr(door, "ENTER_AFTER", 0.0)
         pane = Pane(str(self.work / "tmux.sock"), "proj", "%0")
-        self.door = door.TerminalDoor(self.host, SESSION, door.Tmux(str(fake), pane))
+        self.door = door.TerminalDoor(self.host, door.Tmux(str(fake), pane))
         self.cleanup.callback(self.door.close)
 
     def page(self) -> Page:
@@ -252,17 +251,20 @@ class ViewTest(FakeDoorTest):
 
 
 class DoorTest(FakeDoorTest):
-    def test_the_users_alone_and_gone_with_the_session(self):
+    def test_the_users_alone_and_gone_with_the_launcher(self):
         path = self.door.path
+        directory = self.host.state.terminals_dir
+        # Where the dashboard looks for that of this launcher
+        assert path == launcher_socket(directory, os.getpid())
         assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
-        assert stat.S_IMODE(os.stat(self.host.state.terminals_dir).st_mode) == 0o700
-        assert sockets_of(self.host.state.terminals_dir, SESSION) == [path]
+        assert stat.S_IMODE(os.stat(directory).st_mode) == 0o700
+        assert launcher_sockets(directory) == [path]
         page = self.shown()
         self.door.close()
-        assert sockets_of(self.host.state.terminals_dir, SESSION) == []
-        # What the launcher says last is still to be read
-        page.ask(Typed("last"))
-        page.until(lambda: page.shown.endswith(b"last"))
+        assert launcher_sockets(directory) == []
+        # Which the page is told, before the launcher is gone too
+        assert page.over() == door.OVER
+        assert page.told() == {}
 
     def test_one_page_too_many_is_told_so_until_another_is_closed(self):
         pages = [self.shown() for _ in range(door.MOST_VIEWS)]
@@ -275,7 +277,7 @@ class DoorTest(FakeDoorTest):
 
 
 class TerminalDoorTest(LauncherTest):
-    """When a session has a door, by its settings and where it runs."""
+    """When a launcher has a door, by its settings and where it runs."""
 
     ON = Settings(dashboard_terminal=True)
 
@@ -287,10 +289,10 @@ class TerminalDoorTest(LauncherTest):
         self.env = {"TMUX": f"{server},1,0", "TMUX_PANE": "%0"}
 
     def listening(self) -> list[str]:
-        return sockets_of(self.host.state.terminals_dir, SESSION)
+        return launcher_sockets(self.host.state.terminals_dir)
 
     def test_in_a_tmux_of_the_launchers_it_has_one_for_as_long_as_it_runs(self):
-        with door.terminal_door(self.ON, self.host, SESSION, self.env, "linux"):
+        with door.terminal_door(self.ON, self.host, self.env, "linux"):
             assert len(self.listening()) == 1
         assert self.listening() == []
 
@@ -310,7 +312,7 @@ class TerminalDoorTest(LauncherTest):
         capsys: pytest.CaptureFixture[str],
     ):
         env = self.env if env is None else env
-        with door.terminal_door(settings, self.host, SESSION, env, "linux"):
+        with door.terminal_door(settings, self.host, env, "linux"):
             assert self.listening() == []
         assert capsys.readouterr().err == ""
 
@@ -328,7 +330,7 @@ class TerminalDoorTest(LauncherTest):
     ):
         if not there:
             monkeypatch.setattr(door, "found", lambda name: None)
-        with door.terminal_door(self.ON, self.host, SESSION, self.env, platform):
+        with door.terminal_door(self.ON, self.host, self.env, platform):
             assert self.listening() == []
         assert why in capsys.readouterr().err
 
@@ -361,7 +363,7 @@ class RealTmuxTest(LauncherTest):
             *("--", sys.executable, "-I", "-c", SAYS),
         )
         real = door.Tmux(self.program, Pane(self.server, "proj", "%0"))
-        opened = door.TerminalDoor(self.host, SESSION, real)
+        opened = door.TerminalDoor(self.host, real)
         self.page = Page(opened.path)
         self.page.told()
         try:

@@ -11,9 +11,10 @@ So the most the other end can do is what the user can at the session's
 own terminal: prompt Claude, run a command in the sandbox, answer what is
 asked, end the session.
 
-The door takes connections while its session runs. A view it has goes on
-to the end of the launcher, for what the launcher says last to be read
-and its window closed."""
+The door is the launcher's, and takes connections from before its session
+is made, for what the launcher says as it starts one to be read, to the
+end of the launcher, for what it says last to be, and its window
+closed."""
 
 from __future__ import annotations
 
@@ -282,27 +283,41 @@ class View:
 
 
 class TerminalDoor:
-    """The socket the dashboard connects to for the terminal of a session,
-    see the module. Raises OSError when it cannot be listened on."""
+    """The socket the dashboard connects to for the terminal of a
+    launcher, see the module. Raises OSError when it cannot be listened
+    on."""
 
-    def __init__(self, host: Host, session: str, tmux: Tmux) -> None:
+    def __init__(self, host: Host, tmux: Tmux) -> None:
         self._tmux = tmux
         self._free = threading.BoundedSemaphore(MOST_VIEWS)
         self._listener = PrivateSocket(
-            host.state.terminals_dir, session, socket.SOCK_STREAM, MOST_VIEWS
+            host.state.terminals_dir, None, socket.SOCK_STREAM, MOST_VIEWS
         )
         self.path = self._listener.path
+        # The connection of each page that is shown it, by its thread
+        self._shown: dict[threading.Thread, socket.socket] = {}
         threading.Thread(target=self._serve, daemon=True).start()
 
     def close(self) -> None:
-        """Take no more connections. Those it has go on, see the
-        module."""
+        """Take no more connections, and have the pages told that it is
+        over: with the launcher gone they could not tell that from a
+        connection that broke."""
         self._listener.close()
+        shown = list(self._shown.items())
+        for _, page in shown:
+            # As if the page had gone, but for the end that it still reads
+            with contextlib.suppress(OSError):
+                page.shutdown(socket.SHUT_RD)
+        until = time.monotonic() + LEAVE_SECONDS
+        for view, _ in shown:
+            view.join(max(0.0, until - time.monotonic()))
 
     def _serve(self) -> None:
         while (page := self._listener.accept()) is not None:
             if self._free.acquire(blocking=False):
-                threading.Thread(target=self._show, args=(page,), daemon=True).start()
+                view = threading.Thread(target=self._show, args=(page,), daemon=True)
+                self._shown[view] = page
+                view.start()
                 continue
             with page, contextlib.suppress(OSError):
                 page.sendall(wire.over(TOO_MANY))
@@ -312,6 +327,7 @@ class TerminalDoor:
             with page:
                 View(self._tmux, page).serve()
         finally:
+            self._shown.pop(threading.current_thread(), None)
             self._free.release()
 
 
@@ -319,15 +335,15 @@ class TerminalDoor:
 def terminal_door(
     settings: Settings,
     host: Host,
-    session: str,
     env: Mapping[str, str],
     platform: str = sys.platform,
 ) -> Iterator[None]:
-    """For as long as a session runs, its terminal to be had from the
-    dashboard, with CLAUDE_AIRLOCK_DASHBOARD_TERMINAL and in a tmux of the
-    launcher's (see own_pane). Not on macOS, where Docker Desktop runs the
-    dashboard in a machine that no socket of the host is mounted in. The
-    session runs without where it cannot be, which is said."""
+    """For as long as the block lasts, the launcher's terminal to be had
+    from the dashboard, with CLAUDE_AIRLOCK_DASHBOARD_TERMINAL and in a
+    tmux of the launcher's (see own_pane). Not on macOS, where Docker
+    Desktop runs the dashboard in a machine that no socket of the host is
+    mounted in. The session runs without where it cannot be, which is
+    said."""
     pane = own_pane(host, env) if settings.dashboard_terminal else None
     if pane is None:
         yield
@@ -341,7 +357,7 @@ def terminal_door(
         warn(f"{without}: tmux is not on PATH")
     else:
         try:
-            door = TerminalDoor(host, session, Tmux(program, pane))
+            door = TerminalDoor(host, Tmux(program, pane))
         except OSError as problem:
             warn(f"{without}, the launcher cannot listen for it: {problem}")
     try:

@@ -5,7 +5,8 @@ own.
 
 The launcher asked for the session becomes the tmux that starts it, and
 tmux runs the launcher again in its one window, which runs the session
-as any launcher does. Each session has a tmux server of its own: the
+as any launcher does. Given --detach it starts that tmux and ends, no
+terminal attached to it. Each session has a tmux server of its own: the
 server's environment is the one of the launcher that started it, whole,
 which a server shared by several sessions would give each new one in
 place of its own, its settings among it.
@@ -111,6 +112,8 @@ TMUX_SECONDS = 10.0
 ANSWER_SECONDS = 1.0
 # What --attach takes for the sessions to be listed, not attached to
 LIST = "--list"
+# What has the launcher start a session and leave it, see start_detached
+DETACH = "--detach"
 # What --attach says when no session runs in tmux
 NONE_HELD = f"no session runs in tmux, {variable('tmux')}=1 starts one there"
 # What tmux is asked of a session, its path last: that is the one value
@@ -310,19 +313,15 @@ def _as_written(arg: str) -> str:
     return arg
 
 
-def _launcher_command(argv: Sequence[str]) -> list[str]:
-    """The launcher as it was started, to run again: the same Python,
-    isolated, with the same -X options, and the same arguments, written
-    for tmux to pass them on as they are (see _as_written). Always more
-    than one argument, which tmux runs without a shell, and in which it
-    reads no format."""
+def launcher_command(argv: Sequence[str]) -> list[str]:
+    """The launcher as it was started, to run again, given arguments: the
+    same Python, isolated, with the same -X options."""
     options = [
         f"-X{name}" if value is True else f"-X{name}={value}"
         for name, value in sys._xoptions.items()
     ]
     script = os.path.abspath(sys.argv[0])
-    command = [sys.executable, "-I", *options, script, *argv]
-    return [_as_written(arg) for arg in command]
+    return [sys.executable, "-I", *options, script, *argv]
 
 
 def _as_pattern(path: str) -> str:
@@ -345,6 +344,40 @@ def _started(config: str | None, action: Action) -> list[str]:
     if config is not None:
         told += ["source-file", _as_pattern(config), COMMAND_END]
     return told
+
+
+@dataclass(frozen=True)
+class _New:
+    """A session to be started in a tmux of its own: its name, and the
+    tmux that starts it with its arguments."""
+
+    name: str
+    tmux: str
+    args: list[str]
+
+
+def _new(
+    host: Host,
+    action: Action,
+    argv: Sequence[str],
+    own: OwnFiles,
+    why: str,
+    *options: str,
+) -> _New:
+    """A new session in a tmux of its own, whose window runs the launcher
+    again, given the same arguments (argv), with options of new-session.
+    The command of the window is written for tmux to pass it on as it is
+    (see _as_written). It is always more than one argument, which tmux
+    runs without a shell, and in which it reads no format. Fatal without
+    tmux, which says why it is run."""
+    tmux = _tmux(why)
+    config = _config(host, own)
+    directory = _tmux_dir(host)
+    name = _free_name(directory, _session_name(host, os.environ))
+    window = [_as_written(arg) for arg in launcher_command(argv)]
+    made = ["new-session", *options, "-s", name, "--", *window]
+    args = ["-S", os.path.join(directory, name), "-f", NO_CONFIG]
+    return _New(name, tmux, [*args, *_started(config, action), *made])
 
 
 def run_in_tmux(
@@ -378,15 +411,58 @@ def run_in_tmux(
             " reach it"
         )
         return
-    tmux = _tmux(f"{variable('tmux')}=1 runs a session in it: install it, or set 0")
-    config = _config(host, own)
-    directory = _tmux_dir(host)
-    name = _free_name(directory, _session_name(host, env))
-    socket_path = os.path.join(directory, name)
-    made = ["new-session", "-s", name, "--", *_launcher_command(argv)]
-    _become(
-        tmux, ["-S", socket_path, "-f", NO_CONFIG, *_started(config, action), *made]
+    why = f"{variable('tmux')}=1 runs a session in it: install it, or set 0"
+    new = _new(host, action, argv, own, why)
+    _become(new.tmux, new.args)
+
+
+def detached_already(host: Host, env: Mapping[str, str]) -> bool:
+    """Whether the launcher is the one a launcher given --detach had tmux
+    run, with the same arguments: the command of a window of the
+    launcher's tmux. One typed at a shell in such a tmux is not."""
+    return _in_own_tmux(host, env) and window_command(env)
+
+
+def refuse_detached(action: Action, claude_args: list[str]) -> None:
+    """Fatal for --detach with what is no session to come back to."""
+    if action not in SESSIONS or _done_at_once(action, claude_args):
+        raise Fatal(
+            f"{DETACH} starts a session to come back to: not with claude -p or"
+            " another command that is done at once, nor with an option that runs"
+            " no session"
+        )
+
+
+def start_detached(
+    host: Host, action: Action, argv: Sequence[str], own: OwnFiles
+) -> int:
+    """Start the session of this launch in a tmux of its own and leave it
+    there (--detach), as run_in_tmux does but for the terminal it does
+    without: whatever CLAUDE_AIRLOCK_TMUX says, it was asked for. Its
+    name goes to the output, alone, for a script to attach to. Fatal when
+    tmux does not start it."""
+    new = _new(host, action, argv, own, f"{DETACH} runs a session in it", "-d")
+    try:
+        done = subprocess.run(
+            [new.tmux, *new.args],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            env=outside_tmux(os.environ),
+            timeout=TMUX_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as problem:
+        raise Fatal(f"tmux did not start the session: {problem}") from None
+    if done.returncode != 0:
+        raise Fatal(f"tmux did not start the session: {flat(done.stderr.strip())}")
+    said(sys.stdout, f"{new.name}\n")
+    said(
+        sys.stderr,
+        f"{NAME}: the session runs in tmux, {NAME} --attach {new.name} shows it\n",
     )
+    return 0
 
 
 def _done_at_once(action: Action, args: list[str]) -> bool:
@@ -405,17 +481,14 @@ def _done_at_once(action: Action, args: list[str]) -> bool:
     return action is Action.RUN and not has_a_conversation(args)
 
 
-def _session_at(tmux: str, socket_path: str) -> Held | None:
-    """The session of a socket, as its server says it, none for one that
-    does not answer or has no session of the socket's name."""
-    name = os.path.basename(socket_path)
+def _answered(tmux: str, socket_path: str, *asked: str) -> str | None:
+    """What the server of a socket answers a command, none when it does
+    not. As UTF-8 whatever the locale says: tmux writes what is not
+    printable ASCII as _ to a client it does not take for UTF-8, a tab
+    between two fields among it."""
     try:
-        # As UTF-8 whatever the locale says: tmux writes what is not
-        # printable ASCII as _ to a client it does not take for UTF-8, the
-        # tabs between the fields among it
-        listed = subprocess.run(
-            [tmux, "-u", "-S", socket_path, "-f", NO_CONFIG, "list-sessions"]
-            + ["-F", SAID_OF_A_SESSION],
+        done = subprocess.run(
+            [tmux, "-u", "-S", socket_path, "-f", NO_CONFIG, *asked],
             capture_output=True,
             text=True,
             errors="replace",
@@ -424,9 +497,15 @@ def _session_at(tmux: str, socket_path: str) -> Held | None:
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
-    if listed.returncode != 0:
-        return None
-    for line in listed.stdout.splitlines():
+    return done.stdout if done.returncode == 0 else None
+
+
+def _session_at(tmux: str, socket_path: str) -> Held | None:
+    """The session of a socket, as its server says it, none for one that
+    does not answer or has no session of the socket's name."""
+    name = os.path.basename(socket_path)
+    listed = _answered(tmux, socket_path, "list-sessions", "-F", SAID_OF_A_SESSION)
+    for line in (listed or "").splitlines():
         fields = line.split("\t", 3)
         if len(fields) != 4 or fields[0] != name:
             continue
@@ -467,6 +546,30 @@ def held_sessions(host: Host, tmux: str) -> list[Held]:
         if session is not None:
             held.append(session)
     return held
+
+
+def launcher_in(host: Host, name: str) -> int | None:
+    """The process id of the launcher that runs in the session of a name,
+    in a tmux of the launcher's: that of what its first pane runs. None
+    when tmux does not say."""
+    tmux = found(TMUX)
+    if tmux is None:
+        return None
+    path = os.path.join(host.state.tmux_dir, name)
+    panes = ("list-panes", "-s", "-t", f"={name}", "-F", "#{pane_pid}")
+    first = (_answered(tmux, path, *panes) or "").partition("\n")[0]
+    return int(first) if first.isascii() and first.isdigit() else None
+
+
+def held_count(host: Host) -> int:
+    """How many sessions run in a tmux of the launcher's, by the servers
+    that answer."""
+    try:
+        with os.scandir(host.state.tmux_dir) as entries:
+            sockets = [entry.path for entry in entries if not entry.is_file()]
+    except OSError:
+        return 0
+    return sum(_answers(path) for path in sockets)
 
 
 def _let_go_of_left(path: str, status: os.stat_result) -> None:

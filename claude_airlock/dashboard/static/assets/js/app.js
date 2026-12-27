@@ -27,6 +27,7 @@ import * as store from "./store.js";
 import { alertsOn, sayAlert, switchAlerts } from "./components/alerts.js";
 import { Dialog } from "./components/dialog.js";
 import { Palette } from "./components/search.js";
+import { startSession } from "./components/starting.js";
 import { keyOfTab, pressTab, pressTabAt, showInPanel } from "./components/tabs.js";
 import { Toasts } from "./components/toasts.js";
 import { Brand, Keys } from "./components/ui.js";
@@ -42,6 +43,7 @@ import { Runs } from "./views/runs.js";
 /** @import { Connection } from "./api.js" */
 /** @import { Route, RouteName } from "./router.js" */
 /** @import { Command } from "./components/search.js" */
+/** @import { Overlay } from "./store.js" */
 
 const NAV = /** @type {const} */ ([
   ["overview", "overview", link.overview()],
@@ -81,9 +83,6 @@ function chosenTheme() {
 }
 
 const theme = signal(chosenTheme());
-// The overlay open, one at a time
-const overlay = signal(/** @type {"palette" | "help" | null} */ (null));
-
 /** @param {Theme} shown */
 const nextTheme = (shown) => THEMES[(THEMES.indexOf(shown) + 1) % THEMES.length] ?? "auto";
 
@@ -99,13 +98,22 @@ theme.subscribe((shown) => {
   else document.documentElement.dataset.theme = shown;
 });
 
-/** @param {"palette" | "help"} which */
+/** @param {Overlay} which */
 function open(which) {
-  if (!overlay.value) overlay.value = which;
+  if (!store.overlay.value) store.overlay.value = which;
 }
 const close = () => {
-  overlay.value = null;
+  store.overlay.value = null;
 };
+
+/**
+ * The command that starts a session, where one can be
+ * @returns {readonly Command[]}
+ */
+const startCommands = () =>
+  store.runs.peek()?.host.starts === "up"
+    ? [{ title: "start a session in a project", run: () => open("start") }]
+    : [];
 
 /** @type {readonly Command[]} */
 const COMMANDS = [
@@ -613,7 +621,7 @@ function keysOf(main) {
   let leader = 0;
   /** @param {KeyboardEvent} event */
   return (event) => {
-    if (event.defaultPrevented || event.altKey || overlay.value) return;
+    if (event.defaultPrevented || event.altKey || store.overlay.value) return;
     // Ctrl-K and Cmd-K search from anywhere, a field too
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
       event.preventDefault();
@@ -723,7 +731,7 @@ function App() {
     if (locked && at.name !== "locked") goLocked();
   }, [locked, at.name]);
 
-  const shown = overlay.value;
+  const shown = store.overlay.value;
   return [
     h(
       "a",
@@ -747,10 +755,16 @@ function App() {
     h(Toasts, null),
     shown === "palette"
       ? h(Palette, {
-          commands: [...sectionCommands(main.current), ...tabCommands(main.current), ...COMMANDS],
+          commands: [
+            ...sectionCommands(main.current),
+            ...tabCommands(main.current),
+            ...startCommands(),
+            ...COMMANDS,
+          ],
           onClose: close,
         })
       : null,
+    shown === "start" ? h(Palette, { choose: startSession, onClose: close }) : null,
     shown === "help" ? h(Help, null) : null,
   ];
 }

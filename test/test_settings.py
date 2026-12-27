@@ -121,6 +121,49 @@ class SettingsListTest(LauncherTest):
             env = {f"CLAUDE_AIRLOCK_{name}": value for name, value in said.items()}
             assert settings.loosened(env, missing) == []
 
+    def test_what_the_environment_tightens_of_the_config_file_is_told(self):
+        self.write_config(
+            "CLAUDE_AIRLOCK_SSH_AGENT=1",
+            "CLAUDE_AIRLOCK_MEMORY=8g",
+            "CLAUDE_AIRLOCK_RUNTIME=runsc",
+            "CLAUDE_AIRLOCK_SHADOW=*.key",
+        )
+        config = str(self.home / ".config" / "claude-airlock" / "config")
+        held_to = {
+            "CLAUDE_AIRLOCK_NET_FILTER": "1",
+            "CLAUDE_AIRLOCK_SSH_AGENT": "0",
+            "CLAUDE_AIRLOCK_MEMORY": "4g",
+            "CLAUDE_AIRLOCK_CPUS": "2",
+            "CLAUDE_AIRLOCK_ASK": "rm",
+            # None of what is passed by default, and besides what the file
+            # hides
+            "CLAUDE_AIRLOCK_PASS_ENV": "",
+            "CLAUDE_AIRLOCK_SHADOW": "*.pem",
+            "CLAUDE_AIRLOCK_PROTECT": "docs",
+        }
+        loosens = {
+            "CLAUDE_AIRLOCK_DOCKER_SOCKET": "1",
+            "CLAUDE_AIRLOCK_PIDS": "4096",
+            "CLAUDE_AIRLOCK_NET_LOG": "0",
+            "CLAUDE_AIRLOCK_RUNTIME": "runc",
+        }
+        same = {"CLAUDE_AIRLOCK_TELEMETRY": "0", "CLAUDE_AIRLOCK_MODEL": "fable"}
+        env = {**held_to, **loosens, **same}
+        settings.load_settings(env, config)
+        assert settings.tightened(env, config) == held_to
+        # A list that names other than the file's, more and less than it,
+        # and a runtime where the file names none
+        missing = str(self.work / "no-config")
+        for name, said, held in (
+            ("PASS_ENV", "OTHER", False),
+            ("PASS_ENV", "GH_TOKEN", True),
+            ("RUNTIME", "runsc", True),
+            ("KEEP_DAYS", "90", True),
+            ("KEEP_DAYS", "7", False),
+        ):
+            env = {f"CLAUDE_AIRLOCK_{name}": said}
+            assert settings.tightened(env, missing) == (env if held else {})
+
     def test_a_value_of_the_config_file_is_read_whoever_wins(
         self, subtests: pytest.Subtests
     ):
@@ -459,6 +502,17 @@ class DashboardTerminalTest(LauncherTest):
         # Which a directory's .envrc sets
         with pytest.raises(errors.Fatal, match=self.NAME):
             self.read(env={self.NAME: "1"})
+
+    def test_sessions_are_started_from_it_where_that_is_turned_on_too(self):
+        start = "CLAUDE_AIRLOCK_DASHBOARD_START"
+        shown = [f"{self.URL}=https://machine.tailnet.ts.net", f"{self.NAME}=1"]
+        assert self.read(*shown).dashboard_start is False
+        assert self.read(*shown, f"{start}=1").dashboard_start is True
+        # Asked for with the key to the terminals, and shown in one
+        with pytest.raises(errors.Fatal, match=f"{start}=1 needs {self.NAME}=1"):
+            self.read(shown[0], f"{start}=1")
+        with pytest.raises(errors.Fatal, match=start):
+            self.read(*shown, env={start: "1"})
 
 
 class PassedEnvironmentTest(LauncherTest):

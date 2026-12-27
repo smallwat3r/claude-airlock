@@ -147,6 +147,13 @@ export const link = {
   // A page of its own, see terminal/page.js
   /** @param {string} id Of the run */
   terminal: (id) => `/terminal#${encodeURIComponent(id)}`,
+  // The same page for a session just started, which is no run yet: by its
+  // project and the process id of its launcher, see startedIn
+  /**
+   * @param {string} slug
+   * @param {number} launcher
+   */
+  started: (slug, launcher) => `/terminal#${encodeURIComponent(slug)}~${launcher}`,
   /** @param {string} [q] */
   projects: (q) => withQuery("/projects", q),
   /**
@@ -178,6 +185,20 @@ export const link = {
   events: (slug, id, q) => withQuery(conversationPath(slug, id), q, "events"),
   locked: () => "#/locked",
 };
+
+// What names a session just started, see link.started: the id of a run
+// has three parts
+const STARTED = /^([^~]+)~([1-9][0-9]{0,9})$/;
+
+/**
+ * The project and the launcher of the session just started that the page
+ * of a terminal is opened for, null for that of a run
+ * @param {string} id What the address of the page names, decoded
+ */
+export function startedIn(id) {
+  const [, slug, launcher] = STARTED.exec(id) ?? [];
+  return slug && launcher ? { slug, launcher: Number(launcher) } : null;
+}
 
 /**
  * The link to a conversation's page, null for one no page opens by its

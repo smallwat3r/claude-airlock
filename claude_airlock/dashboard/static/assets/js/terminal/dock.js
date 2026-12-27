@@ -10,7 +10,7 @@ import { STATES } from "./head.js";
 
 /** @import { TargetedKeyboardEvent, TargetedPointerEvent } from "preact" */
 /** @import { IconName } from "../icons.js" */
-/** @import { Run, TerminalAsked, TerminalKey, TerminalState } from "../types" */
+/** @import { TerminalAsked, TerminalKey, TerminalState, TerminalWork } from "../types" */
 
 /**
  * A button: its key as tmux names it, what it is called, and what is on
@@ -143,27 +143,25 @@ export function Composer({ text, onText, ready, ask }) {
 
 /**
  * What the reader has to know of what they asked, or of a terminal that
- * is not shown any more, with the way back to its session
- * @param {{ tone: string, glyph: string, text: string, run?: Run | null }} props
+ * is not shown any more, with the way back to what it was of
+ * @param {{ tone: string, glyph: string, text: string, work?: TerminalWork | null }} props
  */
-export function Told({ tone, glyph, text, run = null }) {
+export function Told({ tone, glyph, text, work = null }) {
   return h(
     "p",
     { class: cx("told-line", "st", `st--${tone}`), role: "alert" },
     h("span", { class: "st__glyph", "aria-hidden": "true" }, glyph),
     h("span", { class: "told-line__text" }, text),
-    run
-      ? h("a", { class: "link", href: `/#/runs/${encodeURIComponent(run.id)}` }, "open the session")
-      : null,
+    work ? h("a", { class: "link", href: work.href }, `open the ${work.place}`) : null,
   );
 }
 
 /**
  * Why a terminal is not shown any more, none while it is or will be
- * @param {{ state: TerminalState, run: Run | null }} props
+ * @param {{ state: TerminalState, work: TerminalWork | null }} props
  */
-export function Outcome({ state, run }) {
+export function Outcome({ state, work }) {
   if (!("why" in state)) return null;
   const { tone, glyph } = STATES[state.name];
-  return h(Told, { tone, glyph, text: state.why, run });
+  return h(Told, { tone, glyph, text: state.why, work });
 }

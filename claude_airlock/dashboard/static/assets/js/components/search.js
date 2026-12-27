@@ -5,7 +5,7 @@
 // with its commas (what:"a,b"). The palette (Ctrl-K) looks through every
 // project, session and conversation of the machine at once, from the
 // index the API gives, held in memory: a key pressed asks the server
-// nothing.
+// nothing. It lists the projects alone where one is to be chosen.
 
 import { h } from "preact";
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
@@ -354,6 +354,7 @@ export function highlighted(text, words) {
  * @property {string} sub
  * @property {string} hay What it is found by, in small letters
  * @property {string} [project]
+ * @property {string} [slug] Of a project itself
  * @property {string} [href]
  * @property {() => void} [run]
  * @property {number | null} [last]
@@ -398,6 +399,7 @@ function indexed(answer) {
         title: one.name,
         sub: one.path,
         project: one.name,
+        slug: one.slug,
         href: link.project(one.slug),
         last: one.last,
         running: one.running > 0,
@@ -506,11 +508,44 @@ export function search(items, text) {
 }
 
 /**
- * The palette: a query and what it finds, the arrows or Ctrl-N and Ctrl-P
- * to move, Enter to go
- * @param {{ commands: readonly Command[], onClose: () => void }} props
+ * The projects among what is found, each chosen for something else than
+ * its page
+ * @param {readonly Found[]} items
+ * @param {(project: { slug: string, name: string }) => void} choose
+ * @returns {Found[]}
  */
-export function Palette({ commands, onClose }) {
+export const projectsOf = (items, choose) =>
+  items.flatMap((item) => {
+    const { slug, title: name } = item;
+    if (!slug) return [];
+    return [{ ...item, href: undefined, run: () => choose({ slug, name }) }];
+  });
+
+/**
+ * What the palette says it is for, as it searches everything and as a
+ * project is chosen in it
+ */
+const SEARCHES = {
+  label: "Search",
+  input: "Search projects, sessions and conversations",
+  placeholder: "search  is:session status:running project:api  is:cmd",
+  enter: " open ",
+};
+const CHOOSES = {
+  label: "New session",
+  input: "Search the projects to start a session in one",
+  placeholder: "new session in  a word of the project's name or path",
+  enter: " start ",
+};
+
+/**
+ * The palette: a query and what it finds, the arrows or Ctrl-N and Ctrl-P
+ * to move, Enter to go. choose: what is done with a project, for one to
+ * be chosen among them alone.
+ * @param {{ commands?: readonly Command[], choose?: (project: { slug: string, name: string }) => void, onClose: () => void }} props
+ */
+export function Palette({ commands = [], choose, onClose }) {
+  const says = choose ? CHOOSES : SEARCHES;
   const listId = useId();
   const input = useRef(/** @type {HTMLInputElement | null} */ (null));
   const list = useRef(/** @type {HTMLUListElement | null} */ (null));
@@ -544,10 +579,11 @@ export function Palette({ commands, onClose }) {
       ),
     [commands],
   );
-  const result = useMemo(
-    () => search(index ? [...index.items, ...commandItems] : commandItems, text),
-    [index, commandItems, text],
-  );
+  const items = useMemo(() => {
+    const read = index?.items ?? [];
+    return choose ? projectsOf(read, choose) : [...read, ...commandItems];
+  }, [index, commandItems, choose]);
+  const result = useMemo(() => search(items, text), [items, text]);
   const shown = result.items;
   const at = Math.max(0, Math.min(shown.length - 1, active));
   const optionId = (/** @type {number} */ place) => `${listId}-${place}`;
@@ -585,7 +621,8 @@ export function Palette({ commands, onClose }) {
     }
   };
 
-  const leftOut = index?.leftOut;
+  // Every project is
+  const leftOut = choose ? undefined : index?.leftOut;
   const unindexed = leftOut ? leftOut.runs + leftOut.conversations : 0;
   const more = result.total > shown.length ? `, ${fmt.count(shown.length)} shown` : "";
   const out = unindexed ? `, the oldest ${fmt.count(unindexed)} not indexed` : "";
@@ -604,7 +641,7 @@ export function Palette({ commands, onClose }) {
             h(Keys, { keys: ["↑", "↓"] }),
             " move ",
             h(Keys, { keys: ["enter"] }),
-            " open ",
+            says.enter,
             h(Keys, { keys: ["esc"] }),
             " close",
           ),
@@ -612,7 +649,7 @@ export function Palette({ commands, onClose }) {
 
   return h(
     Dialog,
-    { label: "Search", className: "palette", initialFocus: input, leaves, onClose },
+    { label: says.label, className: "palette", initialFocus: input, leaves, onClose },
     h(
       "div",
       { class: "palette__bar" },
@@ -627,8 +664,8 @@ export function Palette({ commands, onClose }) {
         "aria-controls": listId,
         "aria-autocomplete": "list",
         "aria-activedescendant": shown.length ? optionId(at) : undefined,
-        "aria-label": "Search projects, sessions and conversations",
-        placeholder: "search  is:session status:running project:api  is:cmd",
+        "aria-label": says.input,
+        placeholder: says.placeholder,
         autocomplete: "off",
         spellcheck: false,
         maxLength: 200,

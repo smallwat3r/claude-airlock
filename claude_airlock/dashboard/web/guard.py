@@ -14,6 +14,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from ...settings import variable
 from ..access import SECURITY_HEADERS, TERMINAL_PAGE_HEADERS, Access
 from ..api import API
+from .starting import SESSIONS
 from .terminals import TERMINAL_PAGE, TERMINALS
 
 type Headers = list[tuple[bytes, bytes]]
@@ -42,11 +43,20 @@ OTHER_NAME = (
 )
 
 
+def _methods(path: str) -> tuple[str, ...]:
+    """The methods a path is asked with: every route reads, but those of a
+    terminal, which is typed into as well, and the one that starts a
+    session, which reads nothing."""
+    if path == SESSIONS:
+        return ("POST",)
+    return ("GET", "POST") if path.startswith(f"{TERMINALS}/") else ("GET",)
+
+
 class Guard:
     """One request made to a name the dashboard does not answer to is
     refused (421), as DNS rebinding makes them, one of a method that is
-    not GET too (405), but for what types into a terminal (POST), and the
-    headers of every answer are set."""
+    not GET too (405), but for what types into a terminal or starts a
+    session (POST), and the headers of every answer are set."""
 
     def __init__(self, app: ASGIApp, access: Access) -> None:
         self.app = app
@@ -65,8 +75,7 @@ class Guard:
         if not self.access.allowed_host(named):
             await _plain(send, headers, 421, OTHER_NAME)
             return
-        typed_into = path.startswith(f"{TERMINALS}/")
-        methods = ("GET", "POST") if typed_into else ("GET",)
+        methods = _methods(path)
         if scope["method"] not in methods:
             why = f"only {' and '.join(methods)} is answered"
             allowed = (b"allow", ", ".join(methods).encode())

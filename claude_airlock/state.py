@@ -925,11 +925,19 @@ class State:
     @property
     @seen(Seen.READ)
     def terminals_dir(self) -> str:
-        # Where the launcher of a session in tmux listens for the
-        # dashboard to show its terminal and type into it, with
+        # Where a launcher in tmux listens for the dashboard to show its
+        # terminal and type into it, with
         # CLAUDE_AIRLOCK_DASHBOARD_TERMINAL, see remote/door.py. Not the
         # socket of its tmux, which would run commands on the host
         return os.path.join(self.top, "terminals")
+
+    @property
+    @seen(Seen.READ)
+    def starters_dir(self) -> str:
+        # Where --dashboard listens for the dashboard to ask for a session
+        # to be started, with CLAUDE_AIRLOCK_DASHBOARD_START, see
+        # dashboard/host/starter.py
+        return os.path.join(self.top, "starters")
 
     @property
     @seen(Seen.COVERED)

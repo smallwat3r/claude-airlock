@@ -29,11 +29,12 @@ from claude_airlock.dashboard.access import (
     read_token,
     token_mark,
 )
-from claude_airlock.dashboard.host import sidecar
+from claude_airlock.dashboard.host import sidecar, starter
 from claude_airlock.dashboard.host.sidecar import Elsewhere
 from claude_airlock.errors import Fatal
 from claude_airlock.files import lock_file, private_dir
 from claude_airlock.notice import UserLeft
+from claude_airlock.recording.unix_socket import launcher_sockets
 from claude_airlock.sandbox.ending import END_SIGNALS
 from claude_airlock.sandbox.mounts.remembered import Remembered, WrittenDir
 from claude_airlock.sandbox.net import shared_proxy, socket_proxy
@@ -1197,6 +1198,29 @@ class CommandTest(DashboardTest):
         said = capfd.readouterr().err
         assert "or elsewhere, to type into the sessions too:" in said
         assert read_token(str(self.place(sidecar.TERMINAL_KEY_FILE))) not in said
+
+    def test_sessions_are_started_for_as_long_as_it_holds_the_dashboard_up(
+        self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ):
+        self.images_env(monkeypatch, IMAGE.tag)
+        listened: list[list[str]] = []
+
+        class Waited(Interrupted):
+            def wait(waited) -> None:
+                listened.append(launcher_sockets(self.host.state.starters_dir))
+                super().wait()
+
+        waiting = SimpleNamespace(Event=Waited, Thread=None)
+        monkeypatch.setattr(sidecar, "threading", waiting)
+        monkeypatch.setattr(starter, "found", "/usr/bin/{}".format)
+        told = Settings(
+            dashboard_url=ELSEWHERE, dashboard_terminal=True, dashboard_start=True
+        )
+        assert sidecar.dashboard(told, self.host, []) == 0
+        assert self.run_of(DASHBOARD)[-2:] == ["--terminal", "--start"]
+        assert "to start sessions and type into them too" in capfd.readouterr().err
+        ((path,),) = listened
+        assert not os.path.exists(path)
 
     def test_url_prints_the_address_from_elsewhere_alone(
         self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]

@@ -14,10 +14,13 @@ starts the container (see sidecar.py), imports none of it.
   GET, POST /api/v1/terminals/...
                         that terminal, shown and typed into, with a key
                         of its own besides the token, see terminals.py
+  POST /api/v1/sessions
+                        a session started in a project, with that key
+                        too, see starting.py
 
 Of a request, before anything else (see Guard): the name it was made to
 (see Access.allowed_host), then its method, GET alone but for what types
-into a terminal, every other route reads.
+into a terminal or starts a session, every other route reads.
 Every answer has the headers of SECURITY_HEADERS, one that says what
 failed among them, and none to a request with a query is kept by the
 browser. The static files hold nothing of a session and are
@@ -38,6 +41,7 @@ in.
   responses.py      the JSON answer every route gives
   terminals.py      the terminals the pages show, as the launchers of
                     their sessions give them
+  starting.py       a session asked for of --dashboard, which starts it
   routes/           the routes, by what they are of
 
 What a route answers is written by as_json, never by FastAPI's encoder,

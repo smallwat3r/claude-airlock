@@ -1,5 +1,6 @@
-"""What the launcher and the dashboard say to each other of a session's
-terminal (wire.py): what a page may ask for, and nothing else."""
+"""What the launcher and the dashboard say to each other (wire.py), of a
+session's terminal and of a session to be started: what a page may ask
+for, and nothing else."""
 
 from __future__ import annotations
 
@@ -9,7 +10,15 @@ import json
 import pytest
 
 from claude_airlock.remote import wire
-from claude_airlock.remote.wire import Fitted, Key, Pasted, Pressed, Size, Typed
+from claude_airlock.remote.wire import (
+    Fitted,
+    Key,
+    NotStarted,
+    Pasted,
+    Pressed,
+    Size,
+    Typed,
+)
 
 
 class AskedTest:
@@ -108,6 +117,39 @@ class AskedTest:
     ):
         line = json.dumps({"type": "fit", "size": size}).encode()
         assert wire.asked(line) == Fitted(made)
+
+
+class StartTest:
+    """A session asked for, and what is answered."""
+
+    def test_what_is_asked_and_answered_is_read_as_it_was_said(self):
+        assert wire.start_asked(wire.start("proj-1a2b3c4d")) == "proj-1a2b3c4d"
+        assert wire.start_answered(wire.started(4242)) == 4242
+        with pytest.raises(NotStarted, match="refusing to run in /é"):
+            wire.start_answered(wire.refused("refusing to run in /é"))
+
+    def test_the_longest_reason_is_told_in_a_line_that_is_read(self):
+        said = wire.refused("\U0001f512" * (wire.MOST_WHY * 2))
+        assert len(said) <= wire.MOST_ANSWER
+        with pytest.raises(NotStarted) as told:
+            wire.start_answered(said)
+        assert str(told.value) == "\U0001f512" * wire.MOST_WHY
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            b"",
+            b"[]",
+            b'{"launcher": 0}',
+            b'{"launcher": -1}',
+            b'{"launcher": true}',
+            b'{"launcher": "4242"}',
+            b'{"refused": 1}',
+        ],
+    )
+    def test_an_answer_that_tells_nothing_is_no_session(self, line: bytes):
+        with pytest.raises(NotStarted, match="did not say"):
+            wire.start_answered(line)
 
 
 class ToldTest:

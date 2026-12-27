@@ -1,8 +1,9 @@
-"""What the launcher of a session and the dashboard's container say to
-each other of the session's terminal: a line of JSON each, over the
-socket of door.py.
+"""What the launchers and the dashboard's container say to each other, a
+line of JSON each: of the terminal of a session, over the socket of its
+launcher (see door.py), and of a session to be started, over that of
+--dashboard (see dashboard/host/starter.py).
 
-The container asks (see Asked):
+Of a terminal the container asks (see Asked):
 
   {"type": "keys", "text": TEXT}                  text typed, as a
                                                   terminal sends it
@@ -22,6 +23,17 @@ The launcher tells, for the page to read (see terminal/screen.js):
   {"over": WHY}                                   there is no more to
                                                   show
 
+Of a session to be started the container asks once, for a project by the
+name of its records (see project_slug), and for nothing else of it:
+
+  {"start": PROJECT}
+
+and is told the process id of its launcher, which its terminal is found
+by, or why there is none:
+
+  {"launcher": PID}
+  {"refused": WHY}
+
 What a session writes to its terminal is bytes, of which a character can
 be cut in two: hence the base64. What the container asks is checked by
 the launcher, whatever the container checked before."""
@@ -29,6 +41,7 @@ the launcher, whatever the container checked before."""
 from __future__ import annotations
 
 import base64
+import contextlib
 import enum
 import json
 import re
@@ -135,15 +148,24 @@ def _size(value: object) -> Size | None:
     return Size(*(min(max(least, one), most) for least, one, most in held))
 
 
-def asked(line: bytes) -> Asked:
-    """What a line asks for. ValueError for one that asks for nothing
-    there is."""
-    if len(line) > MOST_ASKED:
+def _object(line: bytes, most: int) -> dict[str, object]:
+    """What a line says, no longer than so many bytes. ValueError for one
+    that is no object of JSON."""
+    if len(line) > most:
         raise ValueError("a line too long")
     try:
         said = json.loads(line)
     except RecursionError:
-        raise ValueError("no line of the terminal's") from None
+        raise ValueError("a line nested too deep") from None
+    if isinstance(said, dict):
+        return said
+    raise ValueError("a line that is no object")
+
+
+def asked(line: bytes) -> Asked:
+    """What a line asks for. ValueError for one that asks for nothing
+    there is."""
+    said = _object(line, MOST_ASKED)
     match said:
         case {"type": "keys", "text": text}:
             return Typed(_text(text))
@@ -196,3 +218,52 @@ def drawn(size: Size, data: bytes) -> Iterator[bytes]:
 def over(why: str) -> bytes:
     """The line that tells there is no more to show."""
     return _line({"over": why})
+
+
+# The longest line that asks for a session, and that answers it
+MOST_START = 1024
+MOST_ANSWER = 16 * 1024
+# The most of why a session was not started that is told, in characters:
+# one takes six bytes at the most as JSON writes it, twelve past the Basic
+# Multilingual Plane
+MOST_WHY = 1000
+
+
+class NotStarted(Exception):
+    """No session was started: why, said to the page."""
+
+
+def start(project: str) -> bytes:
+    """The line that asks for a session in a project."""
+    return _line({"start": project})
+
+
+def start_asked(line: bytes) -> str:
+    """The project a line asks for a session in. ValueError for one that
+    asks for none."""
+    match _object(line, MOST_START):
+        case {"start": str(project)} if project:
+            return project
+    raise ValueError("no session asked for")
+
+
+def started(launcher: int) -> bytes:
+    """The line that tells a session was started."""
+    return _line({"launcher": launcher})
+
+
+def refused(why: str) -> bytes:
+    """The line that tells why no session was started."""
+    return _line({"refused": why[:MOST_WHY]})
+
+
+def start_answered(line: bytes) -> int:
+    """The process id of the launcher of the session a line tells of.
+    NotStarted when it tells why there is none, or tells nothing."""
+    with contextlib.suppress(ValueError):
+        match _object(line, MOST_ANSWER):
+            case {"launcher": int(launcher)} if launcher > 0 and launcher is not True:
+                return launcher
+            case {"refused": str(why)}:
+                raise NotStarted(why)
+    raise NotStarted("the launcher did not say whether it started the session")

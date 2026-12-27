@@ -5,7 +5,8 @@ what Claude does while it works, or go back over a finished
 conversation: what it ran, where it connected, the files it changed and
 how hard its sandbox worked. The dashboard only reads what the launcher
 records, unless you also turn on
-[typing into a session](#prompting-a-session-from-the-dashboard).
+[typing into a session](#prompting-a-session-from-the-dashboard) or
+[starting one](#starting-a-session-from-the-dashboard).
 
 ![The overview: four running sessions with their uptime, memory, CPU,
 processes, calls, failures, subagents, cost and network, the sessions
@@ -104,6 +105,82 @@ The terminal on the host stays open and shows the same thing. While you
 look at the page, the session is as wide and as high as the tablet, on
 the host too. It goes back to its own size when you leave the page, lock
 the tablet or press `fit`. The tablet remembers if you turned `fit` off.
+
+### Starting a session from the dashboard
+
+Once you can type into a session from the dashboard, you can also let it
+start new ones, in any project a session already ran in.
+
+1. Add this to `~/.config/claude-airlock/config`:
+
+   ```
+   CLAUDE_AIRLOCK_DASHBOARD_START=1
+   ```
+
+2. Keep `claude-airlock --dashboard` running on the host. It is what
+   starts the sessions, so while it is stopped the button is greyed out.
+3. Press `new session`, in the overview or on a project's page.
+
+The new session's terminal opens in the browser. It runs in tmux on the
+host, so it carries on when you close the page, and
+`claude-airlock --attach` reaches it too. To end it, type `/exit` or
+press `ctrl-c` twice, as in any terminal.
+
+What such a session gets:
+
+- **Settings** come from the config file. If the project's last session
+  had stricter ones from its environment, such as
+  `CLAUDE_AIRLOCK_NET_FILTER=1` in an `.envrc`, they are kept.
+- **Tokens** such as `GH_TOKEN` come from the terminal `--dashboard` runs
+  in, and go to every project: `--dashboard` says which when it starts.
+  Run it outside any project that loads its own with direnv, or it starts
+  no session.
+
+**If claude-airlock is one of your projects**, its sessions can change
+the launcher, which runs on your host. The dashboard then starts no
+session from that checkout. Run `--dashboard` from a second clone that
+you never open in a session, and `git pull` there once you have read what
+changed:
+
+```
+git clone https://github.com/smallwat3r/claude-airlock.git ~/.local/share/claude-airlock
+~/.local/share/claude-airlock/bin/claude-airlock --dashboard
+```
+
+Restart `--dashboard` after each pull, it runs the old code until then.
+Keep both checkouts at the same version when you can: when they differ,
+the dashboard restarts each time a session starts from the other one, and
+the older one refuses to run once the config file has a setting it does
+not know.
+
+To have `--dashboard` always running, make it a systemd service. Put this
+in `~/.config/systemd/user/airlock-dashboard.service`, with the path of
+your checkout, or of that clone:
+
+```
+[Unit]
+Description=claude-airlock dashboard
+
+[Service]
+ExecStart=%h/code/claude-airlock/bin/claude-airlock --dashboard
+KillMode=process
+SuccessExitStatus=143
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+```
+
+```
+systemctl --user enable --now airlock-dashboard
+loginctl enable-linger               # start it at boot, before you log in
+```
+
+`KillMode=process` leaves the sessions running when the service stops. A
+service does not read your shell's profile: if your sessions need
+variables from it, such as `GH_TOKEN`, give them to the service with
+`EnvironmentFile=`.
 
 ### Without a port
 
@@ -413,9 +490,15 @@ A query is words, which must all match, and keys with values:
   Only a browser signed in at the HTTPS address gets it, never one on
   127.0.0.1. Whoever has it can do what you can in a session's terminal:
   prompt Claude, run commands in the sandbox, allow a host. They cannot
-  start a session or run anything on the host. Anything else served under
-  the same tailnet name gets the key too, whatever its port, so do not
-  serve what you do not trust there. `--new-key` replaces both keys.
+  run anything on the host. Anything else served under the same tailnet
+  name gets the key too, whatever its port, so do not serve what you do
+  not trust there. `--new-key` replaces both keys.
+- **Starting a session**, when you turn it on, takes that second key too.
+  Whoever has it can then open any project a session already ran in. The
+  browser only says which project: `--dashboard` on the host looks it up
+  in its own records and starts the session after the launcher's usual
+  checks. It starts nothing from a checkout a session could have written,
+  since that code runs on your host, and stops at 16 sessions in tmux.
 - **What it reads.** The launcher's records, Claude Code's transcripts,
   the launcher's configuration and the egress proxy's log, all
   read-only. Nothing a session keeps secret, such as the SSH agent or

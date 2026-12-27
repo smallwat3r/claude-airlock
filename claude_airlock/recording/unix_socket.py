@@ -1,9 +1,11 @@
-"""A Unix socket the launcher waits on for one session, for what it puts
-next to the session to connect to: the door in front of the SSH agent
-(see ssh_agent.py), the socket gVisor tells what runs to (see gvisor.py),
-and the one the dashboard has the session's terminal from (see
-remote/door.py). The user's alone: no session is given the directory it
-is in, and nothing but the user and root is to connect to it."""
+"""A Unix socket the launcher waits on, for what it puts next to a session
+to connect to: the door in front of the SSH agent (see ssh_agent.py) and
+the socket gVisor tells what runs to (see gvisor.py), each of one
+session. And for the dashboard's container: the one it has a launcher's
+terminal from (see remote/door.py) and the one it asks for a session to
+be started at (see dashboard/host/starter.py), each of one launcher. The
+user's alone: no session is given the directory it is in, and nothing but
+the user and root is to connect to it."""
 
 from __future__ import annotations
 
@@ -18,6 +20,7 @@ from ..files import private_dir
 # The path of a Unix socket has room for so many bytes on Linux, fewer on
 # macOS, where binding to a longer one fails all the same
 SOCKET_PATH = 107
+SUFFIX = ".sock"
 
 
 def _short_name(session: str) -> str:
@@ -25,9 +28,15 @@ def _short_name(session: str) -> str:
     return hashlib.sha256(session.encode()).hexdigest()[:12]
 
 
-def sockets_of(directory: str, session: str) -> list[str]:
-    """The sockets of a session in a directory, the latest made first: a
-    launcher that was killed leaves its own behind."""
+def launcher_socket(directory: str, pid: int) -> str:
+    """Where the launcher of a process id listens in a directory of
+    sockets that are a launcher's, not a session's."""
+    return os.path.join(directory, f"{pid}{SUFFIX}")
+
+
+def launcher_sockets(directory: str) -> list[str]:
+    """The sockets of the launchers in such a directory, the latest made
+    first: one that was killed leaves its own behind."""
 
     def made(path: str) -> float:
         try:
@@ -35,22 +44,31 @@ def sockets_of(directory: str, session: str) -> list[str]:
         except OSError:
             return 0.0
 
-    found = glob.glob(os.path.join(glob.escape(directory), f"{_short_name(session)}-*"))
+    found = glob.glob(os.path.join(glob.escape(directory), f"*{SUFFIX}"))
     return sorted(found, key=made, reverse=True)
 
 
 class PrivateSocket:
     """A socket of a kind that waits for connections, in a directory of
     the user's alone and of mode 0600 itself, by a short name of the
-    session's: the path of a socket cannot be long. Made anew, one a
-    launcher of the same name and process id left is taken away first.
-    Raises OSError when it cannot be made."""
+    session's: the path of a socket cannot be long. Without a session,
+    where launcher_socket says. Made anew, one a launcher of the same
+    name and process id left is taken away first. Raises OSError when it
+    cannot be made."""
 
     def __init__(
-        self, directory: str, session: str, kind: socket.SocketKind, backlog: int
+        self,
+        directory: str,
+        session: str | None,
+        kind: socket.SocketKind,
+        backlog: int,
     ) -> None:
-        name = f"{_short_name(session)}-{os.getpid()}.sock"
-        self.path = os.path.join(private_dir(directory), name)
+        directory = private_dir(directory)
+        if session is None:
+            self.path = launcher_socket(directory, os.getpid())
+        else:
+            name = f"{_short_name(session)}-{os.getpid()}{SUFFIX}"
+            self.path = os.path.join(directory, name)
         if len(self.path.encode()) > SOCKET_PATH:
             raise OSError(f"the path of its socket is too long: {self.path}")
         with suppress(FileNotFoundError):

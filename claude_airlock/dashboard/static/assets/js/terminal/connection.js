@@ -130,13 +130,13 @@ export class Outbox {
 /** The terminal of a session as the page has it. */
 export class Connection {
   /**
-   * @param {string} session The name of its container
+   * @param {number} launcher The process id of the launcher of the session
    * @param {(told: TerminalTold) => Promise<void>} take Takes each line,
    * the next once it is done
    * @param {(state: TerminalState) => void} become
    */
-  constructor(session, take, become) {
-    this.address = `${TERMINALS}/${encodeURIComponent(session)}`;
+  constructor(launcher, take, become) {
+    this.address = `${TERMINALS}/${launcher}`;
     this.take = take;
     this.become = become;
     this.view = "";

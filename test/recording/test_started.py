@@ -400,6 +400,14 @@ class LaunchTest(LauncherTest):
             == long[:5]
         )
 
+    def test_what_the_environment_held_it_to_is_noted_for_the_next(self):
+        assert started.tightened_before(self.host) == {}
+        self.launch(CLAUDE_AIRLOCK_MEMORY="4g", CLAUDE_AIRLOCK_SHADOW="*.pem:a=b")
+        held_to = {"CLAUDE_AIRLOCK_MEMORY": "4g", "CLAUDE_AIRLOCK_SHADOW": "*.pem:a=b"}
+        assert held_to.items() <= started.tightened_before(self.host).items()
+        self.launch()
+        assert "CLAUDE_AIRLOCK_MEMORY" not in started.tightened_before(self.host)
+
     def test_the_language_servers_of_the_image_are_noted(self):
         self.launch(CLAUDE_AIRLOCK_FEATURES="python go typst")
         assert self.noted()[0]["servers"] == ["gopls", "pyright"]

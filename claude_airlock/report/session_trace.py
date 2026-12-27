@@ -524,7 +524,7 @@ def traced_secrets(host: Host, mounted: Sequence[str] = ()) -> Secrets:
     hide no more than the defaults, and the trace is not stopped for
     them."""
     try:
-        settings = load_settings(os.environ, os.path.join(host.user_conf, "config"))
+        settings = load_settings(os.environ, host.config_file)
     except Fatal:
         settings = Settings()
     return session_secrets(settings, host, [host.project_dir, *mounted])

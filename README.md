@@ -137,6 +137,7 @@ claude-airlock --dashboard                     # every session on the machine, i
 # Remote access, see "Reaching a session from elsewhere"
 CLAUDE_AIRLOCK_TMUX=1 claude-airlock           # run the session in tmux
 claude-airlock --attach                        # attach from another terminal
+claude-airlock --detach                        # start one in tmux and leave it there
 ```
 
 ### Login
@@ -248,12 +249,13 @@ claude-airlock --dashboard --new-key # a new key, locking out browsers that had 
   `--dashboard` prints lets one browser in, once, within a minute. Your
   tablet can reach it [over Tailscale](docs/dashboard.md#from-a-tablet-or-another-machine),
   and [prompt a running session](docs/dashboard.md#prompting-a-session-from-the-dashboard)
+  or [start one](docs/dashboard.md#starting-a-session-from-the-dashboard)
   from there if you turn that on.
 - **Kept apart from the sessions.** It runs in its own container, on
   networks no session is on, and its key is stored where no session can
-  read it. It only reads unless you turn on typing into sessions, and
-  shows what they wrote as text, so a transcript cannot run anything in
-  your browser.
+  read it. It only reads unless you turn on typing into sessions or
+  starting them, and shows what they wrote as text, so a transcript
+  cannot run anything in your browser.
 - **Ctrl-K** searches everything, `/` filters the page and `?` lists the
   keys.
 
@@ -305,6 +307,11 @@ claude-airlock --attach --list       # list them without attaching
   usual.
 - **When the session ends**, its window stays until you press Enter, so
   you can read the summary and the check.
+- **Without a terminal**, `claude-airlock --detach` starts the session in
+  tmux and prints its name, for `--attach` to reach it later.
+  `--detach=~/code/api` starts it in that project, from anywhere. It takes
+  the same arguments as any session, and does not need
+  `CLAUDE_AIRLOCK_TMUX=1`.
 - **Several terminals** can attach at once. The window takes the size of
   the one used last.
 - **tmux stays out of the way**: no status bar, and Esc reaches the
@@ -376,6 +383,7 @@ What is recorded:
 | `CLAUDE_AIRLOCK_DASHBOARD` | `1` | When [the dashboard](#the-dashboard) runs: `1` from the first session to the last, `always` from the first session on, `0` only with `--dashboard` |
 | `CLAUDE_AIRLOCK_DASHBOARD_URL` | none | The address other machines reach the dashboard at, such as `https://machine.tailnet.ts.net`. Only read from the [config file](#the-config-file). See [from a tablet or another machine](docs/dashboard.md#from-a-tablet-or-another-machine) |
 | `CLAUDE_AIRLOCK_DASHBOARD_TERMINAL` | `0` | `1` lets you see and type into a session's terminal from the dashboard, at the address above. Needs `CLAUDE_AIRLOCK_TMUX=1` and a Linux host. Only read from the [config file](#the-config-file). See [prompting a session](docs/dashboard.md#prompting-a-session-from-the-dashboard) |
+| `CLAUDE_AIRLOCK_DASHBOARD_START` | `0` | `1` lets you start sessions from the dashboard, while `claude-airlock --dashboard` runs on the host. Needs `CLAUDE_AIRLOCK_DASHBOARD_TERMINAL=1`. Only read from the [config file](#the-config-file). See [starting a session](docs/dashboard.md#starting-a-session-from-the-dashboard) |
 
 How Claude Code runs:
 

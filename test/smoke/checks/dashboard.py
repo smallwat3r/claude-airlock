@@ -114,15 +114,14 @@ for covered in host.state.covered():
 # Desktop's machine reaches no socket of the host
 if sys.platform == "linux":
     CONNECTS = "import socket, sys; socket.socket(socket.AF_UNIX).connect(sys.argv[1])"
-    listening = PrivateSocket(
-        host.state.terminals_dir, "claude-smoke", socket.SOCK_STREAM, 1
-    )
-    reached = inside("python3", "-c", CONNECTS, listening.path)
-    listening.close()
-    require(
-        reached.returncode == 0,
-        f"it does not reach where a launcher shows a terminal: {reached}",
-    )
+    for directory in (host.state.terminals_dir, host.state.starters_dir):
+        listening = PrivateSocket(directory, None, socket.SOCK_STREAM, 1)
+        reached = inside("python3", "-c", CONNECTS, listening.path)
+        listening.close()
+        require(
+            reached.returncode == 0,
+            f"it does not reach where a launcher listens in {directory}: {reached}",
+        )
 
 # It has a proxy where the host has a Docker socket to give it
 if docker("inspect", "--format={{.Id}}", DASHBOARD_DOCKER).returncode == 0:

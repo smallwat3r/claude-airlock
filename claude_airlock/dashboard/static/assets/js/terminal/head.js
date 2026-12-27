@@ -4,9 +4,8 @@
 import { h } from "preact";
 import { cx } from "../dom.js";
 import { Brand } from "../components/ui.js";
-import { runName } from "../views/parts.js";
 
-/** @import { Run, TerminalState } from "../types" */
+/** @import { TerminalState, TerminalWork } from "../types" */
 /** @import { Tone } from "../components/ui.js" */
 
 // What is said of each state, with the tone and the glyph of its mark
@@ -32,9 +31,9 @@ function StateMark({ state }) {
 }
 
 /**
- * @param {{ run: Run | null, state: TerminalState, size?: [number, number] | null, fitted?: boolean, onFit?: () => void }} props
+ * @param {{ work: TerminalWork | null, state: TerminalState, size?: [number, number] | null, fitted?: boolean, onFit?: () => void }} props
  */
-export function Head({ run, state, size = null, fitted = false, onFit }) {
+export function Head({ work, state, size = null, fitted = false, onFit }) {
   return h(
     "header",
     { class: "topbar" },
@@ -42,14 +41,14 @@ export function Head({ run, state, size = null, fitted = false, onFit }) {
     h(
       "div",
       { class: "tty__name" },
-      run
+      work
         ? h(
             "nav",
             { class: "crumbs", "aria-label": "Breadcrumb" },
-            h("a", { href: `/#/runs/${encodeURIComponent(run.id)}` }, run.project.name),
+            h("a", { href: work.href }, work.project),
           )
         : null,
-      h("h1", { class: "tty__title" }, run ? runName(run) : "terminal"),
+      h("h1", { class: "tty__title" }, work ? work.title : "terminal"),
     ),
     h(
       "div",

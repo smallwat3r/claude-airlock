@@ -18,6 +18,9 @@ the user runs in front of it: it answers to its name too (see access.py).
 into them, at that address alone, with the key the launcher keeps for it
 next to the token (see access.py and web/terminals.py).
 
+--start has it ask --dashboard on the host to start a session in a
+project, with the same key (see web/starting.py).
+
 --proxy-log says where the egress proxy's log is, the volume it is kept
 in mounted read-only (see sidecar.py): what the filtered sessions ask of
 it is read there, as they run and in their traces (see Host.egress_log)."""
@@ -59,6 +62,9 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="show the sessions' terminals there, to type into",
     )
+    parser.add_argument(
+        "--start", action="store_true", help="start sessions from there too"
+    )
     parser.add_argument("--proxy-log", help="where the egress proxy's log is mounted")
     args = parser.parse_args(argv)
     found = detect_host(os.environ)
@@ -74,7 +80,8 @@ def main(argv: list[str] | None = None) -> int:
     codes = Codes(os.path.join(kept, CODES))
     access = Access(token, args.port, args.url, terminal_key)
     terminals = Terminals(host.state.terminals_dir)
-    app = create_app(wired(host), access, codes=codes, terminals=terminals)
+    dashboard = wired(host, starting=args.start)
+    app = create_app(dashboard, access, codes=codes, terminals=terminals)
     uvicorn.run(
         app,
         host=args.listen,

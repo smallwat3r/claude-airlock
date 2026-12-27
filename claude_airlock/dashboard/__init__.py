@@ -10,8 +10,9 @@ the containers alone, through a proxy that lets nothing else through.
 
   host/             what runs on the host, in the launcher: its
                     containers and the --dashboard command (sidecar.py),
-                    and the maker of the views of a project's
-                    conversations, the standard library alone
+                    the sessions it starts (starter.py), and the maker
+                    of the views of a project's conversations, the
+                    standard library alone
   access.py         who may reach it: a token, the names it answers to,
                     and the headers every answer carries
   data/             what it reads and keeps: every project and each of
@@ -45,4 +46,6 @@ browser has open can send requests to it. It acts on nothing: it reads
 what the launchers recorded and asks docker which containers run. But for
 the terminals of the sessions, where the user turned them on: what is
 typed there goes to the launcher of the session (see remote/), which
-types it."""
+types it. And the sessions it asks --dashboard to start, where the user
+turned that on (see host/starter.py): in a project a session ran in
+before, by its name, and with nothing else said of it."""

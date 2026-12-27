@@ -25,7 +25,7 @@ from starlette.types import ASGIApp
 from claude_airlock import state
 from claude_airlock.dashboard import __main__ as dashboard_main
 from claude_airlock.dashboard.access import IMPORT_MAP_HASH
-from claude_airlock.dashboard.api import wired
+from claude_airlock.dashboard.api import Wired, wired
 from claude_airlock.dashboard.host import sidecar
 from claude_airlock.docker import Answer as Docker
 from claude_airlock.files import private_dir
@@ -37,7 +37,7 @@ from claude_airlock.report.follow import Round
 from claude_airlock.report.records.owners import Sessions
 from claude_airlock.sandbox.runtime import Runtime
 from claude_airlock.sandbox.session import SESSION_LABEL
-from claude_airlock.settings import Settings
+from claude_airlock.settings import Host, Settings
 
 # Where the dashboard reads the bounds of a reading for figures, see
 # figures.py
@@ -245,7 +245,6 @@ class AppTest(LauncherTest):
         listening = socket.socket()
         listening.bind(("127.0.0.1", 0))
         self.port = listening.getsockname()[1]
-        self.wired = wired(self.host)
         kept = Path(private_dir(self.host.state.dashboard_dir))
         (kept / sidecar.TOKEN_FILE).write_text(GIVEN + "\n")
         (kept / sidecar.TERMINAL_KEY_FILE).write_text(TERMINAL_KEY + "\n")
@@ -255,8 +254,13 @@ class AppTest(LauncherTest):
         monkeypatch.setenv("HOME", str(self.home))
         monkeypatch.setenv("XDG_STATE_HOME", self.host.state_home)
         monkeypatch.setenv("XDG_CONFIG_HOME", self.host.config_home)
-        # The dashboard of the check's own project, for the check to ask
-        monkeypatch.setattr(dashboard_main, "wired", lambda host: self.wired)
+
+        def made_here(host: Host, *, starting: bool) -> Wired:
+            # The dashboard of the check's own project, for the check to ask
+            self.wired = wired(self.host, starting=starting)
+            return self.wired
+
+        monkeypatch.setattr(dashboard_main, "wired", made_here)
         ran: list[tuple[ASGIApp, dict]] = []
         monkeypatch.setattr(uvicorn, "run", lambda app, **told: ran.append((app, told)))
         assert dashboard_main.main(["--port", str(self.port), *self.TOLD]) == 0

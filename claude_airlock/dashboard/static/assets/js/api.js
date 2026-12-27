@@ -3,7 +3,7 @@
 // route is a function of its own, its answer typed as the server makes it
 // (see types.d.ts).
 
-/** @import { ActivityItem, ChangesAnswer, CommandsPage, ConversationBrief, ConversationRecords, ConversationsPage, EventAnswer, EventsPage, IndexAnswer, Meta, Note, OverviewAnswer, PlacesPage, ProcessesAnswer, ProjectAnswer, ProjectsAnswer, ProjectStats, RunAnswer, RunRecords, RunsPage, RunsPayload, TimelineAnswer, TraceAnswer, TroublesAnswer, TurnsAnswer } from "./types" */
+/** @import { ActivityItem, ChangesAnswer, CommandsPage, ConversationBrief, ConversationRecords, ConversationsPage, EventAnswer, EventsPage, IndexAnswer, Meta, Note, OverviewAnswer, PlacesPage, ProcessesAnswer, ProjectAnswer, ProjectsAnswer, ProjectStats, RunAnswer, RunRecords, RunsPage, RunsPayload, StartAnswer, TimelineAnswer, TraceAnswer, TroublesAnswer, TurnsAnswer } from "./types" */
 
 const API = "/api/v1";
 // How long the stream waits to open again once closed for good, as when
@@ -144,14 +144,21 @@ const waited = (ms, signal) =>
  * What the API answers to a path once, as JSON
  * @param {string} path
  * @param {AbortSignal} [signal]
+ * @param {object} [sent] What is asked of a route that does something
  * @returns {Promise<unknown>}
  */
-async function asked(path, signal) {
+async function asked(path, signal, sent) {
   let response;
   try {
     response = await fetch(API + path, {
       credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      ...(sent
+        ? {
+            method: "POST",
+            headers: { Accept: "application/json", "Content-Type": "application/json" },
+            body: JSON.stringify(sent),
+          }
+        : { headers: { Accept: "application/json" } }),
       cache: "no-store",
       signal,
     });
@@ -244,6 +251,12 @@ export const api = {
    */
   runRecords: (id, signal) =>
     /** @type {Promise<RunRecords>} */ (get(`/runs/${encodeURIComponent(id)}/records`, signal)),
+  /**
+   * Start a session in a project, by the key of the terminals
+   * @param {string} slug
+   */
+  start: (slug) =>
+    /** @type {Promise<StartAnswer>} */ (asked("/sessions", undefined, { start: slug })),
   /** @param {AbortSignal} [signal] */
   projects: (signal) => /** @type {Promise<ProjectsAnswer>} */ (get("/projects", signal)),
   /**

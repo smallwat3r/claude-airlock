@@ -20,6 +20,8 @@ from .terminals import Terminals
 
 # What the lifespan of the app names what it holds by, see factory.py
 SERVED = "served"
+# The highest process id Linux gives, as pid_max bounds it
+MOST_PID = 1 << 22
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,10 +69,11 @@ async def authorised(request: Request, held: ServedDep) -> None:
 
 
 async def types(request: Request, held: ServedDep) -> None:
-    """What every route of a terminal depends on besides the token: the
-    key to the terminals, at the address from elsewhere, and for what
-    types, a page of that address, see access.py. Each refusal says what
-    to do, the page shows it."""
+    """What every route of a terminal depends on besides the token, and
+    the one that starts a session: the key to the terminals, at the
+    address from elsewhere, and for what types or starts, a page of that
+    address, see access.py. Each refusal says what to do, the page shows
+    it."""
     access, headers = held.access, request.headers
     if not access.terminal_key:
         raise HTTPException(
@@ -90,5 +93,21 @@ async def types(request: Request, held: ServedDep) -> None:
         raise HTTPException(403, "asked by a page of another site")
 
 
-# What a route takes as a part of its path, see SEGMENT
+async def body_of(request: Request, most: int) -> bytes:
+    """What a request asks with, no longer than so many bytes. Of JSON
+    alone: a page of another site cannot send that without being asked
+    about first, which is refused."""
+    if request.headers.get("content-type") != "application/json":
+        raise HTTPException(415, "only JSON is taken")
+    body = bytearray()
+    async for part in request.stream():
+        body += part
+        if len(body) > most:
+            raise HTTPException(413, "too much was asked at once")
+    return bytes(body)
+
+
+# What a route takes as a part of its path, see SEGMENT, and the launcher
+# of a session, by its process id
 Segment = Annotated[str, InPath(pattern=f"^{SEGMENT.pattern}$")]
+LauncherId = Annotated[int, InPath(ge=1, le=MOST_PID)]

@@ -217,6 +217,10 @@ svg {
   color: var(--color-text-tertiary);
 }
 
+.nowrap {
+  white-space: nowrap;
+}
+
 .link {
   color: var(--color-accent);
   text-decoration: underline;

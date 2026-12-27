@@ -1,5 +1,5 @@
-"""A session in a tmux of its own, with CLAUDE_AIRLOCK_TMUX, and --attach,
-which reaches it from another terminal. Against a fake tmux, which says
+"""A session in a tmux of its own, with CLAUDE_AIRLOCK_TMUX or --detach,
+and --attach, which reaches it from another terminal. Against a fake tmux, which says
 what it was given and runs the launcher in its window as tmux does."""
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ import json, os, subprocess, sys
 args = sys.argv[1:]
 with open(os.environ["FAKE_TMUX_LOG"], "a") as log:
     told = {{name: os.environ.get(name) for name in ("TMUX", "TMUX_PANE")}}
-    log.write(json.dumps({{"args": args, **told}}) + "\\n")
+    log.write(json.dumps({{"args": args, "cwd": os.getcwd(), **told}}) + "\\n")
 socket = args[args.index("-S") + 1]
 name = os.path.basename(socket)
 if "new-session" in args and os.environ.get("FAKE_TMUX_RUN"):
@@ -56,6 +56,8 @@ if "list-sessions" in args:
     if not utf8 and "-u" not in args[: args.index("list-sessions")]:
         said = "".join(c if " " <= c <= "~" else "_" for c in said)
     print(said)
+if "list-panes" in args:
+    print("4242\\n4343")
 """
 SAYS_DONE = "Enter closes this window"
 # A script that runs the launcher at its terminal, and writes how it ended
@@ -300,6 +302,142 @@ class RunInTmuxTest(TmuxTest):
         assert len(self.runs()) == 1
 
 
+class DetachTest(TmuxTest):
+    """--detach, a session started in tmux and left there, by a launcher
+    without a terminal, whatever CLAUDE_AIRLOCK_TMUX says."""
+
+    def detached(self, *args: str, **env: str) -> Result:
+        return self.launched("--detach", *args, CLAUDE_AIRLOCK_TMUX="0", **env)
+
+    def test_it_is_started_with_no_terminal_attached_and_named(self):
+        result = self.detached("hello there", TMUX="/elsewhere/default,1,0")
+        assert result.status == 0, result.stderr
+        assert result.stdout == "proj\n"
+        assert "claude-airlock --attach proj shows it" in result.stderr
+        (call,) = self.tmux_calls()
+        assert call["args"][:2] == ["-S", str(self.sockets / "proj")]
+        made = call["args"].index("new-session")
+        assert call["args"][made : made + 4] == ["new-session", "-d", "-s", "proj"]
+        # The launcher again, with its arguments
+        assert call["args"][-3:] == [str(LAUNCHER), "--detach", "hello there"]
+        assert call["TMUX"] is None
+        # Which the window is to run
+        assert self.runs() == []
+
+    def test_it_is_started_in_the_project_that_is_named(self):
+        other = self.home / "other proj;"
+        other.mkdir()
+        shown = f"--detach=~/{other.name}"
+        result = self.launched(shown, "hello", CLAUDE_AIRLOCK_TMUX="0")
+        assert result.stdout == "other-proj\n", result.stderr
+        # Told the launcher of the window too, which is not left to find it
+        # by where tmux runs it
+        (call,) = self.tmux_calls()
+        assert call["args"][-2:] == [shown[:-1] + "\\;", "hello"]
+        assert call["cwd"] == str(other)
+
+    def test_a_link_put_in_the_place_of_the_project_is_not_followed(self):
+        # By a session of the directory above it: to the user's keys, which
+        # the working directory would be, told by no link
+        above = self.home / "all"
+        (above / "proj").mkdir(parents=True)
+        self.launched(f"--detach={above}", CLAUDE_AIRLOCK_TMUX="0")
+        secrets = self.home / "secrets"
+        secrets.mkdir()
+        (above / "proj").rmdir()
+        (above / "proj").symlink_to(secrets)
+        result = self.launched(f"--detach={above}/proj", CLAUDE_AIRLOCK_TMUX="0")
+        assert result.status == 1
+        assert f"refusing to mount {above}/proj: it is, or goes" in result.stderr
+        assert len(self.tmux_calls()) == 1
+
+    def test_a_project_not_there_or_not_named_whole_is_refused(self):
+        for named, why in (
+            (f"{self.home}/gone", f"{self.home}/gone: No such file or directory"),
+            ("proj", "name the project by its whole path, or from ~, got: proj"),
+            ("", "--detach= requires a path"),
+        ):
+            result = self.launched(f"--detach={named}", CLAUDE_AIRLOCK_TMUX="0")
+            assert result.status == 1
+            assert why in result.stderr
+        assert self.tmux_calls() == []
+
+    def test_the_launcher_in_its_window_runs_the_session(self):
+        said = self.at_a_terminal(
+            "--detach", "hello", FAKE_TMUX_RUN="1", CLAUDE_AIRLOCK_TMUX="0"
+        )
+        assert len(self.tmux_calls()) == 1, said
+        (run,) = self.runs()
+        assert run[-1] == "hello"
+
+    def test_one_typed_in_a_tmux_of_the_launchers_starts_another(self):
+        # Under a shell of its window, not as what the window runs
+        server = str(self.sockets / "proj")
+        self.listening("proj")
+        result = self.detached(TMUX=f"{server},{os.getpid() + 1},0", TMUX_PANE="%1")
+        assert result.stdout == "proj-2\n", result.stderr
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ("-p", "hello"),
+            ("mcp", "list"),
+            ("--rebuild",),
+            ("--attach",),
+            ("--dashboard",),
+        ],
+    )
+    def test_what_is_no_session_to_come_back_to_is_refused(self, args):
+        result = self.detached(*args)
+        assert result.status == 1
+        assert "--detach starts a session to come back to" in result.stderr
+        assert self.tmux_calls() == self.calls() == []
+
+    def test_after_shell_it_is_an_argument_of_bash(self):
+        result = self.launched("--shell", "--detach", CLAUDE_AIRLOCK_TMUX="0")
+        assert result.status == 0, result.stderr
+        assert self.tmux_calls() == []
+        assert self.runs()[0][-1] == "--detach"
+
+    def test_bash_is_started_so_when_it_is_asked_for_first(self):
+        result = self.detached("--shell")
+        assert result.status == 0, result.stderr
+        assert self.tmux_calls()[0]["args"][-2:] == ["--detach", "--shell"]
+
+    def test_what_refuses_a_session_refuses_it_before_tmux(self):
+        result = self.detached("--add-dir", "/")
+        assert result.status == 1
+        assert self.tmux_calls() == []
+
+    def test_a_tmux_that_does_not_start_it_is_told(self):
+        self.fake.write_text("#!/bin/sh\necho no server >&2\nexit 1\n")
+        result = self.detached()
+        assert result.status == 1
+        assert "tmux did not start the session: no server" in result.stderr
+        self.fake.unlink()
+        # The fake docker's directory alone: no tmux of the machine's
+        result = self.detached(PATH=str(self.work / "bin"))
+        assert "tmux is not on PATH, --detach runs a session in it" in result.stderr
+
+    def test_the_launcher_of_a_session_is_what_its_first_pane_runs(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("FAKE_TMUX_LOG", str(self.log))
+        assert tmux.launcher_in(self.host, "proj") is None
+        monkeypatch.setattr(tmux, "found", lambda name: str(self.fake))
+        assert tmux.launcher_in(self.host, "proj") == 4242
+        assert "=proj" in self.tmux_calls()[0]["args"]
+        self.fake.write_text("#!/bin/sh\nexit 1\n")
+        assert tmux.launcher_in(self.host, "proj") is None
+
+    def test_the_sessions_that_run_are_counted_by_what_answers(self):
+        assert tmux.held_count(self.host) == 0
+        self.listening("proj")
+        self.listening("proj-2")
+        self.gone("other")
+        assert tmux.held_count(self.host) == 2
+
+
 class AttachTest(TmuxTest):
     def attached(self, *args: str, **projects: str) -> Result:
         """--attach, with the sessions of a project each by name."""
@@ -495,6 +633,8 @@ def test_held_until_read_says_nothing_without_a_terminal(
 
 def test_the_sockets_are_in_the_records_no_session_is_given(tmp_path: Path):
     host = Host(str(tmp_path), str(tmp_path / "p"), "/c", str(tmp_path / "s"))
-    # Tmux's own, and those the dashboard types into a session at
-    for directory in (host.state.tmux_dir, host.state.terminals_dir):
+    # Tmux's own, those the dashboard types into a session at, and the one
+    # it asks for a new session at
+    state = host.state
+    for directory in (state.tmux_dir, state.terminals_dir, state.starters_dir):
         assert kept_out(os.path.join(directory, "proj"), host) == host.state.top

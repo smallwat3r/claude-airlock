@@ -9,7 +9,7 @@ import io
 import os
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
@@ -24,6 +24,7 @@ from .dashboard.host.maker_start import views_made
 from .dashboard.host.sidecar import dashboard, dashboard_held
 from .docker import RunArg, container_gone, docker_ok
 from .errors import Fatal
+from .events import flat
 from .notice import UserLeft, warn
 from .recording.api_log import api_logged
 from .recording.net.address import session_address_recorded
@@ -129,13 +130,18 @@ from .settings import (
     loosened,
     moved,
     settings_help,
+    tightened,
 )
 from .state import Lock
 from .tmux import (
+    DETACH,
     attach,
+    detached_already,
     held_name,
     held_until_read,
+    refuse_detached,
     run_in_tmux,
+    start_detached,
     window_command,
 )
 
@@ -143,13 +149,17 @@ from .tmux import (
 class ParsedArgs(NamedTuple):
     """The command line taken apart: what to do, the arguments left for
     claude, the directories asked for with --add-dir and --add-dir-ro,
-    each with whether it is read-only, and whether /resume is not to
-    offer the session (--unlisted)."""
+    each with whether it is read-only, whether /resume is not to offer
+    the session (--unlisted), whether it is started in a tmux and left
+    there (--detach), and the project it is started in, as it was named
+    (--detach=DIR), empty for the working directory."""
 
     action: Action
     claude_args: list[str]
     added: list[tuple[str, bool]]
     unlisted: bool
+    detached: bool
+    project: str
 
 
 # The launcher's own options that say what to do
@@ -171,12 +181,14 @@ def _parse_args(argv: list[str]) -> ParsedArgs:
     without a word. But after --shell, where what reads as one is for
     bash or the script it runs: only the directories to mount are the
     launcher's there. --unlisted is no thing to do but how a new session
-    of claude is run, with --line-mode or without, see _refuse_unlisted."""
+    of claude is run, with --line-mode or without, and --detach how any
+    session is started, see _refuse_how."""
     action = Action.RUN
     asked = ""
     claude_args: list[str] = []
     added: list[tuple[str, bool]] = []
-    unlisted = False
+    # Each with what it is given after an equals sign, none without one
+    how: dict[str, str | None] = {}
     args = iter(argv)
     for arg in args:
         option, has_value, value = arg.partition("=")
@@ -193,13 +205,33 @@ def _parse_args(argv: list[str]) -> ParsedArgs:
                     raise Fatal(f"{option} requires a path")
                 value = following
             added.append((value, option == "--add-dir-ro"))
-        elif arg == UNLISTED and action is not Action.SHELL:
-            unlisted = True
+        elif (arg == UNLISTED or option == DETACH) and action is not Action.SHELL:
+            how[option] = value if has_value else None
         else:
             claude_args.append(arg)
-    if unlisted and action is not Action.HELP:
+    if action is not Action.HELP:
+        _refuse_how(how, action, asked, claude_args)
+    return ParsedArgs(
+        action,
+        claude_args,
+        added,
+        unlisted=UNLISTED in how,
+        detached=DETACH in how,
+        project=how.get(DETACH) or "",
+    )
+
+
+def _refuse_how(
+    how: Mapping[str, str | None], action: Action, asked: str, claude_args: list[str]
+) -> None:
+    """Fatal for an option that says how a session is run, where none is
+    that it is for."""
+    if UNLISTED in how:
         _refuse_unlisted(action, asked, claude_args)
-    return ParsedArgs(action, claude_args, added, unlisted)
+    if DETACH in how:
+        refuse_detached(action, claude_args)
+    if how.get(DETACH) == "":
+        raise Fatal(f"{DETACH}= requires a path")
 
 
 def _refuse_unlisted(action: Action, asked: str, claude_args: list[str]) -> None:
@@ -217,8 +249,10 @@ def _refuse_unlisted(action: Action, asked: str, claude_args: list[str]) -> None
         )
 
 
-def _main(argv: list[str], usage: str = "") -> int:
-    action, claude_args, added, unlisted = _parse_args(argv)
+def _main(argv: list[str], usage: str, open_doors: contextlib.ExitStack) -> int:
+    """Run the launcher on its arguments, see cli. What it opens for as
+    long as it lasts goes on open_doors. Its exit status."""
+    action, claude_args, added, unlisted, detached, named = _parse_args(argv)
     if action is Action.HELP:
         # Ahead of the settings: a config file that is refused is one of
         # the things the text is asked about. Its first line names the
@@ -228,7 +262,7 @@ def _main(argv: list[str], usage: str = "") -> int:
         print(said + "\n\n" + settings_help())
         return 0
     env = os.environ
-    host = detect_host(env)
+    host = _entered(named) if named else detect_host(env)
     remembered = Remembered.load(host)
     # Nothing of the launcher's own that a session can write, or could at
     # an earlier launch, is read or run: as early as that is known, by what
@@ -239,7 +273,7 @@ def _main(argv: list[str], usage: str = "") -> int:
         host, (*MOUNTED_TREES, *MOUNTED_FILES), Written.of((), remembered.written)
     )
     own.running(env.get("PATH", os.defpath))
-    config = own.reading(os.path.join(host.user_conf, "config"))
+    config = own.reading(host.config_file)
     settings = load_settings(env, config)
 
     done = _without_a_session(action, settings, host, claude_args)
@@ -286,16 +320,41 @@ def _main(argv: list[str], usage: str = "") -> int:
     own.again(Written.of(written, written_before))
     # A link this session leaves in them is its doing at later launches
     remember(host, written=[*written, *(each.path for each in claude)])
-    # The id claude is given for a session that is unlisted
-    named = new_session_id() if unlisted else ""
     plan = Plan(
-        settings, host, image, action, dirs, protected, claude_args, unlisted_id=named
+        settings,
+        host,
+        image,
+        action,
+        dirs,
+        protected,
+        claude_args,
+        # The id claude is given for a session that is unlisted
+        unlisted_id=new_session_id() if unlisted else "",
+        tightened=tightened(env, config),
     )
-    # In a tmux of its own, with CLAUDE_AIRLOCK_TMUX: once the programs
-    # of the host it runs are known to be none a session can write, tmux
-    # among them
+    # In a tmux of its own, with --detach or CLAUDE_AIRLOCK_TMUX: once the
+    # programs of the host it runs are known to be none a session can
+    # write, tmux among them
+    if detached and not detached_already(host, env):
+        return start_detached(host, action, argv, own)
     run_in_tmux(settings, host, action, argv, claude_args, own)
+    # The terminal of the launcher, from before its session is made to
+    # the end of what is said after it, see remote/door.py
+    open_doors.enter_context(terminal_door(settings, host, env))
     return _chats(plan) if plan.is_chat else session(plan)
+
+
+def _entered(named: str) -> Host:
+    """The host with the project that is named (--detach=DIR), and the
+    launcher in its directory, as when it is started there. Fatal for one
+    that is not there."""
+    host = detect_host(os.environ, named)
+    try:
+        os.chdir(host.project_dir)
+    except OSError as problem:
+        raise Fatal(f"{flat(host.project_dir)}: {problem.strerror}") from None
+    os.environ["PWD"] = host.project_dir
+    return host
 
 
 def _without_a_session(
@@ -337,6 +396,9 @@ class Plan:
     # The id claude is to give the session, when it is one /resume does
     # not offer (--unlisted), see unlisted.py
     unlisted_id: str = ""
+    # What the environment holds it to that the config file does not, to
+    # be noted as it starts, see tightened of settings.py
+    tightened: Mapping[str, str] = dataclasses.field(default_factory=dict)
     # Where a chat leaves what is to be done after it, see _chats
     handover: Handover | None = None
 
@@ -401,7 +463,6 @@ def session(plan: Plan) -> int:
             # and Ctrl-C is no longer held then
             with (
                 dashboard_held(settings, host, name),
-                terminal_door(settings, host, name, os.environ),
                 session_network(settings, host, name) as reach,
             ):
                 status = named_session(plan, name, ending, runtime, reach)
@@ -654,6 +715,7 @@ def recorded_session(
             start = start.with_host_reached(reach is Reach.INTERNAL)
             start = start.with_secrets_passed(passed_secrets(settings, os.environ))
             start = start.with_model_hosts(planned.model_hosts)
+            start = start.with_tightened(plan.tightened)
             said = note_start(host, name, start)
             # Noted to be over once the recorders are done: what they note
             # of the session as they end, its last requests to the model and
@@ -805,15 +867,18 @@ def cli(usage: str = "") -> int:
     """Run the launcher on the arguments of the command line. usage is
     the text --help prints ahead of the settings, the docstring of
     bin/claude-airlock. In the window of a tmux, which closes as the
-    launcher ends, what it said last is left there to be read."""
-    status = _launched(usage)
-    if window_command(os.environ):
-        held_until_read(status)
+    launcher ends, what it said last is left there to be read, from the
+    dashboard too."""
+    with contextlib.ExitStack() as open_doors:
+        status = _launched(usage, open_doors)
+        if window_command(os.environ):
+            held_until_read(status)
     return status
 
 
-def _launched(usage: str) -> int:
-    """Run the launcher, see cli. Its exit status."""
+def _launched(usage: str, open_doors: contextlib.ExitStack) -> int:
+    """Run the launcher, see _main. Its exit status, whatever became of
+    it."""
     try:
         # Whatever a session wrote, showing it must not be what fails: a
         # character the terminal's encoding has none for is written as
@@ -821,7 +886,7 @@ def _launched(usage: str) -> int:
         for stream in (sys.stdout, sys.stderr):
             if isinstance(stream, io.TextIOWrapper):
                 stream.reconfigure(errors="backslashreplace")
-        status = _main(sys.argv[1:], usage)
+        status = _main(sys.argv[1:], usage, open_doors)
         # Here, where a reader that left can still be told from a failure
         sys.stdout.flush()
         return status

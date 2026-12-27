@@ -13,6 +13,7 @@ import { Icon } from "../icons.js";
 import { link } from "../router.js";
 import * as store from "../store.js";
 import { ActivityLog } from "../components/activity.js";
+import { StartButton } from "../components/starting.js";
 import { dataTable, rowClick } from "../components/table.js";
 import {
   Empty,
@@ -392,6 +393,11 @@ export function Overview({ q }) {
       {
         title: "running",
         count: h("span", null, payload ? fmt.count(running.length) : null),
+        actions: h(StartButton, {
+          onStart: () => {
+            store.overlay.value = "start";
+          },
+        }),
         flush: true,
       },
       payload && !running.length

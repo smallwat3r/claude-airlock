@@ -1,6 +1,7 @@
 """The JSON API of the dashboard, version 1: what each route answers, a
 method of Dashboard each, with no HTTP in it (web/ serves them). Every
-route reads, none changes anything.
+route here reads, none changes anything: what types into a terminal and
+what starts a session are web/'s own.
 
   GET /api/v1/meta                           the version of the API and
                                              of the dashboard, and when
@@ -64,8 +65,10 @@ conversations are listed, see MOST_LISTED of conversations.py."""
 
 from __future__ import annotations
 
+import enum
 import json
 import math
+import os
 import re
 import time
 from collections.abc import Callable, Iterable, Mapping
@@ -75,7 +78,7 @@ from pathlib import Path
 from .. import __version__
 from ..recording.started import Start
 from ..recording.transcripts.copies import last_written
-from ..recording.unix_socket import sockets_of
+from ..recording.unix_socket import launcher_socket, launcher_sockets
 from ..report.follow import Follower
 from ..report.session_list import SessionRow
 from ..sandbox.net.networks import EGRESS_PROXY
@@ -145,6 +148,17 @@ NO_PLACE = -1
 TURN_RANGE = re.compile(
     rf"(?P<first>{TURN_NUMBER.pattern})-(?P<last>{TURN_NUMBER.pattern})"
 )
+
+
+class Starts(enum.StrEnum):
+    """Whether a session can be started from the dashboard, see
+    host/starter.py."""
+
+    # The user has not turned it on
+    OFF = "off"
+    # No --dashboard runs on the host to start it
+    DOWN = "down"
+    UP = "up"
 
 
 class NotFound(Exception):
@@ -249,9 +263,16 @@ class Dashboard:
     the live feed, see the module."""
 
     def __init__(
-        self, catalogue: Catalogue, conversations: Conversations, reaches: Reaches
+        self,
+        catalogue: Catalogue,
+        conversations: Conversations,
+        reaches: Reaches,
+        *,
+        starting: bool = False,
     ):
         self.catalogue = catalogue
+        # Whether the user has sessions started from it
+        self._starting = starting
         self.conversations = conversations
         self.reaches = reaches
         self.feed: LiveFeed | None = None
@@ -309,7 +330,7 @@ class Dashboard:
             "written": run.many,
             "figures": facts.figures,
             "live": seen.said() if seen is not None else None,
-            "terminal": run.running and self._has_terminal(run),
+            "terminal": self._terminal_of(run) if run.running else None,
         }
         if whole:
             said["all_conversations"] = [
@@ -325,11 +346,26 @@ class Dashboard:
             said["left_out"] = 0 if noted else self.conversations.listed(host).left_out
         return said
 
-    def _has_terminal(self, run: Run) -> bool:
-        """Whether the launcher of a run shows its terminal, see
-        remote/door.py."""
+    def _terminal_of(self, run: Run) -> int | None:
+        """The process id of the launcher of a run, which its terminal is
+        asked for by, where that shows it, see remote/door.py."""
+        if run.launcher is None:
+            return None
         listened = self.catalogue.base.state.terminals_dir
-        return bool(sockets_of(listened, run.container))
+        shown = os.path.exists(launcher_socket(listened, run.launcher.pid))
+        return run.launcher.pid if shown else None
+
+    @property
+    def starters_dir(self) -> str:
+        """Where a session is asked for, see web/starting.py."""
+        return self.catalogue.base.state.starters_dir
+
+    @property
+    def starts(self) -> Starts:
+        """Whether a session can be started from here."""
+        if not self._starting:
+            return Starts.OFF
+        return Starts.UP if launcher_sockets(self.starters_dir) else Starts.DOWN
 
     def runs_said(self, snapshot: Snapshot, live: Mapping[str, RunLive]) -> list[dict]:
         """The running runs and the latest RECENT_RUNS others."""
@@ -358,6 +394,7 @@ class Dashboard:
             "egress_proxy": EGRESS_PROXY,
             "state_dir": self.catalogue.base.state.top,
             "version": __version__,
+            "starts": self.starts.value,
         }
 
     def _totals(self, snapshot: Snapshot, live: Mapping[str, RunLive]) -> dict:
@@ -997,14 +1034,17 @@ def wired(
     host: Host,
     lister: Callable[[], Listing] = list_containers,
     follower: Callable[[Project], Follower] | None = None,
+    *,
+    starting: bool = False,
 ) -> Wired:
     """The dashboard of a host's state directory, see Wired: docker
     listed by lister, and each project with a session that runs followed
-    by what follower makes, the feed's own without one."""
+    by what follower makes, the feed's own without one. starting: whether
+    the user has sessions started from it."""
     catalogue = Catalogue(host, lister)
     hub = Hub()
     conversations = Conversations(host)
-    made = Dashboard(catalogue, conversations, Reaches(host))
+    made = Dashboard(catalogue, conversations, Reaches(host), starting=starting)
     feed = LiveFeed(catalogue, hub, made.payload, follower)
     made.feed = feed
     # Figures made since the runs were last said have them said again

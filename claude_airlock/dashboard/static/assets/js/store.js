@@ -1,8 +1,9 @@
 // What the pages share, as signals a page reads and is drawn again by as
 // they change: the runs as the stream last said them, the latest activity
 // of the running sessions, the notes of following them, whether the
-// stream is open, the name of each project, and how the reader chose to
-// see events, kept for the pages opened after.
+// stream is open, the name of each project, the overlay open over the
+// page, and how the reader chose to see events, kept for the pages opened
+// after.
 
 import { batch, signal } from "@preact/signals";
 import { serverNow, toldAt } from "./clock.js";
@@ -15,6 +16,12 @@ import { keep, kept } from "./dom.js";
  * An event of activity as it is kept: with its number in the order the
  * stream told of it, which is its key
  * @typedef {ActivityItem & { seq: number }} Activity
+ */
+
+/**
+ * What can be open over a page: what is searched, the keys, or the
+ * projects a session can be started in
+ * @typedef {"palette" | "help" | "start"} Overlay
  */
 
 /**
@@ -41,6 +48,9 @@ export const connection = signal(/** @type {Connection} */ ("connecting"));
 // The name of each project by its slug, as the runs and the list of
 // projects said it
 export const names = signal(/** @type {ReadonlyMap<string, string>} */ (new Map()));
+
+// The overlay open, one at a time
+export const overlay = signal(/** @type {Overlay | null} */ (null));
 
 // Whether each event says the time since the event before it, as it does
 // once the reader asked for that (d)

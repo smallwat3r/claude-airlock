@@ -10,7 +10,8 @@ token.
   network.py        the places the runs reached
   stream.py         what the running sessions do, as server-sent events
   terminals.py      the terminal of a running session, shown and typed
-                    into, behind a key of its own"""
+                    into, behind a key of its own
+  sessions.py       a session started, behind that key too"""
 
 from __future__ import annotations
 
@@ -26,6 +27,7 @@ from . import (
     pages,
     projects,
     runs,
+    sessions,
     stream,
     terminals,
 )
@@ -38,7 +40,7 @@ def api_router() -> APIRouter:
     api = APIRouter(
         prefix=API, dependencies=[Depends(authorised)], default_response_class=Json
     )
-    routed = (overview, runs, projects, conversations, network, stream, terminals)
-    for each in routed:
+    reads = (overview, runs, projects, conversations, network, stream)
+    for each in (*reads, terminals, sessions):
         api.include_router(each.router)
     return api

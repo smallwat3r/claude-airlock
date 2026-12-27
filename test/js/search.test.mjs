@@ -7,6 +7,7 @@ import {
   asks,
   highlighted,
   parseQuery,
+  projectsOf,
   toggledQuery,
   search,
   statusWord,
@@ -171,4 +172,27 @@ test("a button writes its keys over those typed, and pressed lets go of them, th
   assert.equal(toggledQuery("link:a1", "link:a1 redis", known), "redis");
   assert.equal(toggledQuery("link:a1", "link:a1", known), "");
   assert.equal(toggledQuery("", "is:wrong redis", known), "redis");
+});
+
+test("a project is chosen among the projects alone, by its name or its path", () => {
+  /** @type {object[]} */
+  const chosen = [];
+  /** @param {string} kind @param {string} title @param {object} more */
+  const item = (kind, title, more = {}) =>
+    /** @type {any} */ ({ kind, key: title, title, sub: `/code/${title}`, hay: title, ...more });
+  const items = projectsOf(
+    [
+      item("project", "api", { slug: "api-1a2b3c4d", href: "#/projects/api-1a2b3c4d" }),
+      item("session", "fix the api", { href: "#/runs/x" }),
+      item("project", "web", { slug: "web-1a2b3c4d", href: "#/projects/web-1a2b3c4d" }),
+    ],
+    (project) => chosen.push(project),
+  );
+  const { items: shown } = search(items, "api");
+  assert.deepEqual(
+    shown.map(({ title, href }) => [title, href]),
+    [["api", undefined]],
+  );
+  shown[0]?.run?.();
+  assert.deepEqual(chosen, [{ slug: "api-1a2b3c4d", name: "api" }]);
 });
