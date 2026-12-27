@@ -22,9 +22,16 @@ from fastapi import APIRouter, Depends, Path, Query, Request
 
 from ...api import Stale
 from ...data.conversations import BeingRead
+from ...trace.sections.changes import MOST_FILES
 from ...trace.views import Section
 from ..dependencies import DashboardDep, Segment
-from ..params import CommandsAsked, EventAsked, EventsAsked
+from ..params import (
+    CommandsAsked,
+    EventAsked,
+    EventsAsked,
+    ReviewAsked,
+    ReviewedAsked,
+)
 from ..responses import Json, being_read
 
 # Seconds a route waits for a trace in the making, and seconds after
@@ -166,6 +173,37 @@ async def commands(
             asked.offset,
             asked.limit,
             TRACE_WAIT_SECONDS,
+        )
+
+    return await answered(ask, limiter)
+
+
+@router.get("/review")
+async def review(
+    project: Segment,
+    conversation: Segment,
+    asked: Annotated[ReviewAsked, Query()],
+    dashboard: DashboardDep,
+    limiter: ReadersDep,
+) -> Json:
+    def ask() -> dict:
+        return dashboard.review(project, conversation, asked.turn, TRACE_WAIT_SECONDS)
+
+    return await answered(ask, limiter)
+
+
+@router.get("/review/{file}")
+async def reviewed(
+    project: Segment,
+    conversation: Segment,
+    file: Annotated[int, Path(ge=0, lt=MOST_FILES)],
+    asked: Annotated[ReviewedAsked, Query()],
+    dashboard: DashboardDep,
+    limiter: ReadersDep,
+) -> Json:
+    def ask() -> dict:
+        return dashboard.reviewed(
+            project, conversation, file, asked.turn, asked.made, TRACE_WAIT_SECONDS
         )
 
     return await answered(ask, limiter)

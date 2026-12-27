@@ -43,6 +43,11 @@ what starts a session are web/'s own.
                                              the programs it started,
                                              those chosen, a page at a
                                              time
+  GET .../ID/review[?turn=N]                 the files it changed, or a
+                                             turn of it, each with the
+                                             lines its changes come to
+  GET .../ID/review/N[?turn=N&made=MADE]     what it changed in one of
+                                             them, as one diff
   GET .../ID/turns, timeline, troubles, changes, processes
                                              a section of its trace,
                                              see Section of views.py
@@ -950,6 +955,45 @@ class Dashboard:
             "offset": min(offset, total),
             "commands": said,
         }
+
+    def review(
+        self,
+        slug: str,
+        conversation: str,
+        turn: int | None = None,
+        wait: float | None = None,
+    ) -> dict:
+        """The files a conversation changed, or one turn of it, each with
+        what all the changes of it come to, see TraceView.review."""
+        view, _ = self._trace(slug, conversation, wait)
+        files = view.review(turn)
+        return {
+            "made": view.made,
+            "files": files,
+            "added": sum(file["added"] for file in files),
+            "removed": sum(file["removed"] for file in files),
+            "unlisted": view.section(Section.CHANGES)["unlisted"],
+        }
+
+    def reviewed(
+        self,
+        slug: str,
+        conversation: str,
+        place: int,
+        turn: int | None = None,
+        made: float | None = None,
+        wait: float | None = None,
+    ) -> dict:
+        """What a conversation changed in a file, or one turn of it, as
+        one diff, by the place of the file in its review. With made, Stale
+        when the trace is another by now, see event."""
+        view, _ = self._trace(slug, conversation, wait)
+        if made is not None and made != view.made:
+            raise Stale(view.made)
+        found = view.reviewed(place, turn)
+        if found is None:
+            raise NotFound("no such file")
+        return {"made": view.made, "file": found}
 
     def event(
         self,

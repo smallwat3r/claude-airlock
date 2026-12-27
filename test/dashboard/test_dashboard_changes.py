@@ -86,6 +86,7 @@ def test_each_file_is_said_with_the_calls_that_changed_it_in_turn_order():
         "added": 3,
         "removed": 1,
         "failed": False,
+        "agent": False,
     }
     assert (first["added"], first["removed"], first["failed"]) == (3, 3, 0)
     assert (first["first"], first["last"]) == (1.0, 7.0)

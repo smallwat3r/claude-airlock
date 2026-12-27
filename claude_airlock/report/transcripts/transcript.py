@@ -61,11 +61,15 @@ from .entries import (
 from .given import digest_of
 from .kinds import Block, Entry
 from .outcomes import (
+    FILE_TOOLS,
+    NO_PATCH,
     SERVER_RESULTS,
     ChangedFile,
     Outcome,
+    Patch,
     files_changed,
     outcome,
+    patch_noted,
     said_source,
 )
 from .told import (
@@ -975,6 +979,16 @@ class Walk:
             return ()
         return tuple(files_changed(entry, self._project_dir))
 
+    @staticmethod
+    def _patched_with(
+        told: dict[int, int], entry: dict, block: dict, tool: str
+    ) -> Patch:
+        """What a tool that writes a file changed in it that a result is
+        told with, as the files a command changed, see _changed_with."""
+        if tool not in FILE_TOOLS or not _first_of_entry(told, entry, block):
+            return NO_PATCH
+        return patch_noted(entry)
+
     def end(self) -> None:
         """Mark the calls that were left without a result. Not one whose
         result the other part of the transcript has (see OtherPart): it
@@ -998,6 +1012,7 @@ class Walk:
                 issued.name,
                 issued.source,
                 self._changed_with(told, entry, block),
+                self._patched_with(told, entry, block, issued.name),
             )
             self._ended(issued.event, ended)
         self._open.clear()
@@ -1260,6 +1275,7 @@ class Walk:
             issued.name,
             issued.source,
             self._changed_with(self._first_results, entry, block),
+            self._patched_with(self._first_results, entry, block, issued.name),
         )
         if issued.event:
             self._ended(issued.event, ended)

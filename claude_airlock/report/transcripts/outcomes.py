@@ -297,6 +297,12 @@ def _hunk_lines(hunk: dict) -> list[str]:
     return ["@@ -{},{} +{},{} @@".format(*spans), *lines]
 
 
+def _diff_lines(hunks: object) -> tuple[str, ...]:
+    """The hunks of a diff Claude Code noted as the lines of it."""
+    given = (hunk for hunk in every(hunks) if isinstance(hunk, dict))
+    return tuple(line for hunk in given for line in _hunk_lines(hunk))
+
+
 @dataclass(frozen=True)
 class ChangedFile:
     """A file a command changed, as Claude Code noted with its result."""
@@ -309,12 +315,15 @@ class ChangedFile:
     # What changed, as the lines of a diff: none for a file that Claude
     # Code only names
     diff: tuple[str, ...] = ()
+    # Whether the command removed it
+    deleted: bool = False
 
     def fields(self) -> dict:
         """The file as one of the values of the result it is of."""
         return {
             "path": self.path,
             "created": self.created,
+            "deleted": self.deleted,
             "outside": self.outside,
             "diff": list(self.diff),
         }
@@ -336,12 +345,12 @@ def files_changed(entry: dict, project_dir: str) -> list[ChangedFile]:
         path = file.get("filePath") if isinstance(file, dict) else None
         if not isinstance(path, str):
             continue
-        hunks = [hunk for hunk in every(file.get("hunks")) if isinstance(hunk, dict)]
         changed[path] = ChangedFile(
             path,
             created=bool(file.get("created")),
             outside=outside(path, project_dir, cwd),
-            diff=tuple(line for hunk in hunks for line in _hunk_lines(hunk)),
+            diff=_diff_lines(file.get("hunks")),
+            deleted=bool(file.get("deleted")),
         )
     for path in every(noted.get("changedFiles")):
         if isinstance(path, str) and path not in changed:
@@ -349,6 +358,34 @@ def files_changed(entry: dict, project_dir: str) -> list[ChangedFile]:
                 path, created=False, outside=outside(path, project_dir, cwd)
             )
     return list(changed.values())
+
+
+@dataclass(frozen=True)
+class Patch:
+    """What a tool that writes a file changed in it, as Claude Code noted
+    with its result: the lines of a diff of the whole file, each hunk
+    under the line that says where it is. Of a call of a subagent it notes
+    no lines, only whether the file was made."""
+
+    created: bool = False
+    diff: tuple[str, ...] = ()
+
+    def fields(self) -> dict:
+        """The patch as one of the values of the result it is of."""
+        return {"created": self.created, "diff": list(self.diff)}
+
+
+# Of a result that notes none
+NO_PATCH = Patch()
+
+
+def patch_noted(entry: dict) -> Patch:
+    """What Claude Code noted with a result that its call changed in the
+    file it names, see Patch."""
+    result = entry.get("toolUseResult")
+    noted = result if isinstance(result, dict) else {}
+    kinds = (noted.get("type"), entry.get("toolResultWriteKind"))
+    return Patch("create" in kinds, _diff_lines(noted.get("structuredPatch")))
 
 
 @dataclass(frozen=True)
@@ -372,6 +409,8 @@ class Outcome:
     output_size: int | None = None
     # The files a command changed
     changed: tuple[ChangedFile, ...] = ()
+    # What a tool that writes a file changed in it
+    patch: Patch = NO_PATCH
     # The signs that its output was written to instruct the session
     planted: tuple[Planted, ...] = ()
     # What it reached outside the sandbox, through Anthropic, as its
@@ -423,6 +462,8 @@ class Outcome:
         if self.changed:
             fields["changed"] = [file.fields() for file in self.changed]
             fields["outside_project"] = self.outside_project
+        if self.patch != NO_PATCH:
+            fields["patch"] = self.patch.fields()
         if self.outside_sandbox:
             fields["outside_sandbox"] = self.outside_sandbox
         if self.subagent:
@@ -493,6 +534,7 @@ def outcome(
     tool: str,
     source: str,
     changed: Sequence[ChangedFile],
+    patch: Patch = NO_PATCH,
 ) -> Outcome:
     """How a tool call ended, from when it was issued, the entry of its
     result, the result itself and the name of the tool: whether it
@@ -505,10 +547,10 @@ def outcome(
     result of a call that ran on Anthropic's side is read as it is
     written, see server_output.
 
-    The files changed are those the walk read of the entry, see
-    files_changed: Claude Code notes them once for the entry, which holds
-    one result, and an entry the session wrote with many is not read
-    again for each."""
+    The files changed, and the patch of the file its tool writes, are
+    those the walk read of the entry, see files_changed and patch_noted:
+    Claude Code notes them once for the entry, which holds one result, and
+    an entry the session wrote with many is not read again for each."""
     if block.get("type") in SERVER_RESULTS:
         output, failed = server_output(block)
     else:
@@ -530,6 +572,7 @@ def outcome(
         output_kept=output_kept,
         output_size=held,
         changed=tuple(changed),
+        patch=patch,
         planted=result_planted(tool, output, source),
         outside_sandbox=sent_outside(tool, output),
         subagent=_subagent_of(tool, noted, output),

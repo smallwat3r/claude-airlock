@@ -21,6 +21,9 @@ database that a page asks a part of at a time.
             it, and what a query tells it by and puts it in order by, the
             places of the programs that started it among it (see
             Commands.lines)
+  reviewed  each file it changed (see changes.py): the calls that changed
+            it, and what each changed, which a page is given as one diff
+            (see composed.py)
 
 A view is made in memory (see made_view), where the dashboard keeps the
 latest it made, and saved whole to a file, where the launcher keeps one
@@ -72,6 +75,7 @@ from ...report.transcripts.summary import Flag
 from ...report.unicode_known import known_lower
 from ...report.worked import Worked
 from ...settings import Host
+from .composed import How, Step, composed
 from .lists import counted_of, cut
 from .sections.agents import Agents
 from .sections.changes import Changes
@@ -119,6 +123,8 @@ PUT_ASIDE_IN_MEMORY = "PRAGMA temp_store = MEMORY"
 # The most bytes of the events of one trace kept whole, as JSON: past it,
 # those after are kept without their one page, see TraceView.event
 MOST_KEPT_BYTES = 96 << 20
+# Of how many turns the review of a view is kept, see TraceView.review
+MOST_REVIEWS = 64
 # How many rows are written at once as a view is made, what is held of
 # them meanwhile
 ROWS_AT_ONCE = 1000
@@ -155,8 +161,9 @@ HELD_ABOUT = ("made", "events", "commands", "settled", "span", "spent", "why")
 # What a view being saved is named until it is, see TraceView.save
 SAVING_PREFIX = "."
 SAVING_SUFFIX = ".making"
-# What adds an event and a command to a view
+# What adds an event, a file changed and a command to a view
 EVENT_ADDED = "INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+REVIEWED_ADDED = "INSERT INTO reviewed VALUES (?, ?)"
 COMMAND_ADDED = "INSERT INTO commands VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 
 SCHEMA = """
@@ -190,6 +197,7 @@ CREATE TABLE commands (
     tree TEXT NOT NULL,
     said TEXT NOT NULL
 );
+CREATE TABLE reviewed (place INTEGER PRIMARY KEY, kept BLOB NOT NULL);
 """
 
 # What each kind of command a query can ask for is told by, of those that
@@ -240,16 +248,19 @@ class Collector(Protocol):
 
 
 def collectors(
-    cost: float | None = None, timeline: Timeline | None = None
+    cost: float | None = None,
+    timeline: Timeline | None = None,
+    changes: Changes | None = None,
 ) -> dict[Section, Collector]:
     """A collector of each section with nothing added yet: the turns with
-    what the session cost, see Turns, and the timeline the one given, for
-    what each tool took to be read of it too (see Timeline.timed)."""
+    what the session cost, see Turns, and the timeline and the changes
+    those given, for what each tool took and what each file is reviewed by
+    to be read of them too (see Timeline.timed and Changes.reviewed)."""
     return {
         Section.AGENTS: Agents(),
         Section.TURNS: Turns(cost=cost),
         Section.TIMELINE: Timeline() if timeline is None else timeline,
-        Section.CHANGES: Changes(),
+        Section.CHANGES: Changes() if changes is None else changes,
         Section.TOLD: Told(),
         Section.TROUBLES: Troubles(),
     }
@@ -509,6 +520,88 @@ def _new_database() -> sqlite3.Connection:
     return db
 
 
+class Became(enum.StrEnum):
+    """What became of a file by the changes of a conversation."""
+
+    ADDED = "added"
+    MODIFIED = "modified"
+    DELETED = "deleted"
+    # Made and removed again
+    GONE = "gone"
+
+
+@dataclass(frozen=True)
+class ReviewedFile:
+    """A file a conversation changed, for its review: its path, whether it
+    is outside the project, the calls that changed it, all of them or
+    those of one turn, and what those that did not fail changed (see
+    Step), each by the place of its call among all of them."""
+
+    place: int
+    path: str
+    outside: bool
+    changes: dict[int, dict]
+    more: int
+    steps: list[tuple[int, Step]]
+
+    @classmethod
+    def read(cls, place: int, kept: bytes, turn: int | None) -> ReviewedFile:
+        """What a view keeps of a file, see Changes.reviewed."""
+        said = json.loads(_inflated(kept))
+        file = said["file"]
+        changes = {
+            at: change
+            for at, change in enumerate(file["changes"])
+            if turn is None or change["turn"] == turn
+        }
+        steps = [(at, Step.read(step)) for at, step in said["steps"] if at in changes]
+        return cls(place, file["path"], file["outside"], changes, file["more"], steps)
+
+    @property
+    def became(self) -> Became:
+        """What became of it, as its first and last changes say."""
+        if not self.steps:
+            return Became.MODIFIED
+        made, gone = self.steps[0][1].makes, self.steps[-1][1].removes
+        if made:
+            return Became.GONE if gone else Became.ADDED
+        return Became.DELETED if gone else Became.MODIFIED
+
+    def _head(self, added: int, removed: int) -> dict:
+        return {
+            "place": self.place,
+            "path": self.path,
+            "outside": self.outside,
+            "became": self.became.value,
+            "added": added,
+            "removed": removed,
+            "changes": len(self.changes),
+            "failed": sum(one["failed"] is True for one in self.changes.values()),
+            "last": max(one["t"] for one in self.changes.values()),
+        }
+
+    def listed(self) -> dict:
+        """As the list of the files says it."""
+        made = composed(self.steps)
+        return self._head(made.added, made.removed)
+
+    def said(self) -> dict | None:
+        """Whole, with its diff: the calls each hunk is of by their place
+        among those said with it. None where no call of the turn asked for
+        changed it."""
+        if not self.changes:
+            return None
+        made = composed(self.steps)
+        return {
+            **self._head(made.added, made.removed),
+            "parts": made.parts,
+            "calls": {str(at): change for at, change in self.changes.items()},
+            # What changed it unseen, and what is not in the diff for its size
+            "unseen": sum(step.how is How.UNSEEN for _, step in self.steps),
+            "left_out": made.left_out + self.more,
+        }
+
+
 class TraceView:
     """The view of a trace, see the module: the conversation it is of,
     what its about says, its events and its commands, asked of its
@@ -524,6 +617,9 @@ class TraceView:
         self._db = db
         self._about = {name: about[name] for name in HELD_ABOUT if name in about}
         self._lock = threading.Lock()
+        # What review said, of the whole and of each turn asked for
+        self._reviews: dict[int | None, list[dict]] = {}
+        self._reviewing = threading.Lock()
         # What its database holds in memory, none for one read from a file
         self.bytes = held
 
@@ -691,6 +787,35 @@ class TraceView:
             "values": None if whole is None else json.loads(_inflated(whole)),
         }
 
+    def review(self, turn: int | None = None) -> list[dict]:
+        """The files it changed, or that a turn of it did, in the order
+        they were first changed: what became of each, and the lines all of
+        its changes come to, see ReviewedFile. Kept once made: a page asks
+        for it again as it comes back to it."""
+        with self._reviewing:
+            found = self._reviews.get(turn)
+            if found is None:
+                with self._lock:
+                    rows = self._db.execute(
+                        "SELECT place, kept FROM reviewed ORDER BY place"
+                    ).fetchall()
+                files = (ReviewedFile.read(place, kept, turn) for place, kept in rows)
+                found = [file.listed() for file in files if file.changes]
+                if len(self._reviews) >= MOST_REVIEWS:
+                    self._reviews.clear()
+                self._reviews[turn] = found
+        return found
+
+    def reviewed(self, place: int, turn: int | None = None) -> dict | None:
+        """The diff of a file it changed, by its place among them, see
+        ReviewedFile, of all its changes or of those of a turn. None for a
+        place that holds none."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT kept FROM reviewed WHERE place = ?", (place,)
+            ).fetchone()
+        return None if row is None else ReviewedFile.read(place, row[0], turn).said()
+
     def commands(
         self, query: CommandQuery, offset: int, limit: int
     ) -> tuple[int, list[dict]]:
@@ -817,7 +942,8 @@ def made_view(
     sessions = sessions or Sessions()
     tally = Tally(proxied_containers(traced.events), sessions=sessions)
     timeline = Timeline()
-    sections = collectors(traced.figures.cost, timeline)
+    changes = Changes()
+    sections = collectors(traced.figures.cost, timeline, changes)
     ties = tied(traced.events, sessions)
     # How many events of the record each session has
     recorded: Counter[NotedStay] = Counter()
@@ -841,6 +967,13 @@ def made_view(
                 db.executemany(EVENT_ADDED, rows)
                 rows.clear()
     db.executemany(EVENT_ADDED, rows)
+    db.executemany(
+        REVIEWED_ADDED,
+        (
+            (place, _deflated(json.dumps(kept), deflated))
+            for place, kept in changes.reviewed()
+        ),
+    )
     commands = made_commands(traced.events, ties)
     db.executemany(
         COMMAND_ADDED,

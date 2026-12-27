@@ -20,6 +20,7 @@ from dashboard_harness import (
     recorded_session,
 )
 from harness import wait_until
+from transcribed import call, prompt, result
 
 from claude_airlock import __version__
 from claude_airlock.dashboard.data import conversations
@@ -418,3 +419,55 @@ class LiveRoutesTest(ServedTest):
         activity = told["activity"]
         assert (activity["run"], activity["conversation"]) == (run["id"], None)
         assert activity["event"]["lines"] == ["curl https://evil.test"]
+
+
+class ReviewRoutesTest(ServedTest):
+    """The files a conversation changed, each as one diff, from what Claude
+    Code writes of its calls to what a page is given."""
+
+    CONVERSATION = str(uuid.UUID(int=9))
+
+    @pytest.fixture(autouse=True)
+    def edited(self, served: None) -> None:
+        def patch(start: int, *lines: str) -> dict:
+            old, new = (
+                sum(line[0] in kinds for line in lines) for kinds in (" -", " +")
+            )
+            spans = {"oldStart": start, "oldLines": old}
+            spans |= {"newStart": start, "newLines": new}
+            return {"structuredPatch": [{**spans, "lines": list(lines)}]}
+
+        asked: dict = {"file_path": "/p/a.py", "old_string": "b", "new_string": "c"}
+        entries = (
+            prompt("rename it"),
+            call("c1", "Edit", **asked),
+            result("c1", "ok", toolUseResult=patch(7, " a", "-b", "+c")),
+            call("c2", "Edit", **asked),
+            result("c2", "ok", toolUseResult=patch(8, "-c", "+d")),
+        )
+        recorded_session(self, "claude-proj", self.CONVERSATION, entries)
+        (project,) = self.said("/projects")["projects"]
+        self.review = (
+            f"/projects/{project['slug']}/conversations/{self.CONVERSATION}/review"
+        )
+
+    def test_a_file_edited_twice_is_one_diff(self):
+        said = self.said(self.review)
+        (file,) = said["files"]
+        assert (file["path"], file["became"], file["changes"]) == (
+            "/p/a.py",
+            "modified",
+            2,
+        )
+        assert (said["added"], said["removed"], said["unlisted"]) == (1, 1, 0)
+        whole = self.said(f"{self.review}/0?made={said['made']!r}")["file"]
+        ((hunk,),) = [part["hunks"] for part in whole["parts"]]
+        assert (hunk["old"], hunk["new"]) == (7, 7)
+        assert hunk["lines"] == [" a", "-b", "+d"]
+
+    def test_a_turn_or_a_file_that_is_not_there_is_none(self):
+        assert self.said(f"{self.review}?turn=2")["files"] == []
+        for asked, status in (("/0?turn=2", 404), ("/1", 404), ("?turn=0", 400)):
+            answer = self.with_token(f"/api/v1{self.review}{asked}")
+            assert answer.status == status, asked
+        assert self.with_token(f"/api/v1{self.review}/0?made=1").status == 409

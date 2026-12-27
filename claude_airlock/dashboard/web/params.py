@@ -51,6 +51,8 @@ from ..trace.traces import Choice
 MOST_NAMES = 50
 # The latest time a parameter takes, the year 5138: past any a run had
 MOST_WHEN = 1e11
+# The highest number of a turn, as TURN_NUMBER of api.py has it
+MOST_TURN = 999_999_999
 
 Names = Annotated[list[str], Field(max_length=MOST_NAMES)]
 # Of link, turn, near, flag and not_flag, which are counted once split on
@@ -218,6 +220,20 @@ class CommandsAsked(PageAsked):
 class EventAsked(Asked):
     """What GET .../events/N takes: when the trace its place was read
     from was made, as the list of the events said it."""
+
+    made: float | None = None
+
+
+class ReviewAsked(Asked):
+    """What GET .../review takes: the number of the one turn whose changes
+    are asked for, those of every turn without."""
+
+    turn: Annotated[int, Field(ge=1, le=MOST_TURN)] | None = None
+
+
+class ReviewedAsked(ReviewAsked):
+    """What GET .../review/N takes: the turn too, and when the trace the
+    place of the file was read from was made, as the review said it."""
 
     made: float | None = None
 
