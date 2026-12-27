@@ -241,11 +241,11 @@ overview they open on, with the two builds that failed and why, over
 the timeline with a lane for each of its four
 subagents](img/dashboard-session.png)
 
-How the sandbox was started (runtime, image, limits, network, what was
-recorded, the doors opened, plugins and MCP servers), its memory,
-processes and CPU right now, then its conversation, which follows the
-session as it runs. Until Claude Code writes the conversation, a live
-log of the session and its health stand in for it.
+Its memory, processes and CPU right now, then its conversation, which
+follows the session as it runs. Until Claude Code writes the
+conversation, a live log of the session and its health stand in for it.
+The `sandbox` line says how it was started: click it for the image,
+limits, network, what was recorded, plugins and MCP servers.
 
 `sessions` lists every session, latest first. Its filter covers them
 all: `reached:pypi.org` lists the sessions that reached a host.

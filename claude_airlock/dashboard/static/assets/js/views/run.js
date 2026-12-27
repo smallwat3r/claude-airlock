@@ -1,5 +1,5 @@
-// One run of claude-airlock: the session and how its sandbox was started
-// side by side, with how it does now while it runs, then its
+// One run of claude-airlock: how it does now while it runs, how its
+// sandbox was started, in a line that opens on the rest, then its
 // conversation as --trace tells of it, last: one that is long would push
 // what comes after it out of reach. Its health is a tab of the
 // conversation. Until a running session has a conversation to show, the
@@ -47,7 +47,7 @@ import {
 } from "./parts.js";
 
 /** @import { ComponentChildren } from "preact" */
-/** @import { Run, RunDetail } from "../types" */
+/** @import { Run, RunDetail, Started } from "../types" */
 
 // What the log of a running session leaves out as the page opens: the
 // samples of its health, drawn under it
@@ -105,9 +105,24 @@ function Lines({ values }) {
   );
 }
 
-/** @param {{ run: Run }} props */
-function SandboxFacts({ run }) {
-  const started = run.started;
+/**
+ * How the sandbox of a run was started, in a line: what holds it, and
+ * what is open to it
+ * @param {{ started: Started | null }} props
+ */
+function SandboxSaid({ started }) {
+  if (!started) return "not recorded";
+  return h(
+    "span",
+    { class: "tags" },
+    started.runtime,
+    h(NetworkTag, { started }),
+    openTags(started),
+  );
+}
+
+/** @param {{ started: Started | null }} props */
+function SandboxFacts({ started }) {
   if (!started) {
     return h(Empty, {
       text: "how it was started is not recorded",
@@ -139,36 +154,37 @@ function SandboxFacts({ run }) {
   });
 }
 
-/** @param {{ run: RunDetail }} props */
+/**
+ * What the head of the page does not say of the session itself
+ * @param {{ run: RunDetail }} props
+ */
 function SessionFacts({ run }) {
   return h(Facts, {
     rows: [
-      [
-        "project",
-        h("a", { class: "link", href: link.project(run.project.slug) }, run.project.name),
-      ],
       ["path", run.project.path],
       ["container", run.container],
-      [
-        "started",
-        h(
-          "span",
-          null,
-          fmt.fullTime(run.start),
-          " ",
-          h("span", { class: "text-quiet" }, h(Ago, { epoch: run.start })),
-        ),
-      ],
+      ["started", fmt.fullTime(run.start)],
       run.over ? ["ended", fmt.fullTime(run.over)] : null,
-      ["up", h(Length, { run })],
       run.launcher ? ["launcher", `pid ${run.launcher}`] : null,
-      ["conversations", fmt.count(run.conversations)],
     ],
   });
 }
 
 /**
- * How a running run does now: its latest health against its limits, and
+ * The session and its sandbox, folded to a line
+ * @param {{ run: RunDetail }} props
+ */
+function AboutSession({ run }) {
+  const { started } = run;
+  return h(
+    Panel,
+    { title: "sandbox", count: h(SandboxSaid, { started }), folded: true },
+    h("div", { class: "about" }, h(SandboxFacts, { started }), h(SessionFacts, { run })),
+  );
+}
+
+/**
+ * How a running run does now: its latest health against its limits, after
  * what the feed saw of it
  * @param {{ run: Run }} props
  */
@@ -176,8 +192,18 @@ function LiveNow({ run }) {
   const point = latestHealth(run);
   const seen = run.live;
   return h(
-    "div",
-    { class: "now" },
+    Panel,
+    {
+      title: "now",
+      count: seen
+        ? [
+            `${fmt.plural(seen.events, "event")} seen`,
+            seen.wrong
+              ? h("span", { class: "text-critical" }, `, ${fmt.count(seen.wrong)} flagged`)
+              : null,
+          ]
+        : null,
+    },
     point
       ? h(
           "div",
@@ -203,16 +229,6 @@ function LiveNow({ run }) {
           }),
         )
       : h("p", { class: "text-quiet" }, `health ${healthMissing(run)}`),
-    seen
-      ? h(
-          "p",
-          { class: "now__seen" },
-          `${fmt.plural(seen.events, "event")} seen`,
-          seen.wrong
-            ? h("span", { class: "text-critical" }, `, ${fmt.count(seen.wrong)} flagged`)
-            : null,
-        )
-      : null,
   );
 }
 
@@ -457,25 +473,12 @@ export function RunPage({ run: id }) {
           h(HealthBoard, { points, empty: healthMissing(run), runsOn: true }),
         )
       : null;
-  // The session, as it runs what it does now and its health, then what
-  // it did, at the foot for its events to run as long as they go
+  // What it does now as it runs, how it was started, then what it did, at
+  // the foot for its events to run as long as they go
   return [
     h(RunHeader, { run }),
-    h(
-      "div",
-      null,
-      h(
-        "section",
-        { class: "about", "aria-label": "About this session" },
-        h(Panel, { title: "session" }, h(SessionFacts, { run })),
-        h(Panel, { title: "sandbox" }, h(SandboxFacts, { run })),
-        h(
-          "div",
-          { class: "slot" },
-          running ? h(Panel, { title: "now" }, h(LiveNow, { run })) : null,
-        ),
-      ),
-    ),
+    h("div", { class: "slot" }, running ? h(LiveNow, { run }) : null),
+    h("div", null, h(AboutSession, { run })),
     h(
       "div",
       { class: "slot" },
