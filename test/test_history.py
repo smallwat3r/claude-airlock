@@ -252,7 +252,7 @@ class HistoryTest(LauncherTest):
 
     def test_the_directory_claude_code_names_a_project_by_is_not_covered(self):
         below = "/".join(["a-directory-with-a-long-name"] * 8)
-        # As Claude Code names them, see test_copies.py: cut past 200
+        # As Claude Code names them, see test_copies_subagents.py: cut past 200
         # characters with a hash added, two dashes for a character past
         # the Basic Multilingual Plane
         dashed = "-home-sandbox-" + below.replace("/", "-")
