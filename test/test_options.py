@@ -302,21 +302,6 @@ class OptionsTest(LauncherTest):
         ):
             assert networks.SessionNetwork.from_label(name, label) is None, label
 
-    def test_the_networks_sessions_shared_are_known_with_their_proxies(self):
-        egress, limited, full = (
-            "claude-egress-proxy",
-            "claude-airlock-ps-proxy",
-            "claude-airlock-proxy",
-        )
-        assert networks.SHARED_NETWORKS == {
-            "claude-airlock-open-net": set(),
-            "claude-airlock-net": {egress},
-            "claude-airlock-open-net-ps": {limited},
-            "claude-airlock-net-ps": {egress, limited},
-            "claude-airlock-open-net-full": {full},
-            "claude-airlock-net-full": {egress, full},
-        }
-
     def test_the_network_of_a_session_goes_once_it_is_over(self):
         # Its proxy is on it, and its capture until it is collected
         def ended(on: str) -> list[list[str]]:
@@ -390,31 +375,6 @@ class OptionsTest(LauncherTest):
         for kept in ("claude-busy.net", "claude-starting.net", "bridge", "their-own"):
             assert ["network", "rm", kept] not in calls
 
-    def test_a_shared_network_of_before_is_served_until_nothing_is_on_it(self):
-        # A launcher of before has sessions on two of them
-        busy = networks_env(
-            ("claude-airlock-net", "", "claude-egress-proxy claude-old"),
-            ("claude-airlock-open-net-ps", "", "claude-old-2"),
-            ("claude-airlock-open-net", "", ""),
-        )
-        result = self.launch(CLAUDE_AIRLOCK_NET_FILTER="1", **busy)
-        # No session joins one, a proxy that is started joins those it
-        # served, and one that nothing is on goes
-        assert "--network=claude-proj.net" in result.flags
-        egress = "claude-egress-proxy"
-        assert ["network", "connect", "claude-airlock-net", egress] in result.calls
-        joined = ["network", "connect", "claude-airlock-open-net-ps", egress]
-        assert joined not in result.calls
-        assert ["network", "rm", "claude-airlock-open-net"] in result.calls
-        for kept in ("claude-airlock-net", "claude-airlock-open-net-ps"):
-            assert ["network", "rm", kept] not in result.calls
-        # Once its sessions are gone
-        self.forget_calls()
-        free = networks_env(("claude-airlock-net", "", egress))
-        calls = self.launch(**free).calls
-        off = ["network", "disconnect", "--force", "claude-airlock-net", egress]
-        assert calls.index(off) < calls.index(["network", "rm", "claude-airlock-net"])
-
     def test_a_network_docker_does_not_make_is_fatal_with_its_word(self):
         said = "Error response from daemon: all predefined address pools have been"
         said += " fully subnetted"
@@ -434,8 +394,6 @@ class OptionsTest(LauncherTest):
                 *made_for("claude-c", True, settings.SocketAccess.FULL),
                 "claude-c.capture",
             ),
-            ("claude-airlock-net-ps", "", "claude-old"),
-            ("claude-airlock-open-net-ps", "", "claude-old-2"),
             ("their-own", "", ""),
         )
         with mock.patch.dict(os.environ, listed):
@@ -452,12 +410,7 @@ class OptionsTest(LauncherTest):
             for call in calls
             if call[:2] == ["network", "connect"] and call[3] == "claude-egress-proxy"
         ]
-        assert joined == [
-            "bridge",
-            "claude-a.net",
-            "claude-c.net",
-            "claude-airlock-net-ps",
-        ]
+        assert joined == ["bridge", "claude-a.net", "claude-c.net"]
 
     def test_a_reloaded_egress_proxy_keeps_the_sessions_their_way_out(self):
         listed = networks_env((*made_for("claude-a", filtered=True), "claude-a"))

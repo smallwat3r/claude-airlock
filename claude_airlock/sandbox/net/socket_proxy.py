@@ -58,7 +58,7 @@ def socket_proxy_name(settings: Settings) -> str:
     share. The limited one has its own name on purpose: a full-access sidecar
     left running must not be picked up as the limited one."""
     full = settings.docker_socket is SocketAccess.FULL
-    return SOCKET_PROXIES[SocketAccess.FULL if full else SocketAccess.LIMITED].name
+    return SOCKET_PROXIES[SocketAccess.FULL if full else SocketAccess.LIMITED]
 
 
 @dataclass

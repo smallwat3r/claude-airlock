@@ -57,14 +57,13 @@ MOST_WAITING=8
 # otherwise, for as long as it waits
 MOST_HELD=8
 
-# The same as HOST_PATTERN, CONTAINER_PATTERN, LONGEST_HOST, PORT_PATTERN,
-# HIGHEST_PORT and BY_PORT of asked_hosts.py
+# The same as HOST_PATTERN, CONTAINER_PATTERN, LONGEST_HOST, PORT_PATTERN
+# and HIGHEST_PORT of asked_hosts.py
 HOST='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$'
-CONTAINER='\.(capture|procs|internal|claude-[a-z0-9-]*(\.net)?)$'
+CONTAINER='\.(capture|procs|internal|claude-[a-z0-9-]*\.net)$'
 LONGEST_HOST=253
 PORT='^[1-9][0-9]{0,4}$'
 HIGHEST_PORT=65535
-BY_PORT=by-port
 ADDRESS='^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
 
 # The answer the launcher has about a host at a port, nothing when it has
@@ -130,8 +129,7 @@ while read -r channel address host port _; do
   if [[ "${address}" =~ ${ADDRESS} && "${host}" =~ ${HOST} ]] &&
     ! [[ "${host}" =~ ${CONTAINER} ]] &&
     ((${#host} <= LONGEST_HOST)) && [[ "${port:-}" =~ ${PORT} ]] &&
-    ((port <= HIGHEST_PORT)) && [[ -f "${tree}/${BY_PORT}" ]] &&
-    [[ -d "${tree}/waiting" ]]; then
+    ((port <= HIGHEST_PORT)) && [[ -d "${tree}/waiting" ]]; then
     asked="${host}:${port}"
     answer="$(answered "${tree}" "${asked}")"
     if [[ -z "${answer}" ]] && holds_fewer "${address}" &&

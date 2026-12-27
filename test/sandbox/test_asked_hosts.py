@@ -9,7 +9,6 @@ import io
 import json
 import os
 import re
-import shutil
 import stat
 import subprocess
 import threading
@@ -29,7 +28,6 @@ from claude_airlock.sandbox.net import asked_hosts, egress_proxy
 from claude_airlock.sandbox.net.networks import (
     EGRESS_NET,
     EGRESS_PROXY,
-    SHARED_NETWORKS,
     network_name,
 )
 from claude_airlock.settings import Host, Settings
@@ -153,7 +151,6 @@ class AskedHostsTest(LauncherTest):
         kept = sorted(str(p.relative_to(self.tree)) for p in self.tree.rglob("*.test*"))
         assert kept == ["allowed/yes.test:443", "refused/no.test:22"]
         assert (self.tree / "owner").exists()
-        assert (self.tree / asked_hosts.BY_PORT).is_file()
 
     def test_an_answer_is_listed_and_taken_back_for_the_next_request(self):
         asked = self.asked()
@@ -435,7 +432,6 @@ class AskedHostsTest(LauncherTest):
             f"{other}.{network_name(other)}",
             *(f"{name}.{network_name(other)}" for name in sidecars),
             f"{EGRESS_PROXY}.{EGRESS_NET}",
-            *(f"{other}.{network}" for network in sorted(SHARED_NETWORKS)),
             # Docker Desktop's name of the host
             "host.docker.internal",
             "gateway.docker.internal",
@@ -472,7 +468,6 @@ class AskedHostsTest(LauncherTest):
         assert f"LONGEST_HOST={asked_hosts.LONGEST_HOST}\n" in script
         assert f"PORT='{asked_hosts.PORT_PATTERN}'\n" in script
         assert f"HIGHEST_PORT={asked_hosts.HIGHEST_PORT}\n" in script
-        assert f"BY_PORT={asked_hosts.BY_PORT}\n" in script
 
     def test_a_yes_is_for_the_port_it_was_given_alone(self):
         asked = self.asked()
@@ -510,21 +505,7 @@ class AskedHostsTest(LauncherTest):
         ):
             assert At.named(name) is None, name
 
-    def test_a_directory_of_a_launcher_of_before_is_not_asked_for(self):
-        # Made by a launcher that kept a host alone, for a session that
-        # still runs: what it allowed is not taken for any port, and the
-        # helper does not wait for an answer it would never write
-        old = self.tree
-        for kept in asked_hosts.Hosts:
-            (old / kept).mkdir(parents=True)
-        (old / "allowed" / "example.com").touch()
-        started = time.monotonic()
-        said = self.helper(f"0 {ADDRESS} example.com 443", looks=200)
-        assert said == ["0 ERR"]
-        assert time.monotonic() - started < 5
-        assert list((old / "waiting").iterdir()) == []
-        # Nor is such an answer taken in a directory of now
-        shutil.rmtree(old)
+    def test_an_answer_about_a_host_alone_is_for_none_of_its_ports(self):
         asked = self.asked()
         (self.tree / "allowed" / "example.com").touch()
         assert self.helper(f"0 {ADDRESS} example.com 443") == ["0 ERR"]

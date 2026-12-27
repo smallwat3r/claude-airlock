@@ -225,7 +225,7 @@ class SocketProxyTest(LauncherTest):
             self.forget_calls()
             self.sidecar_for(mode)
             calls = self.calls()
-            name = socket_proxy.SOCKET_PROXIES[mode].name
+            name = socket_proxy.SOCKET_PROXIES[mode]
             started = next(i for i, call in enumerate(calls) if call[0] == "run")
             assert calls.index(["exec", name, *socket_proxy.PROXY_PROBE]) > started
 
@@ -313,9 +313,6 @@ class SocketProxyTest(LauncherTest):
             (*made_for("claude-b", filtered=True, socket=limited), "claude-b"),
             (*made_for("claude-c", filtered=True, socket=full), "claude-c"),
             (*made_for("claude-d", filtered=True), "claude-d"),
-            ("claude-airlock-net-ps", "", "claude-old"),
-            ("claude-airlock-open-net-full", "", "claude-old-2"),
-            ("claude-airlock-open-net", "", "claude-old-3"),
         )
         with mock.patch.dict(os.environ, listed):
             _, sidecar = self.sidecar_for(limited)
@@ -323,7 +320,7 @@ class SocketProxyTest(LauncherTest):
         # those of the other sessions of its mode, which keep their way to it
         assert "--network=claude-proj.net" in sidecar
         joined = [c[2] for c in self.calls() if c[:2] == ["network", "connect"]]
-        assert joined == ["claude-a.net", "claude-b.net", "claude-airlock-net-ps"]
+        assert joined == ["claude-a.net", "claude-b.net"]
         # Started already, it joins the network of the session alone
         self.forget_calls()
         with (

@@ -6,10 +6,7 @@ container reaches every other, by name and by address, and a session
 shares its own with the proxies it is given alone. A filtered session's
 is internal, with no route out, an open session's a plain bridge network,
 both user-defined so that the names of the proxies resolve there. A proxy
-joins the network of each session it serves, see join_served.
-
-The networks the sessions of a kind shared before each had its own may
-still have sessions of an earlier launcher on them, see SHARED_NETWORKS."""
+joins the network of each session it serves, see join_served."""
 
 from __future__ import annotations
 
@@ -43,21 +40,12 @@ NETWORK_SUFFIX = SIDECAR_SEPARATOR + "net"
 NETWORK_LABEL = "claude-airlock.network"
 
 
-@dataclass(frozen=True)
-class SocketProxy:
-    """The socket proxy of a mode: the name of its container, and what
-    the names of the networks the sessions of its mode shared end in (see
-    SHARED_NETWORKS)."""
-
-    name: str
-    shared_suffix: str
-
-
+# The container of the socket proxy of each mode
 SOCKET_PROXIES = {
-    SocketAccess.LIMITED: SocketProxy("claude-airlock-ps-proxy", "-ps"),
-    SocketAccess.FULL: SocketProxy("claude-airlock-proxy", "-full"),
+    SocketAccess.LIMITED: "claude-airlock-ps-proxy",
+    SocketAccess.FULL: "claude-airlock-proxy",
 }
-SOCKET_PROXY_NAMES = frozenset(proxy.name for proxy in SOCKET_PROXIES.values())
+SOCKET_PROXY_NAMES = frozenset(SOCKET_PROXIES.values())
 PROXY_NAMES = frozenset((EGRESS_PROXY, *SOCKET_PROXY_NAMES))
 # The container of the dashboard (see dashboard/host/sidecar.py), whose
 # network is named as a session's is, by this name and NETWORK_SUFFIX
@@ -71,26 +59,6 @@ RESERVED_NAMES = PROXY_NAMES | {DASHBOARD}
 # look up the hosts it lets through: one made on the default bridge, its
 # way out, would be given a copy of the host's resolv.conf instead.
 EGRESS_NET = EGRESS_PROXY + NETWORK_SUFFIX
-# The networks the sessions of a kind shared before each had its own, an
-# open one and a filtered one, and of each one more per mode of the
-# socket proxy, with the proxies that served each. A launcher of then can
-# still have sessions on them: no session joins them, a proxy that is
-# started joins those that are there, and each is removed once nothing
-# but proxies is on it (see Networks.left).
-SHARED_OPEN_NET = "claude-airlock-open-net"
-SHARED_FILTER_NET = "claude-airlock-net"
-SHARED_NETWORKS = {
-    SHARED_OPEN_NET: frozenset[str](),
-    SHARED_FILTER_NET: frozenset((EGRESS_PROXY,)),
-    **{
-        SHARED_OPEN_NET + proxy.shared_suffix: frozenset((proxy.name,))
-        for proxy in SOCKET_PROXIES.values()
-    },
-    **{
-        SHARED_FILTER_NET + proxy.shared_suffix: frozenset((EGRESS_PROXY, proxy.name))
-        for proxy in SOCKET_PROXIES.values()
-    },
-}
 # An internal network has no route out, but docker still gives its bridge
 # an address on it, the gateway, which is the host: whatever the host
 # listens on everywhere is reached through it, around the filter. In this
@@ -152,7 +120,7 @@ class SessionNetwork:
         """The proxies that serve it, which join it."""
         proxies = {EGRESS_PROXY} if self.filtered else set()
         if self.socket in SOCKET_PROXIES:
-            proxies.add(SOCKET_PROXIES[self.socket].name)
+            proxies.add(SOCKET_PROXIES[self.socket])
         return frozenset(proxies)
 
     @property
@@ -184,24 +152,19 @@ class SessionNetwork:
 
 @dataclass(frozen=True)
 class Networks:
-    """The networks of the sessions as docker lists them: those made for
-    a session each, and those of SHARED_NETWORKS that are there."""
+    """The networks of the sessions as docker lists them."""
 
     made: tuple[SessionNetwork, ...]
-    shared: tuple[str, ...]
 
     def served_by(self, proxy: str) -> list[str]:
         """Those of the sessions a proxy serves, where a session that
         uses it would be found."""
-        made = [network.name for network in self.made if proxy in network.proxies]
-        return made + [name for name in self.shared if proxy in SHARED_NETWORKS[name]]
+        return [network.name for network in self.made if proxy in network.proxies]
 
     def left(self) -> list[str]:
-        """Those that are no running launcher's: made by one that is gone,
-        and the shared ones. Each is removed once nothing but proxies is
-        on it, see remove_once_free."""
-        gone = [network.name for network in self.made if not network.launcher.alive]
-        return gone + list(self.shared)
+        """Those made by a launcher that is gone. Each is removed once
+        nothing but proxies is on it, see remove_once_free."""
+        return [network.name for network in self.made if not network.launcher.alive]
 
 
 def listed_networks() -> Networks | None:
@@ -212,14 +175,12 @@ def listed_networks() -> Networks | None:
     )
     if said is None:
         return None
-    made, shared = [], []
+    made = []
     for line in said.splitlines():
         name, _, label = line.partition("\t")
-        if name in SHARED_NETWORKS:
-            shared.append(name)
-        elif label and (network := SessionNetwork.from_label(name, label)):
+        if label and (network := SessionNetwork.from_label(name, label)):
             made.append(network)
-    return Networks(tuple(made), tuple(shared))
+    return Networks(tuple(made))
 
 
 def network_containers(name: str) -> frozenset[str] | None:

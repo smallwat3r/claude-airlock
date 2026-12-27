@@ -26,7 +26,7 @@ What is asked about is a Destination, a host and a port, written as the
 file name HOST:PORT in the directory. The helper is the proxy's and
 writes one thing here, those of the requests that wait. They are read as
 names and nothing else, and only those that could be a host's at a port
-are taken: a host alone, as a helper of before wrote it, is not."""
+are taken: a host alone is not."""
 
 from __future__ import annotations
 
@@ -77,10 +77,6 @@ class Hosts(enum.StrEnum):
 # the container that has the address, by its id (HOLDER)
 OWNER = "owner"
 HOLDER = "holder"
-# What says that a directory keeps each host with its port. The helper
-# asks for none without it: one made by a launcher of before, which kept
-# a host alone, for a session that still runs.
-BY_PORT = "by-port"
 # A host as the helper takes one for a file name, see there, written the
 # same in both: a name of the public DNS, labels with dots between them,
 # the last one starting with a letter. So never a path, and never what
@@ -98,11 +94,10 @@ HOST = re.compile(HOST_PATTERN)
 # asked about whose last label is what the name of a sidecar has after
 # its session's (claude-app.capture, claude-app.procs, the capture on the
 # session's network), nor one under a network a launcher names
-# (claude-app.claude-app.net, and the networks sessions shared before,
-# each a label of its own), nor one of .internal, where Docker Desktop
+# (claude-app.claude-app.net), nor one of .internal, where Docker Desktop
 # names the host and its gateway (host.docker.internal) and no public name
 # is.
-CONTAINER_PATTERN = r"\.(capture|procs|internal|claude-[a-z0-9-]*(\.net)?)$"
+CONTAINER_PATTERN = r"\.(capture|procs|internal|claude-[a-z0-9-]*\.net)$"
 CONTAINER = re.compile(CONTAINER_PATTERN)
 # How long such a name is at most
 LONGEST_HOST = 253
@@ -161,7 +156,6 @@ def _owned(root: str, address: str) -> bool:
         return False
     if launcher.alive:
         return True
-    # None in a directory made by a launcher of before
     holder = owner.get(HOLDER)
     if not (isinstance(holder, str) and CONTAINER_ID.fullmatch(holder)):
         return False
@@ -260,7 +254,6 @@ class AskedHosts:
             _drop(root, address)
             made = tempfile.mkdtemp(prefix=ASIDE, dir=root)
             write_whole(os.path.join(made, OWNER), json.dumps(owner))
-            write_whole(os.path.join(made, BY_PORT), "")
             # Whatever the umask is
             for kept in Hosts:
                 os.mkdir(os.path.join(made, kept))
