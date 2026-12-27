@@ -3536,7 +3536,6 @@ button.ev__link[aria-pressed="true"] {
    not take it as a scroll sideways */
 .timeline {
   min-width: 0;
-  border: var(--size-hairline) solid var(--color-border-subtle);
 }
 
 .timeline__head {
@@ -3662,17 +3661,25 @@ button.ev__link[aria-pressed="true"] {
 }
 
 .timeline__area {
+  fill: transparent;
+}
+
+.timeline__line {
+  fill: none;
+  stroke: currentColor;
   stroke-width: var(--size-hairline);
 }
 
 .timeline__area--memory {
+  color: var(--color-series-1);
+}
+
+.timeline__area--memory > .timeline__area {
   fill: var(--color-series-wash);
-  stroke: var(--color-series-1);
 }
 
 .timeline__area--cpu {
-  fill: transparent;
-  stroke: var(--color-series-2);
+  color: var(--color-series-2);
 }
 
 /* The moments marked across it: a prompt, faint and dotted, then a

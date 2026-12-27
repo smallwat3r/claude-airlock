@@ -24,7 +24,7 @@ import { cx, keyStep, stepped } from "../dom.js";
 import * as fmt from "../format.js";
 import { useWidth } from "../hooks.js";
 import { go, link } from "../router.js";
-import { areaPath, LegendItem, placeIn, Tooltip } from "./chart.js";
+import { areaPath, LegendItem, linePath, placeIn, Tooltip } from "./chart.js";
 import { followQuery, turnQuery, turnRanges } from "../filters.js";
 
 /** @import { HealthPoint, TimelineAnswer, TimelineCall, TimelineConnection, TimelineMark, TimelineModel, TimelineTurn, TraceAgent } from "../types" */
@@ -824,8 +824,8 @@ export const turnsSaid = (turns) =>
   `events of ${turns.length > 1 ? "turns" : "turn"} ${turnRanges(turns).join(", ")}`;
 
 /**
- * The head of a timeline: its title, what it holds, its legend, and,
- * zoomed in, a link to the events of the turns it shows and a button
+ * The head of a timeline, whose title is that of its section: what it
+ * holds, its legend, and, zoomed in, a link to the events of the turns it shows and a button
  * that zooms out
  * @param {{ answer: TimelineAnswer, summary: string, folded: boolean, zoom: readonly [number, number] | null, live: boolean, slug: string, id: string, onZoomOut: () => void }} props
  */
@@ -839,7 +839,6 @@ function TimelineHead({ answer, summary, folded, zoom, live, slug, id, onZoomOut
   return h(
     "div",
     { class: "chart__head timeline__head" },
-    h("span", { class: "chart__title" }, "timeline"),
     h("span", { class: "text-quiet" }, summary),
     h(
       "span",
@@ -1003,12 +1002,23 @@ function HealthAreas({ lanes, tops, health, axis }) {
         const tall = SIZE.healthLane - 6;
         const y = (/** @type {number} */ v) => foot - Math.min(1, v / top) * tall;
         const shown = healthWithin(health, value, axis.from, axis.to);
-        return [{ kind: lane.kind, d: areaPath(shown, axis.x, y, foot) }];
+        return [
+          {
+            kind: lane.kind,
+            area: areaPath(shown, axis.x, y, foot),
+            line: linePath(shown, axis.x, y),
+          },
+        ];
       }),
     [lanes, tops, health, axis],
   );
-  return paths.map(({ kind, d }) =>
-    h("path", { key: `area-${kind}`, class: cx("timeline__area", `timeline__area--${kind}`), d }),
+  return paths.map(({ kind, area, line }) =>
+    h(
+      "g",
+      { key: `area-${kind}`, class: `timeline__area--${kind}` },
+      h("path", { class: "timeline__area", d: area }),
+      h("path", { class: "timeline__line", d: line }),
+    ),
   );
 }
 
