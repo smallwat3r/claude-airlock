@@ -557,14 +557,6 @@ class OptionsTest(LauncherTest):
         self.launch()
         assert seeded.read_text() == "{}"
 
-    def test_the_config_the_sandbox_had_is_carried_over_whole(self):
-        # From when the host's ~/.claude was mounted whole
-        had = {"theme": "light", "projects": {str(self.project): {"trusted": True}}}
-        (self.home / ".claude" / ".claude.json").write_text(json.dumps(had))
-        (self.home / ".claude.json").write_text(json.dumps({"theme": "dark"}))
-        self.launch()
-        assert json.loads((self.base / ".claude.json").read_text()) == had
-
 
 class ScratchTest(LauncherTest):
     def sizes(self, **env: str) -> dict[str, str]:

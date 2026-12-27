@@ -117,16 +117,16 @@ MOUNTED_FILES = (*CONFIG_FILES, PROMPT_HISTORY)
 MANAGED = frozenset((*MOUNTED_TREES, *MOUNTED_FILES, CONFIG, LOGIN))
 
 
-def _read_config(path: Path, left_out: tuple[str, ...] = ()) -> str | None:
-    """A config of Claude Code as text, without some of what it holds.
-    None when there is none to carry over, or not one to read."""
+def _config_to_seed(path: Path) -> str | None:
+    """A config of Claude Code as text, without SEED_LEFT_OUT. None when
+    there is none to carry over, or not one to read."""
     try:
         config = json_object(path.read_bytes())
     except OSError:
         return None
     if config is None:
         return None
-    for name in left_out:
+    for name in SEED_LEFT_OUT:
         config.pop(name, None)
     return json.dumps(config, indent=2)
 
@@ -139,27 +139,21 @@ def _seed_config(host: Host) -> None:
     CLAUDE_CONFIG_DIR points at the session's ~/.claude instead: there the
     config is a regular file in a writable mount, so atomic writes persist.
 
-    Seeded on first use, so onboarding, theme and account carry over. From
-    the config the sandboxed sessions had when the host's ~/.claude was
-    mounted whole (~/.claude/.claude.json), as it is: it is theirs, with
-    the trust given to each project. That file is left where it is, nothing
-    reads it any more. Otherwise from the host's global config. Not what
-    that holds of each project (its path, its settings and the servers set
-    up for it alone), nor where each repository of GitHub was checked out
-    (githubRepoPaths), which names every project of the host it was run
-    in: a session has no use for those of another project, see
-    history.py. Nor the servers set up for every project: each comes
-    with what it is started with, a token as often as not, which every
-    session could then read, and with a command that the image need not
-    have. One wanted in here is added in here (claude mcp add). The config
-    the sessions then share still gains an entry for each project that is
-    run in here."""
+    Seeded on first use from the host's global config, so onboarding,
+    theme and account carry over. Not what that holds of each project (its
+    path, its settings and the servers set up for it alone), nor where
+    each repository of GitHub was checked out (githubRepoPaths), which
+    names every project of the host it was run in: a session has no use
+    for those of another project, see history.py. Nor the servers set up
+    for every project: each comes with what it is started with, a token as
+    often as not, which every session could then read, and with a command
+    that the image need not have. One wanted in here is added in here
+    (claude mcp add). The config the sessions then share still gains an
+    entry for each project that is run in here."""
     seeded = os.path.join(host.state.sandbox_claude_dir, CONFIG)
     if os.path.lexists(seeded):
         return
-    text = _read_config(Path(host.claude_dir, CONFIG))
-    if text is None:
-        text = _read_config(Path(host.home, CONFIG), SEED_LEFT_OUT)
+    text = _config_to_seed(Path(host.home, CONFIG))
     if text is None:
         # Claude starts afresh
         return
