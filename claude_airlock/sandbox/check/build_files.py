@@ -297,6 +297,8 @@ def build_fingerprint(
     user_hooks = user_hooks_paths(git_configs, look)
     for root in directories:
         watched += _build_files(root, fingerprint, directories, look, user_hooks)
+    # Each once, the instructions of many directories can import the same
+    watched = list(dict.fromkeys(watched))
     stamped: list[str] = []
     hashed: list[str] = []
     for path in watched[:MOST_BUILD_FILES]:

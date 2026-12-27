@@ -689,11 +689,7 @@ def mount_imports(
     passed_over: dict[str, None] = {}
     cut = ""
     look = Look(check_budget())
-    # Without what only an example of an import can be, `@~/.claude/x.md`: a
-    # session would be given the file, or said to have an empty one
-    imports = NamedImports(
-        [instructions], host.home, look, from_host.written.reaches, after_code=False
-    )
+    imports = NamedImports([instructions], host.home, look, from_host.written.reaches)
     for path, is_file, by in imports:
         what, inner = _import(host, mounted, spelt, path)
         if what is _Import.PASSED_OVER:

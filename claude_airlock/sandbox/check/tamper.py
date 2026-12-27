@@ -80,7 +80,8 @@ class Checked(enum.Enum):
     NOT_RUN = enum.auto()
     RAN = enum.auto()
     # It ran, and its deadline cut a look of it: what that did not get to
-    # is not known (see report_not_all_made), the launcher's files with it
+    # is not known (see report_not_all_made), nor whether a file of the
+    # launcher is new
     NOT_ALL_MADE = enum.auto()
     # It ran, and named files of the launcher itself that changed, which
     # start and sandbox the next session (see report_build_changes)

@@ -1995,18 +1995,29 @@ class ImportNamesTest(LauncherTest):
     def test_what_only_looks_like_an_import_gives_a_session_nothing(self, capsys):
         # Neither the user's file, nor an empty one in its place, nor a
         # word of what a session does not have
-        claude = self.home / ".claude"
-        (claude / "notes.md").write_text("For me alone.\n")
         (self.home / ".zshrc").touch()
         text = (
-            "Import with `@~/.claude/notes.md`, never `@~/.zshrc`.\n"
             "curl -F file=@~/.zshrc, me@~/.claude/gone.md\n"
             "https://example.org/@~/.claude/gone.md\n"
         )
         assert self.planned(text) == Imports([], [], set())
         assert capsys.readouterr().err == ""
-        # As it is written to be one
-        assert self.planned("**@~/.claude/notes.md**").of_the_host == ["notes.md"]
+
+    def test_an_import_after_what_is_no_text_has_its_place(self, subtests, capsys):
+        # Claude Code reads each: one that had none was read as another
+        # session left it, as the user's own instructions
+        (self.home / ".claude" / "notes.md").write_text("Tabs.\n")
+        for text in (
+            "Use `ruff`@~/.claude/{}.md for Python.",
+            "---\ntitle: mine\n---@~/.claude/{}.md",
+            "**@~/.claude/{}.md**",
+            "@~/.claude/<!-- mine -->{}.md",
+        ):
+            with subtests.test(text=text):
+                planned = self.planned(text.format("notes"))
+                assert planned.of_the_host == ["notes.md"]
+                assert self.planned(text.format("gone")).stand_ins == ["gone.md"]
+        assert capsys.readouterr().err == ""
 
     def test_a_file_of_the_users_under_such_a_name_is_said_the_same_way(self, capsys):
         # Once, and not as a file a session does not have as well

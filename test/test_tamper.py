@@ -1179,7 +1179,13 @@ class TamperingTest(LauncherTest):
         ("@docs/a.md\u3000then", "docs/a.md"),
         ("@docs/a\x1cb.md", "docs/a\x1cb.md"),
         ("@docs/a\x85b.md", "docs/a\x85b.md"),
+        # Without the comments, and what is ahead of them that is no text
+        ("@docs/<!-- x -->a.md", "docs/a.md"),
+        ("<!-- x --> @docs/<!-- y -->a.md <!-- z", "docs/a.md"),
     )
+    # Of a whole file: Claude Code takes the front matter off as it finds
+    # its end, on a line of its own or not
+    FRONT = ("---\npaths: src/**\n---@{}\n", "\ufeff---\r\na: b---@{}\r\n")
 
     def test_an_import_is_found_as_claude_code_finds_it(
         self, subtests: pytest.Subtests
@@ -1194,6 +1200,12 @@ class TamperingTest(LauncherTest):
                 found = watched.imported_files(str(instructions), a_look())
                 assert found == bounded.Bounded([str(file)])
                 file.unlink()
+        for text in self.FRONT:
+            with subtests.test(text=text):
+                instructions.write_text(text.format("docs/a.md"))
+                (self.project / "docs" / "a.md").touch()
+                found = watched.imported_files(str(instructions), a_look())
+                assert found.found == [str(self.project / "docs" / "a.md")]
 
     def test_what_comes_after_a_letter_is_no_import(self):
         instructions = self.project / "CLAUDE.md"
@@ -1206,45 +1218,80 @@ class TamperingTest(LauncherTest):
     def test_a_file_that_spells_more_names_than_are_tried_is_said(
         self, subtests: pytest.Subtests
     ):
-        # Each start with each end after it: a kilobyte of those was the
-        # work of the whole check, and a megabyte some hours of it
+        # Each start with each end after it: some kilobytes of those were
+        # the work of the whole check, and a megabyte some hours of it.
+        # What is written as ever next to them is followed all the same
         instructions, rules = self.project / "CLAUDE.md", self.project / "rules.md"
         rules.write_text("@tabs.md\n")
         (self.project / "tabs.md").touch()
         for part in self.MANY_NAMES:
-            for size in (1000, watched.SETTINGS_BYTES - 100):
+            for size in (8000, 500_000):
                 with subtests.test(part=part, size=size):
                     word = part * (size // len(part))
-                    instructions.write_text(f"@rules.md\n{word}\n")
-                    work = bounded.check_budget()
-                    look = bounded.Look(work)
-                    found = watched.imported_files(str(instructions), look)
+                    instructions.write_text(f"{word}\n@rules.md\n")
+                    look = a_look()
+                    found = watched.imported_files(str(instructions), look.imports)
                     assert found == bounded.Bounded(
                         [str(rules), str(self.project / "tabs.md")],
                         f"{instructions}: imports a file with more names in it than"
                         " are tried, the rest",
                     )
-                    assert work.spent is None
-                    assert work.bytes_left() == (
-                        bounded.MOST_PARSED_BYTES
-                        - instructions.stat().st_size
-                        - rules.stat().st_size
-                    )
+                    assert look.imports.going()
 
-    def test_instructions_that_only_import_are_all_followed(self):
-        # The most names for their length files as these spell, each path
-        # with the marks around it that can end it
+    def test_what_instructions_import_takes_no_work_from_the_rest_of_the_check(self):
+        # As many links to one file of such names as spend all there is
+        # for imports, and a hook with its script to be found after them
+        spelt = self.project / "CLAUDE.md"
+        spelt.write_text("@a*b*c*d " * 1000)
+        for name in ("CLAUDE.local.md", "AGENTS.md"):
+            (self.project / name).symlink_to(spelt)
+        script, skill = self.project / "stop.sh", self.project / ".claude/skills/x.md"
+        skill.parent.mkdir(parents=True)
+        hook = {"type": "command", "command": "./stop.sh"}
+        settings = {"hooks": {"Stop": [{"hooks": [hook]}]}}
+        (self.project / ".claude/settings.json").write_text(json.dumps(settings))
+        makefile = self.project / "app" / "Makefile"
+        makefile.parent.mkdir()
+        for file in (script, skill, makefile):
+            file.write_text("true\n")
+        with unittest.mock.patch.object(bounded, "MOST_IMPORT_STEPS", 5000):
+            check = tamper.HostCheck.take([str(self.project)], "", [], "")
+        assert {str(script), str(skill)} <= check.before.keys()
+        assert check.build is not None
+        assert str(makefile) in check.build
+        spent = "what instructions import, past its limit of 5,000 steps, the rest"
+        assert bounded.left_out(check.before) == [spent]
+        with unittest.mock.patch.object(bounded, "MOST_IMPORT_BYTES", 10_000):
+            taken = watched.host_exec_fingerprint(
+                [str(self.project)], work=bounded.check_budget()
+            )
+        spent = "what instructions import, past its limit of 10,000 bytes, the rest"
+        assert bounded.left_out(taken) == [spent]
+        assert str(skill) in taken
+
+    # A dozen imports in one word, as a list of them without spaces is
+    LISTS = (
+        ("、", "**@docs/{}.md**"),
+        (",", "[@docs/{}.md](docs/{}.md)"),
+        ("", "_@docs/{}.md_"),
+        ("と", "`tabs`@docs/{}.md#top"),
+    )
+
+    def test_imports_with_no_space_between_them_are_all_followed(
+        self, subtests: pytest.Subtests
+    ):
         docs = self.project / "docs"
         docs.mkdir()
         instructions = self.project / "CLAUDE.md"
-        lines = ("**@docs/{}.md**", "_@docs/{}.md_", "[@docs/{}.md](x_y_).")
-        names = [f"n{number}" for number in range(watched.MOST_IMPORTED)]
+        names = [f"n{number}" for number in range(12)]
         for name in names:
             (docs / f"{name}.md").touch()
-        for line in lines:
-            instructions.write_text("\n".join(line.format(name) for name in names))
-            found = watched.imported_files(str(instructions), a_look())
-            assert found == bounded.Bounded([str(docs / f"{n}.md") for n in names])
+        for between, line in self.LISTS:
+            with subtests.test(line=line):
+                imports = between.join(line.replace("{}", name) for name in names)
+                instructions.write_text(f"必読：{imports}。\n")
+                found = watched.imported_files(str(instructions), a_look())
+                assert found == bounded.Bounded([str(docs / f"{n}.md") for n in names])
 
     def test_what_comes_after_a_mark_that_is_not_of_markdown_is_no_import(self):
         instructions = self.project / "CLAUDE.md"
@@ -2004,8 +2051,9 @@ class LauncherItselfTest:
         # is left for what comes after them, and a session can be the one
         # that wrote them
         directory = str(self.checkout)
-        instructions = self.checkout / "CLAUDE.md"
-        instructions.write_text("Tabs.\n" * 100)
+        settings = self.checkout / ".claude" / "settings.json"
+        settings.parent.mkdir()
+        settings.write_text(json.dumps({"x": "y" * 100}))
         (self.checkout / "Makefile").write_text("all:\n")
         with unittest.mock.patch.object(bounded, "MOST_PARSED_BYTES", 100):
             check = tamper.HostCheck.take([directory], "", [], "")
@@ -2738,12 +2786,13 @@ class BoundedCheckTest:
 
 class WorkOfTheCheckTest(LauncherTest):
     """All the looks of a check at one time within one budget of work,
-    counted the same at the start and the end of a session, and a
+    but for what follows the imports of instructions, within one of its
+    own: counted the same at the start and the end of a session, and a
     deadline as the backstop, said as such."""
 
     STEPS = "directories, entries and words to look at, past its limit of {} steps"
 
-    def test_the_words_of_commands_and_instructions_are_work_of_the_check(
+    def test_the_words_of_commands_and_instructions_are_counted_as_work(
         self, subtests: pytest.Subtests
     ):
         # Each tried for a path, a stat: a megabyte of them is half a
@@ -2753,22 +2802,26 @@ class WorkOfTheCheckTest(LauncherTest):
         settings.parent.mkdir()
         instructions = self.project / "CLAUDE.md"
         command = json.dumps({"statusLine": {"command": "a " * 5000}})
-        for file, content in ((settings, command), (instructions, "@a " * 5000)):
+        imports = " ".join(f"@a{number}" for number in range(5000))
+        of_imports = "what instructions import, past its limit of 1,000 steps"
+        for file, content, count, said, spent in (
+            (settings, command, "MOST_STEPS", self.STEPS.format("1,000"), Spent.STEPS),
+            (instructions, imports, "MOST_IMPORT_STEPS", of_imports, None),
+        ):
             with subtests.test(file=file.name):
                 file.write_text(content)
                 tried = unittest.mock.Mock(wraps=os.path.isfile)
                 with (
-                    unittest.mock.patch.object(bounded, "MOST_STEPS", 1000),
+                    unittest.mock.patch.object(bounded, count, 1000),
                     unittest.mock.patch.object(os.path, "isfile", tried),
                 ):
                     work = bounded.check_budget()
                     fingerprint = watched.host_exec_fingerprint(
                         [str(self.project)], work=work
                     )
-                assert work.spent is Spent.STEPS
-                rest = self.STEPS.format("1,000") + bounded.LEFT_OUT
-                assert fingerprint[rest] == bounded.UNWATCHED
-                assert tried.call_count < 1500
+                assert work.spent is spent
+                assert bounded.left_out(fingerprint) == [said + bounded.LEFT_OUT]
+                assert 900 < tried.call_count < 1500
                 file.unlink()
 
     def test_what_is_read_to_be_parsed_is_work_of_the_check(self):
@@ -2783,8 +2836,7 @@ class WorkOfTheCheckTest(LauncherTest):
             fingerprint = watched.host_exec_fingerprint([str(self.project)], work=work)
         assert work.spent is Spent.BYTES
         rest = (
-            "settings, instructions and git configs to read, past its limit of"
-            " 1,000 bytes, the rest"
+            "settings and git configs to read, past its limit of 1,000 bytes, the rest"
         )
         assert fingerprint[rest] == bounded.UNWATCHED
         assert str(script) not in fingerprint

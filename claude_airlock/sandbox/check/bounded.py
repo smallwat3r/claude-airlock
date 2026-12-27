@@ -13,9 +13,10 @@ A bound on each look does not bound them all: a few megabytes written the
 right way, the same files linked into a thousand directories, can be
 looked at for hours. So all the looks of a check at one time, as a
 session starts or once it is over, take from one budget of work (see
-check_budget), counted the same both times, and a deadline is the
-backstop for what no count foresaw. What the deadline cut is said as
-such, see NOT_ALL_LOOKED_AT."""
+check_budget), counted the same both times, but for what follows the
+imports of instructions, which has counts of its own (see
+MOST_IMPORT_BYTES), and a deadline is the backstop for what no count
+foresaw. What the deadline cut is said as such, see NOT_ALL_LOOKED_AT."""
 
 from __future__ import annotations
 
@@ -59,19 +60,27 @@ MOST_WATCHED = 20_000
 MOST_GIT_RUNS = 1000
 # The work of all the looks of the check at one time, see check_budget.
 # The bytes read to be parsed, of the settings files whose commands are
-# split into words, of the files of instructions searched for the files
-# they name, and of what git lists of a config: those of a project, all of
-# its CLAUDE.md files with what they import, come to a few megabytes at
-# most, and 32 MB of commands take shlex some 15 seconds here, in short
-# words or quoted ones (see words.py).
+# split into words and of what git lists of a config: those of a project
+# come to a megabyte or two at most, and 32 MB of commands take shlex some
+# 15 seconds here, in short words or quoted ones (see words.py).
 MOST_PARSED_BYTES = 32 * 1024 * 1024
 # And its steps: each directory listed and each entry of it, each word of
-# a command or of instructions tried for a path, each a stat or two. A
-# large repository with what its builds leave lists a few hundred
-# thousand entries, and two million steps take no more than 15 seconds
-# here. What is found within them is then hashed within the bounds of
-# hash_files, which a count of the work does not cut.
+# a command tried for a path, each a stat or two. A large repository with
+# what its builds leave lists a few hundred thousand entries, and two
+# million steps take no more than 15 seconds here. What is found within
+# them is then hashed within the bounds of hash_files, which a count of
+# the work does not cut.
 MOST_STEPS = 2_000_000
+# What each fingerprint may take to follow what files of instructions
+# import, apart from the work of the rest (see Look): the bytes of those
+# files with those of the paths they are read to name, and the paths tried.
+# What is in such a file is whoever wrote the project's to choose, or a
+# session's, and it can spell any number of paths, for none of the hooks
+# and the build files to be looked at. All the CLAUDE.md files of a
+# project with what they import come to a few megabytes at most, and
+# either count takes some 5 seconds here.
+MOST_IMPORT_BYTES = 16 * 1024 * 1024
+MOST_IMPORT_STEPS = 500_000
 # And its deadline, a backstop for what no count foresaw (a slow file
 # system, git made to wait), well above the minute the counts above and
 # those of the looks (MOST_GIT_RUNS, MOST_HASHED_BYTES) allow at most, and
@@ -242,15 +251,16 @@ class Look:
     deadline. Once that is spent nothing more is looked for, so that a
     count cuts the look at the same place at the start and at the end of
     a session, and what was found is hashed but past the deadline, see
-    in_time. The directories listed, by where each
-    is, so that one reached by several paths, the hooks of every working
-    tree of a repository through a link say, is listed once. And what git
-    said of each config, by its path, so that one is listed once however
-    often it is asked about, but for one that says too much to be kept
-    (see git_listing of git_config.py). Taken anew for each fingerprint,
-    in the same order at the start and at the end of a session: the same
-    are past a bound both times, unless a session changed what comes
-    before them."""
+    in_time. What follows the imports of instructions takes from counts of
+    its own (imports), with the same deadline. The directories listed, by
+    where each is, so that one reached by several paths, the hooks of
+    every working tree of a repository through a link say, is listed once.
+    And what git said of each config, by its path, so that one is listed
+    once however often it is asked about, but for one that says too much
+    to be kept (see git_listing of git_config.py). Taken anew for each
+    fingerprint, in the same order at the start and at the end of a
+    session: the same are past a bound both times, unless a session
+    changed what comes before them."""
 
     def __init__(
         self, work: Budget | None, most: int | None = None, runs: int | None = None
@@ -259,11 +269,16 @@ class Look:
         self._watched = _Budget(most)
         self._runs = _Budget(runs)
         self.listed: set[str] = set()
+        # What follows the imports of instructions, see MOST_IMPORT_BYTES:
+        # this look, but for a fingerprint's
+        self.imports: Look = self
         self.said: dict[str, bytes | None] = {}
 
     @classmethod
     def of_a_fingerprint(cls, work: Budget) -> Look:
-        return cls(work, MOST_WATCHED, MOST_GIT_RUNS)
+        look = cls(work, MOST_WATCHED, MOST_GIT_RUNS)
+        look.imports = cls(work.apart(MOST_IMPORT_BYTES, MOST_IMPORT_STEPS))
+        return look
 
     def apart(self) -> Look:
         """A look of its own, for a tree bounded by a count of its own
@@ -328,7 +343,9 @@ class Look:
         directories that cut, and one for the configs git was not run
         for, whose includes and the hooks they name are not watched. Each
         once the look refused one of its kind. Of the work, the count it
-        went past, or the deadline it was cut by, see NOT_ALL_LOOKED_AT."""
+        went past, or the deadline it was cut by, see NOT_ALL_LOOKED_AT,
+        and of that of the imports, which has the same deadline, the
+        count."""
         if self._watched.refused:
             past = f"more than {self._watched.most} files and git directories"
             fingerprint[past + LEFT_OUT] = UNWATCHED
@@ -337,6 +354,10 @@ class Look:
             fingerprint[past + LEFT_OUT] = UNWATCHED
         if self._work is not None:
             _work_into(self._work, fingerprint)
+        followed = None if self.imports is self else self.imports._work
+        if followed is not None and followed.spent in (Spent.BYTES, Spent.STEPS):
+            past = f"what instructions import, {followed.said()}"
+            fingerprint[past + LEFT_OUT] = UNWATCHED
 
 
 def _work_into(work: Budget, fingerprint: dict[str, str]) -> None:
@@ -347,7 +368,7 @@ def _work_into(work: Budget, fingerprint: dict[str, str]) -> None:
     the same way again."""
     spent = work.spent
     if spent is Spent.BYTES:
-        past = f"settings, instructions and git configs to read, {work.said()}"
+        past = f"settings and git configs to read, {work.said()}"
         fingerprint[past + LEFT_OUT] = UNWATCHED
     elif spent is Spent.STEPS:
         past = f"directories, entries and words to look at, {work.said()}"

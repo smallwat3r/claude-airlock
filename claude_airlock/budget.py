@@ -129,7 +129,15 @@ class Budget:
         or steps, and is to stop all the same once its time is up: past
         the same deadline as this one and stopped with it, whatever of
         this one the work before has spent."""
-        return self._part(None, None)
+        return self.apart(None, None)
+
+    def apart(self, most_bytes: int | None, most_steps: int | None) -> Budget:
+        """A part of this budget for work that has counts of its own, of
+        so many bytes and steps, and takes none of this one's: what it is
+        given to do can neither spend this one nor be left undone for
+        what did. Past the same deadline as this one and stopped with
+        it."""
+        return self._part(most_bytes, most_steps)
 
     def _part(self, most_bytes: int | None, most_steps: int | None) -> Budget:
         """A budget of so many bytes and steps, past the same deadline as
