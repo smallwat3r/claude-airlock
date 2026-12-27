@@ -335,9 +335,10 @@ The other tabs:
   project. Below are the files Claude read and searched, and the pages
   it fetched.
 
-  ![A map of the 14 files a conversation changed, by directory: the rate
-  limiter and its tests the largest, in green for the lines added, paler
-  where lines were removed too](img/dashboard-files.png)
+  ![What a conversation changed: its 14 files as a tree on the left with
+  the lines added and removed in each, and beside it the diff of each
+  file, every change under the turn and the call that made
+  it](img/dashboard-files.png)
 
   To ask about lines, click a line's number, or drag over several, and
   write a comment. The bar at the bottom takes your comments to a

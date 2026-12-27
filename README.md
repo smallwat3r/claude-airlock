@@ -235,9 +235,10 @@ Python, each as long as it ran, eight test workers side by side, the
 runs that failed in red, and the quiet stretches
 folded](docs/img/dashboard-commands.png)
 
-![A map of the 14 files a conversation changed, by directory: the rate
-limiter and its tests the largest, in green for the lines added, paler
-where lines were removed too](docs/img/dashboard-files.png)
+![What a conversation changed: its 14 files as a tree on the left with
+the lines added and removed in each, and beside it the diff of each
+file, every change under the turn and the call that made
+it](docs/img/dashboard-files.png)
 
 ![Which projects reached which hosts: bands from four projects to the
 hosts they connected to, as thick as their connections, most of them to
