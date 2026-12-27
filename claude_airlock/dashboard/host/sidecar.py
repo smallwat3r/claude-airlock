@@ -76,7 +76,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
@@ -621,17 +621,16 @@ class Started:
         return int(port) if port.isdigit() else None
 
 
-def _start(host: Host, started: Started, say: Callable[[str], None] = warn) -> int:
+def _start(host: Host, started: Started) -> int:
     """(Re)create the dashboard's networks and containers, see Started.
-    What there is to say of it goes to say, see _brought_up. Returns the
-    port of the host it is published at."""
+    Returns the port of the host it is published at."""
     docker_ok("rm", "--force", DASHBOARD)
     _make_network(DASHBOARD_NET, *internal_reach().options)
     _make_network(DASHBOARD_WEB)
     if started.proxied:
         proxy = _docker_proxy()
         if not proxy.current():
-            proxy.start(host, say)
+            proxy.start(host)
     else:
         docker_ok("rm", "--force", DASHBOARD_DOCKER)
     port = _free_port()
@@ -684,29 +683,23 @@ def _held(host: Host) -> bool:
 
 
 def _brought_up(
-    host: Host,
-    image: DashboardImage,
-    say: Callable[[str], None] = warn,
-    *,
-    chosen: Chosen = RECORDS_ALONE,
+    host: Host, image: DashboardImage, *, chosen: Chosen = RECORDS_ALONE
 ) -> int | None:
     """Start the dashboard from the image, unless it runs as it would be
     started now, or it is no longer wanted: what started the build may
-    be over. What it is not given of what it reads is said, and a proxy of
-    its that is slow to start: to the user of --dashboard, or in the log
-    behind a session (say).
-    Returns the port of the host it is published at, none when it is not
+    be over. What it is not given of what it reads is warned of. Returns
+    the port of the host it is published at, none when it is not
     wanted."""
     with host.state.locked(Lock.DASHBOARD):
         if not _in_use(host):
             return None
         started = Started.now(host, image, chosen)
         for kept_back in started.kept_back:
-            say(kept_back)
+            warn(kept_back)
         port = started.current()
         if port is not None:
             return port
-        port = _start(host, started, say)
+        port = _start(host, started)
     _drop_earlier_images(image)
     return port
 
@@ -794,7 +787,7 @@ def _bring_up(host: Host, chosen: Chosen = RECORDS_ALONE) -> None:
                     # Written at once, ahead of what docker says after it
                     noted = partial(print, file=log, flush=True)
                     with warnings_to(noted):
-                        _brought_up(host, image, noted, chosen=chosen)
+                        _brought_up(host, image, chosen=chosen)
             except Exception as problem:  # noqa: BLE001, kept for --dashboard
                 log.write(f"the dashboard was not started: {problem}\n")
     except OSError:

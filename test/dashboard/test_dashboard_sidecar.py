@@ -468,7 +468,8 @@ class StartTest(DashboardTest):
         self.synced_transcripts()
         said: list[str] = []
         self.wanted()
-        sidecar._brought_up(self.host, IMAGE, said.append)
+        with warnings_to(said.append):
+            sidecar._brought_up(self.host, IMAGE)
         projects = self.home / ".claude" / "projects"
         assert f"--volume={projects}:{projects}:ro,z" in self.volumes()
         assert said == []
@@ -485,7 +486,8 @@ class StartTest(DashboardTest):
         kept.symlink_to(keys)
         said: list[str] = []
         self.wanted()
-        assert sidecar._brought_up(self.host, IMAGE, said.append) is not None
+        with warnings_to(said.append):
+            assert sidecar._brought_up(self.host, IMAGE) is not None
         projects = self.home / ".claude" / "projects"
         assert not [arg for arg in self.volumes() if ".claude" in arg or ".ssh" in arg]
         assert f"--volume={self.state}:{self.state}:ro,z" in self.volumes()
