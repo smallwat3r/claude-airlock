@@ -825,7 +825,8 @@ class HostHealthTest(LauncherTest):
             before = len(noted)
             for at in range(int(since), int(since + seconds), 10):
                 health.look_at(str(self.cgroup), float(at))
-            return [said["health"] for said in noted[before:]]
+            lines = [said["health"] for said in noted[before:]]
+            return [line for line in lines if not line.get("unsaid")]
 
         reader.latest = cpu_inside.Reading(10.0, 100, {}, at_work=True)
         assert not any("quiet" in line for line in looked(100, 3600))

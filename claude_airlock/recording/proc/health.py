@@ -135,6 +135,9 @@ class Sample:
     # That it had been quiet, of the last line before the watcher stopped
     # writing them until it was busy again, see QUIET_FOR of procwatch
     quiet: bool = False
+    # That it is of such a quiet time: noted for what is summed of them
+    # all, see health_summary, and shown nowhere
+    unsaid: bool = False
 
     @classmethod
     def read(cls, when: float, said: dict) -> Sample:
@@ -161,6 +164,7 @@ class Sample:
             busiest_unread=said.get("busy_unread") is True,
             rose=tuple(str(name) for name in said.get("rose", [])),
             quiet=bool(said.get("quiet")),
+            unsaid=bool(said.get("unsaid")),
         )
 
     def shares(self) -> dict[str, int]:

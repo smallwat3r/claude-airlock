@@ -913,7 +913,8 @@ class ProcessTail:
 
     def health_since(self, since: float) -> list[Sample | Ended]:
         """How the session was doing later than a time, as far as read."""
-        said: list[Sample | Ended] = [*self.record.samples, *self.record.ended]
+        samples = (one for one in self.record.samples if not one.unsaid)
+        said: list[Sample | Ended] = [*samples, *self.record.ended]
         return sorted(
             (one for one in said if one.when > since), key=lambda one: one.when
         )

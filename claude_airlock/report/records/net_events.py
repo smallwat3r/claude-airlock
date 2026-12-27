@@ -1379,7 +1379,7 @@ def _watched_events(record: ProcessRecord, verbose: bool) -> list[Event]:
     run and Claude Code's own opening of its login."""
     ran = listener_events(record) + opened_events(record, own_too=verbose)
     ran += _process_events(record) if verbose else []
-    ran += [sample.event() for sample in record.samples]
+    ran += [sample.event() for sample in record.samples if not sample.unsaid]
     return ran + [ended.event() for ended in record.ended]
 
 

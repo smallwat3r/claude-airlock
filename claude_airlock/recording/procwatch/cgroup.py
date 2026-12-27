@@ -281,6 +281,13 @@ class CgroupHealth:
             return
         out_of_turn = rose and now - self._out_of_turn_at >= OUT_OF_TURN_EVERY
         if not out_of_turn and not self._due(counted.get("cpu"), now):
+            if now - self._said_at >= QUIET_FOR:
+                # Of a quiet time, which a session can end in: noted for
+                # the averages, which would leave it out, and not shown
+                said.update(self._since(counted, now), unsaid=True)
+                self._counted, self._counted_at, self._said_at = counted, now, now
+                self._started_counting(now)
+                self._note(health=said)
             return
         said.update(self._since(counted, now))
         if self._quiet.written(counted.get("cpu"), now):
@@ -322,8 +329,8 @@ class CgroupHealth:
         return []
 
     def _started_counting(self, now: float) -> None:
-        """What counts from the first look on, besides the cgroup's
-        counters. Nothing here."""
+        """What counts from this look on, the first or one of a quiet time,
+        besides the cgroup's counters. Nothing here."""
 
     def _seen_too(self, now: float) -> dict[str, object]:
         """Extra fields for a health line written at now, from sources

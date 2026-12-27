@@ -775,8 +775,8 @@ sandbox  health  OUT OF MEMORY, a process was ended for it  gone since: [812] no
 - The lines stop once claude has been done with its turn for 15 minutes
   and the session has used less than 5% of one CPU on average since. The
   last says `quiet, next line when busy again`. The next comes with your
-  next prompt, or as soon as something runs again, and covers the quiet
-  time, so the header's averages still count it.
+  next prompt, or as soon as something runs again. The header's averages
+  count the quiet time too.
 - `short of it` is the share of the time something in the session was
   ready to run but waited, for a CPU or for memory. `waiting on the
   disk` is the same for reads and writes. A CPU stall of a few percent
