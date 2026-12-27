@@ -64,6 +64,26 @@ const themeOf = (style) =>
   );
 
 /**
+ * The face of what is data, as the pages name it
+ * @param {CSSStyleDeclaration} style
+ */
+const fontOf = (style) => style.getPropertyValue("--font-mono").trim();
+
+/**
+ * Resolves once the terminal's face is there: its characters are measured
+ * as it opens, which in another face gives another size. Without it the
+ * system's is drawn, and measured.
+ */
+export const fontLoaded = () =>
+  Promise.allSettled(
+    ["normal", "bold"].map((weight) =>
+      document.fonts.load(
+        `${weight} ${MEASURED}px ${fontOf(getComputedStyle(document.documentElement))}`,
+      ),
+    ),
+  );
+
+/**
  * The bytes a line of the stream has
  * @param {string} base64
  */
@@ -114,7 +134,7 @@ export class Screen {
     this.box = box;
     const style = getComputedStyle(document.documentElement);
     this.terminal = new Terminal({
-      fontFamily: style.getPropertyValue("--font-mono").trim(),
+      fontFamily: fontOf(style),
       fontSize: MEASURED,
       scrollback: SCROLLBACK,
       disableStdin: true,

@@ -1,31 +1,32 @@
 /* The one token layer of the dashboard. Every colour, size, radius,
    duration and font of app.css comes from here: the themes swap the
-   semantic layer alone. A terminal's materials: a monospace family for
-   what is data, DejaVu Sans for the rest, square corners,
-   hairlines, no shadow. Dark is the default, as the
-   terminal it runs next to; light follows the system or the toggle,
-   which wins both ways. Every text pair is measured against each surface
+   semantic layer alone. A terminal's materials: DejaVu Sans Mono for what
+   is data, DejaVu Sans for the rest, square corners, hairlines, no
+   shadow. Dark is the default, as the terminal it runs next to; light
+   follows the system or the toggle, which wins both ways. Every text pair is measured against each surface
    it sits on to WCAG AA or better, the dim text against a selected row. */
 
-/* The page's face, DejaVu Sans 2.37, the same on every system, its
-   LICENSE next to it. Of the release dejavu-fonts-ttf-2.37.tar.bz2 of
-   github.com/dejavu-fonts/dejavu-fonts, sha256
+/* The faces of the pages, DejaVu Sans and DejaVu Sans Mono 2.37, the same
+   on every device, their LICENSE next to them. Of the release
+   dejavu-fonts-ttf-2.37.tar.bz2 of github.com/dejavu-fonts/dejavu-fonts,
+   sha256
    fa9ca4d13871dd122f61258a80d01751d603b4d3ee14095d65453b4e846e17d7,
    cut down to Latin, Greek,
    Cyrillic, punctuation, currency, arrows and geometric shapes
    (pyftsubset --unicodes=U+0000-024F,U+0370-03FF,U+0400-04FF,
    U+1E00-1EFF,U+2000-206F,U+20A0-20CF,U+2100-2122,U+2190-21FF,U+2212,
    U+2264-2265,U+25A0-25FF,U+2713,U+2717 --layout-features='*'
-   --notdef-outline --recalc-bounds, then woff2_compress): a character
-   past those is drawn in the system's face, see --font-sans. The bounds
+   --notdef-outline --recalc-bounds, then woff2_compress). The monospace
+   one has what programs draw in a terminal too (U+2200-23FF and
+   U+2500-27BF in place of the last six). A character past those is drawn
+   in a face of the system, see --font-sans and --font-mono. The bounds
    of some of the release's glyphs are a unit or two off, which Firefox
    puts right with a warning in the console for each, so they are worked
-   out again. Held back until loaded, which on the loopback
-   is at once: a page drawn in another face first would move under the
-   reader. */
+   out again. Held back until loaded, which is at once on the loopback:
+   a page drawn in another face first would move under the reader. */
 @font-face {
   font-family: "DejaVu Sans";
-  src: url("fonts/dejavu-sans/DejaVuSans.woff2") format("woff2");
+  src: url("fonts/dejavu/DejaVuSans.woff2") format("woff2");
   font-weight: 400;
   font-style: normal;
   font-display: block;
@@ -33,7 +34,23 @@
 
 @font-face {
   font-family: "DejaVu Sans";
-  src: url("fonts/dejavu-sans/DejaVuSans-Bold.woff2") format("woff2");
+  src: url("fonts/dejavu/DejaVuSans-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "DejaVu Sans Mono";
+  src: url("fonts/dejavu/DejaVuSansMono.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "DejaVu Sans Mono";
+  src: url("fonts/dejavu/DejaVuSansMono-Bold.woff2") format("woff2");
   font-weight: 700;
   font-style: normal;
   font-display: block;
@@ -42,11 +59,11 @@
 :root {
   color-scheme: dark;
 
-  /* The page's face, its titles, names, labels and what it says, the
-     one it is given (see above), the system's own for what that has
-     not: and the system's monospace one of what is data (see app.css) */
+  /* The face of titles, names, labels and what the page says, and the
+     monospace one of what is data (see app.css): those it is given (see
+     above), then the system's for a character they have not */
   --font-sans: "DejaVu Sans", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", "Liberation Sans", Arial, sans-serif;
-  --font-mono: Monaco, ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace;
+  --font-mono: "DejaVu Sans Mono", ui-monospace, Menlo, Consolas, "Liberation Mono", monospace;
 
   /* Type: a dense body, the figures and the title of a page well above it */
   --text-xs: 0.6875rem;
