@@ -332,8 +332,9 @@ The other tabs:
   by side** to see each file beside what it became. A map over the diffs
   draws the files by directory, each as large as the lines changed in
   it: green for lines added, red for lines removed, amber stripes
-  outside the project. Click a box to see its diffs alone. Below are
-  the files Claude read and searched, and the pages it fetched.
+  outside the project. Click a box to see its diffs alone, and
+  **map beside** to have the map next to the diffs. Below are the files
+  Claude read and searched, and the pages it fetched.
 
   ![What a conversation changed: a map of its 14 files, each as large as
   the lines changed in it, and under it the files as a tree beside the

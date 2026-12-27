@@ -83,8 +83,12 @@ import { Tooltip } from "./chart.js";
 const ROOM = Object.freeze({ head: 16, pad: 2, gap: 1, openWide: 56, openHigh: 38, least: 144 });
 // The least room a box has for its name, and for its lines under it
 const LABEL = Object.freeze({ wide: 26, high: 13, linesWide: 44, linesHigh: 27 });
-// How high the map is drawn, by its width, within bounds
-const HEIGHT = Object.freeze({ share: 0.2, least: 180, most: 240 });
+// How high the map is drawn, by its width, within bounds: across the page,
+// and in a column of it
+const HEIGHT = Object.freeze({
+  across: { share: 0.2, least: 180, most: 240 },
+  column: { share: 0.75, least: 180, most: 320 },
+});
 // The width the map is drawn at before it is measured
 const FIRST_WIDTH = 600;
 // Of the lines changed in all, the share each file has at least, all of
@@ -491,9 +495,12 @@ export function mapLayout(tree, width, height) {
 /**
  * How high the map is drawn at a width
  * @param {number} width
+ * @param {boolean} [column] Whether it is in a column of the page
  */
-export const mapHeight = (width) =>
-  Math.min(HEIGHT.most, Math.max(HEIGHT.least, Math.round(width * HEIGHT.share)));
+export function mapHeight(width, column = false) {
+  const { share, least, most } = column ? HEIGHT.column : HEIGHT.across;
+  return Math.min(most, Math.max(least, Math.round(width * share)));
+}
 
 /**
  * Whether a path is under a directory
@@ -641,13 +648,14 @@ function MapLegend() {
  * The files a conversation changed as a map, see the module, each box
  * sized by the lines changed in it. chosen: the key of the box whose files
  * the list shows alone, none for all; onChoose told of a box chosen by a
- * click or Enter, and of none by Escape or a click on it again.
- * @param {{ files: readonly ReviewFile[], chosen: string | null, onChoose: (box: MapBox | null) => void }} props
+ * click or Enter, and of none by Escape or a click on it again. column:
+ * whether it is in a column of the page, higher for its width.
+ * @param {{ files: readonly ReviewFile[], chosen: string | null, onChoose: (box: MapBox | null) => void, column?: boolean }} props
  */
-export function FilesMap({ files, chosen, onChoose }) {
+export function FilesMap({ files, chosen, onChoose, column = false }) {
   const body = useRef(/** @type {HTMLDivElement | null} */ (null));
   const width = useWidth(body) || FIRST_WIDTH;
-  const height = mapHeight(width);
+  const height = mapHeight(width, column);
   const tree = useMemo(() => fileTree(files), [files]);
   const boxes = useMemo(() => mapLayout(tree, width, height), [tree, width, height]);
   const [pointed, setPointed] = useState(/** @type {Pointed | null} */ (null));

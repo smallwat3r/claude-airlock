@@ -2,9 +2,9 @@
 // their directories, and beside it what became of each, all that was done
 // to it as one diff, whichever calls did it. Of the whole conversation or
 // of one turn. Each diff is read as it comes near the view, and says the
-// calls each hunk is of and why Claude made them. Over them, a map of the
-// files by how much changed in each (see treemap.js). Read apart from the
-// trace, again as it is.
+// calls each hunk is of and why Claude made them. Over them, or over the
+// tree beside them, a map of the files by how much changed in each (see
+// treemap.js). Read apart from the trace, again as it is.
 
 import { h } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -46,6 +46,8 @@ const LARGE = 800;
 const ROOM = Object.freeze({ most: 60, around: 8 });
 // Where the reader's choice of two columns is kept
 const SPLIT_KEY = "airlock-diff-split";
+// Where that of the map beside the diffs is, and not over them
+const BESIDE_KEY = "airlock-map-beside";
 // The signs of the bar of a file's changes, as git draws one
 const STAT_SIGNS = 5;
 // How far under the top of the view a file is the one being read, in
@@ -518,11 +520,18 @@ function TurnChoice({ turns, turn, onTurn }) {
 }
 
 /**
+ * Whether the files of a review are drawn as a map: of one it would be one
+ * box, which says nothing of its size
+ * @param {ReviewAnswer} answer
+ */
+const hasMap = (answer) => answer.files.length > 1;
+
+/**
  * What is over the files: what is shown and what it comes to, and how
  * it is shown
- * @param {{ answer: ReviewAnswer, files: readonly ReviewFile[], turn: number | null, onTurn: (turn: number | null) => void, split: boolean, onSplit: () => void }} props
+ * @param {{ answer: ReviewAnswer, files: readonly ReviewFile[], turn: number | null, onTurn: (turn: number | null) => void, split: boolean, onSplit: () => void, beside: boolean, onBeside: () => void }} props
  */
-function ReviewBar({ answer, files, turn, onTurn, split, onSplit }) {
+function ReviewBar({ answer, files, turn, onTurn, split, onSplit, beside, onBeside }) {
   return h(
     "div",
     { class: "review__bar" },
@@ -538,10 +547,23 @@ function ReviewBar({ answer, files, turn, onTurn, split, onSplit }) {
     h(
       "span",
       { class: "review__acts" },
+      hasMap(answer)
+        ? h(
+            "button",
+            {
+              class: "btn btn--sm",
+              type: "button",
+              "aria-pressed": String(beside),
+              title: "The map of the files beside their diffs, not over them",
+              onClick: onBeside,
+            },
+            "map beside",
+          )
+        : null,
       h(
         "button",
         {
-          class: "btn btn--sm review__split",
+          class: "btn btn--sm",
           type: "button",
           "aria-pressed": String(split),
           title: "The file as it was beside what it became",
@@ -580,6 +602,7 @@ export function Review({ slug, id, trace, project }) {
   const { all, of: commentsOn } = useComments(scope);
   const [turn, setTurn] = useState(currentTurn);
   const [split, setSplit] = useState(() => kept(SPLIT_KEY) !== null);
+  const [beside, setBeside] = useState(() => kept(BESIDE_KEY) !== null);
   const [chosen, setChosen] = useState(/** @type {Chosen | null} */ (null));
   const filter = useFilter("", { kept: false });
   const list = useRef(/** @type {HTMLDivElement | null} */ (null));
@@ -610,24 +633,30 @@ export function Review({ slug, id, trace, project }) {
     keep(SPLIT_KEY, split ? null : "1");
     setSplit(!split);
   };
+  const onBeside = () => {
+    keep(BESIDE_KEY, beside ? null : "1");
+    setBeside(!beside);
+  };
+  const map = hasMap(answer)
+    ? h(FilesMap, {
+        files: answer.files,
+        chosen: chosen?.key ?? null,
+        onChoose: (/** @type {MapBox | null} */ box) => setChosen(box && choiceOf(box)),
+        column: beside,
+      })
+    : null;
   return h(
     "div",
     { class: "review" },
-    h(ReviewBar, { answer, files, turn, onTurn, split, onSplit }),
-    // Of one file it would be one box, which says nothing of its size
-    answer.files.length > 1
-      ? h(FilesMap, {
-          files: answer.files,
-          chosen: chosen?.key ?? null,
-          onChoose: (/** @type {MapBox | null} */ box) => setChosen(box && choiceOf(box)),
-        })
-      : null,
+    h(ReviewBar, { answer, files, turn, onTurn, split, onSplit, beside, onBeside }),
+    beside ? null : map,
     h(
       "div",
-      { class: "review__main" },
+      { class: cx("review__main", beside && map && "review__main--map") },
       h(
         "div",
         { class: "review__side" },
+        beside ? map : null,
         h(FilterInput, {
           filter,
           placeholder: "filter the files",

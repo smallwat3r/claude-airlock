@@ -139,6 +139,7 @@
   --size-json: 24rem;
   /* The files changed beside their diffs, and the row of a diff */
   --size-tree: 17rem;
+  --size-tree-map: 27rem;
   --size-diff-row: 1.125rem;
   --size-help: 38rem;
   --size-help-term: 11rem;
