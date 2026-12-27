@@ -668,6 +668,7 @@ class Asker:
     ) -> str | None:
         """Put one question and wait for what is said to it, see ask."""
         if not self._wanted():
+            self._not_put(over)
             return None
         shown = as_prompt(prompt, style if self._page.layout.colour else PLAIN)
         question = Question(stale=self._console.typed())
@@ -691,10 +692,13 @@ class Asker:
             # Asked again as it is put: what was asked may have been given
             # up on or withdrawn while it was made, and a y must not allow
             # a call of a turn the user stopped
-            if not self._wanted():
-                return None
-            self._question = question
-            self._console.ask(shown, rows, kept)
+            wanted = self._wanted()
+            if wanted:
+                self._question = question
+                self._console.ask(shown, rows, kept)
+        if not wanted:
+            self._not_put(over)
+            return None
         try:
             self._console.bell()
             self._on_ask()
@@ -707,6 +711,15 @@ class Asker:
             over(question)
         self._page.touched()
         return question.said
+
+    def _not_put(self, over: Over) -> None:
+        """Say how a question went that is no longer wanted before it was
+        put, as of one that was: what it asks about can be in the scroll
+        by then, and would stand there with the usual prompt under it."""
+        question = Question()
+        question.answer(None)
+        question.withdrawn = self._withdrawn()
+        over(question)
 
     def _about_now(self, about: About, stays: Stays) -> tuple[list[str], bool]:
         """The rows written with a question as they are now, and whether

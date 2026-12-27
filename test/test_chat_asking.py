@@ -2036,6 +2036,52 @@ class AnswersTest:
             asked.close()
         assert puts[1:] == [["# answer      Auth method: 1. OAuth"]]
 
+    @pytest.mark.parametrize("late", ["shown", "about to be put"])
+    @pytest.mark.parametrize("went", ["withdrawn", "given up on"])
+    def test_what_went_once_shown_and_before_it_was_put_is_said_to_have(
+        self, went: str, late: str
+    ):
+        # The call, or the question where it has no room above the prompt,
+        # is in the scroll by then: nothing else would tell that the
+        # prompt under it is the usual one
+        question = {"tool_name": "AskUserQuestion", "input": {"questions": [AUTH]}}
+        call = {"tool_name": "Bash", "input": {"command": "make deploy"}}
+        for request in (question, call):
+            asker, screen, _ = AskingTest().at_a_terminal()
+            screen.height = lambda: 6
+            unanswered = claude_asked.Unanswered("r1", request, asker.given_up, 0)
+            assert asker.attend(asker.given_up, unanswered)
+            of, name = {
+                "shown": (asker._page, "put_about"),
+                "about to be put": (asker, "_about_now"),
+            }[late]
+            as_it_was = getattr(of, name)
+
+            def then_goes(*args, was=as_it_was, one=unanswered, by=asker):
+                said = was(*args)
+                if went == "withdrawn":
+                    one.withdrawn.set()
+                else:
+                    by.give_up()
+                return said
+
+            puts = scrolled(asker._page)
+            with (
+                unittest.mock.patch.object(of, name, then_goes),
+                unittest.mock.patch.object(screen, "typed", lambda: ""),
+            ):
+                assert asker.decide(request) == claude_asked.REFUSED
+            assert not asker.asking
+            said = [row for rows in puts for row in rows]
+            if went == "withdrawn":
+                assert said[-1] == f"# chat        {claude_asked.WITHDRAWN}"
+            elif request is question:
+                none = "# answer      Auth method: none, the call is refused"
+                assert said[-1] == none
+            else:
+                # As of a call that was asked about: the user ended it
+                assert said[-1] == "| $ make deploy"
+
     @pytest.mark.parametrize("way", ["shorter", "another call"])
     def test_a_question_that_stops_fitting_as_it_waits_is_kept_in_the_scroll_once(
         self, way: str
