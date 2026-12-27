@@ -13,6 +13,7 @@ import socket
 import stat
 import threading
 import time
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1241,6 +1242,9 @@ class CommandTest(DashboardTest):
         waiting = SimpleNamespace(Event=Waited, Thread=None)
         monkeypatch.setattr(sidecar, "threading", waiting)
         monkeypatch.setattr(starter, "found", "/usr/bin/{}".format)
+        # On a Mac none is, whatever is asked for, see SessionsStartedTest
+        on_linux = partial(starter.sessions_started, platform="linux")
+        monkeypatch.setattr(sidecar, "sessions_started", on_linux)
         told = Settings(
             dashboard_url=ELSEWHERE, dashboard_terminal=True, dashboard_start=True
         )
