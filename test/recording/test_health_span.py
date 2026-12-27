@@ -20,7 +20,7 @@ from claude_airlock.recording import records
 from claude_airlock.recording.proc.host_health import HealthRecord
 from claude_airlock.recording.procwatch import HEALTH_EVERY
 from claude_airlock.recording.records import TracedSession
-from claude_airlock.recording.transcripts.copies import FIRST_SUFFIX, copy_path
+from claude_airlock.recording.transcripts.copies import FIRST_SUFFIX
 from claude_airlock.report import session_trace
 from claude_airlock.report.session_trace import SessionTrace
 
@@ -76,9 +76,7 @@ class HealthSpanTest(LauncherTest):
         own clock, whose entries say they were written at dated: theirs
         is the session's to write."""
         path = self.write_transcript(name, prompts_at(dated, dated + 1))
-        copy = copy_path(self.host, path)
-        copy.parent.mkdir(parents=True, exist_ok=True)
-        copy.write_bytes(path.read_bytes())
+        copy = self.keep_copy(path)
         Path(f"{copy}{FIRST_SUFFIX}").write_text(repr(first))
         os.utime(copy, (last, last))
         return path

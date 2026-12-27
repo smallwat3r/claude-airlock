@@ -11,7 +11,7 @@ import time
 import unittest.mock
 
 import pytest
-from harness import LauncherTest
+from harness import LauncherTest, wait_until
 
 from claude_airlock import settings
 from claude_airlock.recording import records
@@ -264,11 +264,8 @@ class EgressLogTest(LauncherTest):
         filtered = settings.Settings(net_filter=True)
         recorded = address.session_address_recorded(filtered, self.host, *session)
         with often, address_given, recorded:
-            deadline = time.monotonic() + 20
-            while len(self.rotations()) < 3 and time.monotonic() < deadline:
-                time.sleep(0.05)
-        # Again and again for as long as it runs, when over the limit
-        assert len(self.rotations()) >= 3
+            # Again and again for as long as it runs, when over the limit
+            wait_until(lambda: len(self.rotations()) >= 3)
         assert f"-gt {egress_proxy.EGRESS_LOG_LIMIT} ]" in self.rotations()[0][-1]
 
     def test_two_launchers_have_the_log_rotated_once(self):

@@ -9,8 +9,9 @@ import time
 import unittest.mock
 
 import pytest
-from asking_harness import AUTH, SLIDES, AskerTest, an_asker, waited
+from asking_harness import AUTH, SLIDES, AskerTest, an_asker
 from chat_harness import PATIENCE, before_the_user, page, written
+from harness import wait_until
 
 from claude_airlock.chat import asked as claude_asked
 from claude_airlock.chat import asking
@@ -42,11 +43,8 @@ def comes(
 ) -> asking.Question:
     """Wait for a question other than after to be put, its prompt given to
     the console too, have it come before the user, and let seconds go by
-    on the clock. Waited for by a clock of its own: the one of the
-    checks stands still."""
-    deadline = time.perf_counter() + PATIENCE
-    while asker._question in (None, after) and time.perf_counter() < deadline:
-        time.sleep(0.01)
+    on the clock."""
+    wait_until(lambda: asker._question not in (None, after))
     # Put whole: the question and its prompt are put under this lock
     with asker._putting:
         question = asker._question
@@ -201,22 +199,22 @@ class AnswersTest:
             asked.start(claude)
             assert asked.put("r1", three)
             first = comes(asker, clock, asking.SEEN_TOO_SOON)
-            waited(lambda: bool(rows()))
+            wait_until(lambda: bool(rows()))
             assert rows()[0] == "# question    1 of 3, claude asks:"
             assert not any(row.startswith("# chat") for row in rows())
             assert asked.put("r2", call)
-            waited(lambda: rows()[-1] == one)
+            wait_until(lambda: rows()[-1] == one)
             asked.then(lambda: None)
-            waited(lambda: rows()[-1] == two)
+            wait_until(lambda: rows()[-1] == two)
             asked.cancel("r2")
-            waited(lambda: rows()[-1] == one)
+            wait_until(lambda: rows()[-1] == one)
             assert asker.take("2")
             comes(asker, clock, asking.SEEN_TOO_SOON, after=first)
-            waited(lambda: rows()[:1] == ("# question    2 of 3, claude asks:",))
+            wait_until(lambda: rows()[:1] == ("# question    2 of 3, claude asks:",))
             assert rows()[-1] == one
             asker.give_up()
             asked.close()
-            waited(lambda: "r1" in claude.said)
+            wait_until(lambda: "r1" in claude.said)
         assert claude.said == {"r1": claude_asked.REFUSED}
         written_out = out.getvalue()
         assert "question 1 of 3, Auth method: 2. API keys" in written_out
@@ -248,7 +246,7 @@ class AnswersTest:
             assert being_made.wait(PATIENCE)
             asker.give_up()
             given_up.set()
-            waited(lambda: "r1" in claude.said)
+            wait_until(lambda: "r1" in claude.said)
             assert not asker.asking
             asked.close()
         assert claude.said == {"r1": claude_asked.REFUSED}
@@ -281,12 +279,12 @@ class AnswersTest:
             typed.return_value = ""
             asked.start(claude)
             assert asked.put("r1", one)
-            waited(lambda: "r1" in claude.said)
+            wait_until(lambda: "r1" in claude.said)
             assert screen._question is None
             assert asked.put("r2", call)
             comes(asker, clock, asking.SEEN_TOO_SOON)
             assert asker.take("y")
-            waited(lambda: "r2" in claude.said)
+            wait_until(lambda: "r2" in claude.said)
             asked.close()
         allowed = {"behavior": "allow", "updatedInput": call["input"]}
         assert claude.said == {"r1": None, "r2": allowed}
@@ -323,25 +321,25 @@ class AnswersTest:
             assert asked.put("r1", call)
             first = comes(asker, clock, asking.SEEN_TOO_SOON)
             # Above the prompt, and not in the scroll
-            waited(lambda: screen._question is not None)
+            wait_until(lambda: screen._question is not None)
             assert screen._question.about[1:] == tuple(record[1:])
             assert puts == []
             # Its rows stay above the line that answers it, its answer is
             # said back under that
             assert screen._question.stays
             assert asker.take("2")
-            waited(lambda: "r1" in claude.said)
+            wait_until(lambda: "r1" in claude.said)
             assert puts == [["# answer      Auth method: 2. API keys"]]
             assert asked.put("r2", call)
             second = comes(asker, clock, asking.SEEN_TOO_SOON, after=first)
             asked.cancel("r2")
-            waited(lambda: asker._question is None)
-            waited(lambda: len(puts) == 2)
+            wait_until(lambda: asker._question is None)
+            wait_until(lambda: len(puts) == 2)
             assert puts[1] == [*record, f"# chat        {claude_asked.WITHDRAWN}"]
             assert asked.put("r3", call)
             comes(asker, clock, asking.SEEN_TOO_SOON, after=second)
             asker.give_up()
-            waited(lambda: "r3" in claude.said)
+            wait_until(lambda: "r3" in claude.said)
             asked.close()
         none = "# answer      Auth method: none, the call is refused"
         assert puts[2:] == [[*record, none]]
@@ -367,14 +365,14 @@ class AnswersTest:
             asked.start(claude)
             assert asked.put("r1", call)
             comes(asker, clock, asking.SEEN_TOO_SOON)
-            waited(lambda: screen._question is not None)
+            wait_until(lambda: screen._question is not None)
             assert screen._question.about[-1].startswith("# question    and ")
             assert not screen._question.stays
             assert len(puts) == 1
             assert puts[0][0] == "# question    claude asks:"
             assert puts[0][-1] == "|      Static keys in the environment"
             assert asker.take("1")
-            waited(lambda: "r1" in claude.said)
+            wait_until(lambda: "r1" in claude.said)
             asked.close()
         assert puts[1:] == [["# answer      Auth method: 1. OAuth"]]
 
@@ -458,7 +456,7 @@ class AnswersTest:
             asked.start(claude)
             assert asked.put("r1", call)
             comes(asker, clock, asking.SEEN_TOO_SOON)
-            waited(lambda: screen._question is not None)
+            wait_until(lambda: screen._question is not None)
             assert asked_now(screen).about == tuple(record)
             assert asked_now(screen).stays
             assert puts == []
@@ -468,15 +466,15 @@ class AnswersTest:
                 assert asked.put(
                     "r2", {"tool_name": "Bash", "input": {"command": "ls"}}
                 )
-            waited(lambda: not asked_now(screen).stays)
+            wait_until(lambda: not asked_now(screen).stays)
             more = "# question    and 2 more rows: the question is whole above"
             assert more in asked_now(screen).about
             assert puts == [record]
             assert asker.take("2")
-            waited(lambda: "r1" in claude.said)
+            wait_until(lambda: "r1" in claude.said)
             asker.give_up()
             asked.close()
-            waited(lambda: asked._count == 0)
+            wait_until(lambda: asked._count == 0)
         assert puts[1] == ["# answer      Auth method: 2. API keys"]
 
     def test_a_question_given_room_once_in_the_scroll_is_not_whole_above_it_too(
@@ -502,13 +500,13 @@ class AnswersTest:
             asked.start(claude)
             assert asked.put("r1", call)
             comes(asker, clock, asking.SEEN_TOO_SOON)
-            waited(lambda: screen._question is not None)
+            wait_until(lambda: screen._question is not None)
             assert asked_now(screen).about[-1] == (
                 "# question    and 3 more rows: the question is whole above"
             )
             height[0] = 24
             more = "# question    and 1 more row: the question is whole above"
-            waited(lambda: asked_now(screen).about[-1] == more)
+            wait_until(lambda: asked_now(screen).about[-1] == more)
             assert asked_now(screen).about == (
                 "# question    claude asks:",
                 "| Auth method: Which auth method should the API use?",
@@ -520,7 +518,7 @@ class AnswersTest:
             assert not asked_now(screen).stays
             assert len(puts) == 1
             assert asker.take("1")
-            waited(lambda: "r1" in claude.said)
+            wait_until(lambda: "r1" in claude.said)
             asked.close()
         assert puts[1:] == [["# answer      Auth method: 1. OAuth"]]
 
@@ -560,7 +558,7 @@ class AnswersTest:
             asked.start(claude)
             assert asked.put("r1", call)
             comes(asker, clock, asking.SEEN_TOO_SOON)
-            waited(lambda: screen._question is not None)
+            wait_until(lambda: screen._question is not None)
             about = asked_now(screen).about
             assert len(about) == 24 - 12 - 1
             assert about[0] == "# question    claude asks:"
@@ -574,11 +572,11 @@ class AnswersTest:
             # much of it as there is room for, and never all of it
             typed.return_value = "line 0 of what I was typing"
             more = "# question    and 1 more row: the question is whole above"
-            waited(lambda: asked_now(screen).about[-1] == more)
+            wait_until(lambda: asked_now(screen).about[-1] == more)
             assert asked_now(screen).about[1:-1] == tuple(copy[1:-1])
             asker.give_up()
             asked.close()
-            waited(lambda: asked._count == 0)
+            wait_until(lambda: asked._count == 0)
         assert claude.said["r1"] == claude_asked.REFUSED
 
     def test_a_number_outside_the_bounds_at_a_terminal_is_said_and_asked_again(
@@ -603,7 +601,7 @@ class AnswersTest:
             asked.start(claude)
             assert asked.put("r1", call)
             first = comes(asker, clock, asking.SEEN_TOO_SOON)
-            waited(lambda: screen._question is not None)
+            wait_until(lambda: screen._question is not None)
             rows = screen._question.about
             bounds = "a number from 3 to 20 slides, in steps of 1, 8 if none is typed"
             assert rows[-1] == f"|   {bounds}"
@@ -612,12 +610,12 @@ class AnswersTest:
             second = comes(asker, clock, asking.SEEN_TOO_SOON, after=first)
             again = "it is not sent: the question is asked again"
             assert puts == [[f"# chat        Slides: 21 is not {bounds[:28]}, {again}"]]
-            waited(lambda: screen._question is not None)
+            wait_until(lambda: screen._question is not None)
             assert screen._question.about == rows
             assert screen._question.stays
             assert "r1" not in claude.said
             assert asker.take("20")
-            waited(lambda: "r1" in claude.said)
+            wait_until(lambda: "r1" in claude.said)
             asked.close()
         assert second.said == "20"
         assert puts[1:] == [["# answer      Slides: 20"]]

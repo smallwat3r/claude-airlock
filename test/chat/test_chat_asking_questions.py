@@ -6,12 +6,12 @@ from __future__ import annotations
 
 import io
 import threading
-import time
 import unittest.mock
 
 import pyte
-from asking_harness import AUTH, SLIDES, AskerTest, an_asker, waited
+from asking_harness import AUTH, SLIDES, AskerTest, an_asker
 from chat_harness import PATIENCE, written
+from harness import wait_until
 
 from claude_airlock.chat import asked as claude_asked
 from claude_airlock.chat import asking
@@ -624,12 +624,12 @@ class QuestionsTest(AskerTest):
                 target=lambda: decided.append(asker.decide(request)), daemon=True
             )
             asked.start()
-            waited(lambda: bool(rows()))
+            wait_until(lambda: bool(rows()))
             wide = rows()
             assert all(sum(map(columns_at_most, row)) < 100 for row in wide)
             before = len(out.getvalue())
             columns[0] = 50
-            waited(lambda: rows() != wide)
+            wait_until(lambda: rows() != wide)
             narrow = rows()
             assert len(narrow) > len(wide)
             assert all(sum(map(columns_at_most, row)) < 50 for row in narrow)
@@ -659,9 +659,7 @@ class QuestionsTest(AskerTest):
             out.write("> ")
             asked = threading.Thread(target=asker.decide, args=(request,), daemon=True)
             asked.start()
-            patience = time.monotonic() + PATIENCE
-            while screen.asked_for() is None and time.monotonic() < patience:
-                time.sleep(0.01)
+            wait_until(lambda: screen.asked_for() is not None)
             for number in range(30):
                 shown.put_said([f"[a1] line {number} of a subagent"])
             pyte.Stream(terminal).feed(out.getvalue().replace("\n", "\r\n"))

@@ -24,7 +24,13 @@ from unittest import mock
 import conftest
 import pytest
 from fakes import GIB, HOSTNET, INFO, FakeSession, docker_info, gvisor
-from harness import LauncherTest, group_telling, in_a_session_of_its_own, prompts_at
+from harness import (
+    LauncherTest,
+    group_telling,
+    in_a_session_of_its_own,
+    prompts_at,
+    wait_until,
+)
 
 from claude_airlock import docker, settings
 from claude_airlock.launcher import Launcher
@@ -336,9 +342,7 @@ class LimitsTest(LauncherTest):
             return [call for call in self.calls() if call[0] == "events"]
 
         with self.watched() as (hit, _):
-            deadline = time.monotonic() + 10
-            while len(followed()) < 2 and time.monotonic() < deadline:
-                time.sleep(0.05)
+            wait_until(lambda: len(followed()) >= 2)
         assert hit.out_of_memory == 1
         first, again, *_, last = followed()
         assert not [arg for arg in first if arg.startswith("--since=")]

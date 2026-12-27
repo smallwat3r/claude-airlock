@@ -18,7 +18,6 @@ from claude_airlock.dashboard.web.params import MOST_NAMES
 from claude_airlock.events import Event, Kind, Who
 from claude_airlock.projects import transcript_dir_name
 from claude_airlock.recording import doors, started
-from claude_airlock.recording.transcripts.copies import copy_path
 from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.transcripts.summary import (
     Flag,
@@ -123,9 +122,7 @@ class FlagsTest(ServedTest):
         container = "claude-proj"
         noted_start(self, container)
         path = self.write_transcript(self.CONVERSATION, session(f"{SIGN}\n{NAMED}"))
-        copy = copy_path(self.host, path)
-        copy.parent.mkdir(parents=True, exist_ok=True)
-        copy.write_bytes(path.read_bytes())
+        self.keep_copy(path)
         doors.note_use(
             self.host,
             container,

@@ -11,13 +11,12 @@ import os
 import signal
 import sys
 import threading
-import time
 import unittest.mock
 
 import pyte
 import pytest
 from chat_harness import PATIENCE, written
-from harness import LauncherTest
+from harness import LauncherTest, wait_until
 
 from claude_airlock.chat import asked as claude_asked
 from claude_airlock.chat import asking
@@ -731,9 +730,7 @@ class ConsoleTest(LauncherTest):
                 target=lambda: decided.append(asker.decide(request)), daemon=True
             )
             asked.start()
-            patience = time.monotonic() + PATIENCE
-            while screen.asked_for() is None and time.monotonic() < patience:
-                time.sleep(0.01)
+            wait_until(lambda: screen.asked_for() is not None)
             for number in range(2):
                 net = f"10:00:0{number}  sandbox  net         [n{number}] example.org"
                 shown.put([Shown(net)])

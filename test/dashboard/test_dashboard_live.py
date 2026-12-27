@@ -12,8 +12,8 @@ import time
 from pathlib import Path
 
 import pytest
-from dashboard_harness import Followed, docker_listing, noted_start, wait_until
-from harness import LauncherTest
+from dashboard_harness import Followed, docker_listing, noted_start
+from harness import LauncherTest, wait_until
 
 from claude_airlock.dashboard import api
 from claude_airlock.dashboard.data import conversations, kept, live, queries

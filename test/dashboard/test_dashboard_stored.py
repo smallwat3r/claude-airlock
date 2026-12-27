@@ -22,9 +22,8 @@ from dashboard_harness import (
     a_prompt,
     noted_start,
     recorded_session,
-    wait_until,
 )
-from harness import LauncherTest
+from harness import LauncherTest, wait_until
 from views_harness import (
     CONVERSATION,
     a_capture,
@@ -65,9 +64,7 @@ def a_subagent(case: LauncherTest, path: Path, *calls: dict) -> Path:
     theirs.parent.mkdir(parents=True, exist_ok=True)
     entries = [{**call, "isSidechain": True} for call in calls]
     theirs.write_text("".join(json.dumps(entry) + "\n" for entry in entries))
-    copy = copy_path(case.host, theirs)
-    copy.parent.mkdir(parents=True, exist_ok=True)
-    copy.write_bytes(theirs.read_bytes())
+    case.keep_copy(theirs)
     return theirs
 
 
@@ -339,9 +336,7 @@ class StoredTest(LauncherTest):
     def test_none_is_kept_of_a_conversation_whose_session_runs(self, sandbox: None):
         noted_start(self, "claude-proj")
         path = self.write_transcript(CONVERSATION, [a_call(1)])
-        copy = copy_path(self.host, path)
-        copy.parent.mkdir(parents=True, exist_ok=True)
-        copy.write_bytes(path.read_bytes())
+        self.keep_copy(path)
         assert not stored.store_view(self.host, path, 30.0)
         assert not stored.view_file(self.host, path).exists()
 

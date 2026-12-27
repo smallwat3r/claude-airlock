@@ -9,7 +9,6 @@ import contextlib
 import os
 import re
 import sys
-import time
 from collections.abc import Iterator
 
 import pyte
@@ -25,7 +24,7 @@ from chat_harness import (
     editline,
     turns,
 )
-from harness import ROOT, Terminal
+from harness import ROOT, Terminal, wait_until
 
 from claude_airlock.chat import asking, pipe
 from claude_airlock.chat import questions as claude_questions
@@ -714,9 +713,7 @@ class TerminalTest(LineModeTest):
         assert "stopping the session" not in said
         # What asked was told so, a moment after the chat was
         reached = self.project / "reached"
-        deadline = time.monotonic() + PATIENCE
-        while not reached.read_text() and time.monotonic() < deadline:
-            time.sleep(0.05)
+        wait_until(reached.read_text)
         assert reached.read_text() == "was refused\n"
 
     def test_a_line_and_the_turn_it_started_are_marked_for_the_terminal(self):

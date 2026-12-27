@@ -11,7 +11,6 @@ import re
 import select
 import socket
 import time
-from collections.abc import Callable
 from http.cookies import SimpleCookie
 from pathlib import Path
 from typing import cast
@@ -19,7 +18,7 @@ from typing import cast
 import pytest
 import uvicorn
 from dashboard_harness import GIVEN, SECURED, AppTest
-from harness import LauncherTest
+from harness import LauncherTest, wait_until
 from uvicorn.protocols.http.flow_control import FlowControl
 
 from claude_airlock.dashboard import __main__ as dashboard_main
@@ -471,13 +470,6 @@ class ConnectionTest(AppTest):
         made.sendall(self.request("/assets/app.css") * 60)
         return made
 
-    def until(self, holds: Callable[[], bool]) -> None:
-        """Wait for something of the server to be so, WAITED at the most."""
-        deadline = time.monotonic() + self.WAITED
-        while not holds():
-            assert time.monotonic() < deadline
-            time.sleep(0.02)
-
     def asked(self) -> int:
         """How many requests the server has taken, on any connection."""
         return self.server.server_state.total_requests
@@ -545,8 +537,8 @@ class ConnectionTest(AppTest):
     def test_one_that_reads_none_of_its_answer_is_dropped(self):
         self.unread()
         # Its first request is taken, and its answer never read
-        self.until(lambda: self.asked() >= 1)
-        self.until(lambda: not self.server.server_state.connections)
+        wait_until(lambda: self.asked() >= 1)
+        wait_until(lambda: not self.server.server_state.connections)
 
     def test_as_many_reading_nothing_shut_nobody_out_for_long(self):
         # All the server holds but one, each with its answer taken in
@@ -554,8 +546,8 @@ class ConnectionTest(AppTest):
         # while they are held
         for made in range(web.MOST_CONNECTIONS - 1):
             self.unread()
-            self.until(lambda made=made: self.asked() > made)
-        self.until(lambda: self.ask("/").status == 200)
+            wait_until(lambda made=made: self.asked() > made)
+        wait_until(lambda: self.ask("/").status == 200)
 
     def test_an_answer_read_once_there_is_no_room_is_read_whole(
         self, monkeypatch: pytest.MonkeyPatch
@@ -574,7 +566,7 @@ class ConnectionTest(AppTest):
 
         monkeypatch.setattr(connections.Connection, "pause_writing", noted)
         answered = self.unread(65536)
-        self.until(lambda: bool(paused))
+        wait_until(lambda: bool(paused))
         said = b""
         while said.count(b"HTTP/1.1 200 OK\r\n") < 60:
             chunk = answered.recv(65536)

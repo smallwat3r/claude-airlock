@@ -4,10 +4,8 @@ terminal or answered at once, and what claude asks about."""
 from __future__ import annotations
 
 import io
-import time
-from collections.abc import Callable
 
-from chat_harness import PATIENCE, page
+from chat_harness import page
 
 from claude_airlock.chat import asking
 from claude_airlock.chat.terminal import console
@@ -56,14 +54,6 @@ SLIDES = {
     "defaultValue": 8,
     "unit": "slides",
 }
-
-
-def waited(until: Callable[[], bool]) -> None:
-    """Wait for something to be so, no longer than PATIENCE."""
-    patience = time.perf_counter() + PATIENCE
-    while not until() and time.perf_counter() < patience:
-        time.sleep(0.01)
-    assert until()
 
 
 class AskerTest:

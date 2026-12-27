@@ -19,7 +19,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from harness import ROOT, LauncherTest, mounted_copy
+from harness import ROOT, LauncherTest, mounted_copy, wait_until
 
 from claude_airlock.launcher import Launcher
 from claude_airlock.recording.net.capture import CaptureSidecar
@@ -278,9 +278,7 @@ class AskedHostsTest(LauncherTest):
             )
             with running as asked:
                 assert asked is not None
-                patience = time.monotonic() + 10
-                while not self.tree.exists() and time.monotonic() < patience:
-                    time.sleep(0.05)
+                wait_until(self.tree.exists)
                 assert (self.tree / "waiting").is_dir()
                 owner = json.loads((self.tree / "owner").read_text())
                 assert owner["session"] == "claude-proj"

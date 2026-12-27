@@ -21,9 +21,8 @@ from dashboard_harness import (
     docker_listing,
     noted_start,
     recorded_session,
-    wait_until,
 )
-from harness import LauncherTest, prompts_at
+from harness import LauncherTest, prompts_at, wait_until
 from packets import answer, dns_response, pcap_file, tcp
 
 from claude_airlock.dashboard import api
@@ -38,7 +37,6 @@ from claude_airlock.events import Event, Kind, Who, Wrong
 from claude_airlock.launcher import Launcher
 from claude_airlock.recording import doors, started
 from claude_airlock.recording.records import TracedSession
-from claude_airlock.recording.transcripts.copies import copy_path
 from claude_airlock.report.follow import Round
 from claude_airlock.report.transcripts.entries import Reading
 from claude_airlock.report.transcripts.summary import Figures
@@ -730,9 +728,7 @@ class RunningApiTest(LauncherTest):
         self.dashboard, self.feed = made.dashboard, made.feed
         (run,) = self.dashboard.catalogue.snapshot().runs
         path = self.write_transcript(self.CONVERSATION, list(SESSION))
-        copy = copy_path(self.host, path)
-        copy.parent.mkdir(parents=True, exist_ok=True)
-        copy.write_bytes(path.read_bytes())
+        copy = self.keep_copy(path)
         # Written and copied just after it started, whatever the clock
         # of the files says
         for written in (path, copy):

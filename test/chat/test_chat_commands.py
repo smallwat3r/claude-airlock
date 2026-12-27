@@ -25,7 +25,7 @@ from chat_harness import (
     page,
     written,
 )
-from harness import LauncherTest, reads_proc
+from harness import LauncherTest, reads_proc, wait_until
 
 from claude_airlock.chat import asked as claude_asked
 from claude_airlock.chat import asking, pipe, talk, turn
@@ -296,16 +296,12 @@ class CommandsTest(LauncherTest):
             # Whoever listens is not kept by the question
             chat._listener.heard(asking)
             chat._listener.heard({**asking, "request_id": "r2"})
-            deadline = time.monotonic() + PATIENCE
-            while not chat._parts.asker.asking and time.monotonic() < deadline:
-                time.sleep(0.01)
+            self.asked(chat)
             assert (said, chat._parts.asked._count) == ([], 2)
             # One question at a time, each answered by a line
             before_the_user(chat._parts.asker)
             assert chat._parts.asker.take("y")
-            while len(said) < 1 or not chat._parts.asker.asking:
-                assert time.monotonic() < deadline
-                time.sleep(0.01)
+            wait_until(lambda: said and chat._parts.asker.asking)
             # Not by one entered before it was on the screen
             assert not chat._parts.asker.take("y")
             before_the_user(chat._parts.asker)
@@ -324,18 +320,14 @@ class CommandsTest(LauncherTest):
             chat._parts.asked.start(claude)
             chat._listener.heard(asking)
             chat._listener.heard({**asking, "request_id": "r2"})
-            deadline = time.monotonic() + PATIENCE
-            while not chat._parts.asker.asking and time.monotonic() < deadline:
-                time.sleep(0.01)
+            self.asked(chat)
             # The one on the screen and the one behind it, neither put again
             chat._parts.asker.give_up()
             assert chat._parts.asked.answered_within(PATIENCE)
             assert not chat._parts.asker.asking
             # What is asked after it is put as before
             chat._listener.heard({**asking, "request_id": "r3"})
-            while not chat._parts.asker.asking:
-                assert time.monotonic() < deadline
-                time.sleep(0.01)
+            self.asked(chat)
             before_the_user(chat._parts.asker)
             assert chat._parts.asker.take("y")
             assert chat._parts.asked.answered_within(PATIENCE)
@@ -360,10 +352,7 @@ class CommandsTest(LauncherTest):
             # screen is put no longer
             chat._listener.heard({**withdrawn, "request_id": "r2"})
             chat._listener.heard(withdrawn)
-            deadline = time.monotonic() + PATIENCE
-            while chat._parts.asker._question in (None, first):
-                assert time.monotonic() < deadline
-                time.sleep(0.01)
+            wait_until(lambda: chat._parts.asker._question not in (None, first))
             assert list(chat._parts.asked._unanswered) == ["r3"]
             # The one after them is put as before
             before_the_user(chat._parts.asker)
@@ -542,10 +531,7 @@ class CommandsTest(LauncherTest):
 
     def asked(self, chat: talk.Chat) -> None:
         """Wait for a chat to ask its user something."""
-        deadline = time.monotonic() + PATIENCE
-        while not chat._parts.asker.asking:
-            assert time.monotonic() < deadline
-            time.sleep(0.01)
+        wait_until(lambda: chat._parts.asker.asking)
 
     def test_a_line_that_was_no_answer_is_not_sent_to_claude(self):
         claude, answered = RecordedClaude(), AnsweredClaude()
@@ -594,10 +580,7 @@ class CommandsTest(LauncherTest):
             # waits is refused, and the next one is asked about
             raised = KeyboardInterrupt()
             yield raised  # type: ignore[misc]
-            deadline = time.monotonic() + PATIENCE
-            while not hosts.answers or not chat._parts.asker.asking:
-                assert time.monotonic() < deadline
-                time.sleep(0.01)
+            wait_until(lambda: hosts.answers and chat._parts.asker.asking)
             yield None
 
         def read(_prompt: str, headed: bool = False) -> str | None:
@@ -644,10 +627,7 @@ class CommandsTest(LauncherTest):
                 # cannot be told from its answer: one is entered first
                 first = asker._question
                 assert asker.take(asking.LET_THROUGH)
-                deadline = time.monotonic() + PATIENCE
-                while asker._question in (None, first):
-                    assert time.monotonic() < deadline
-                    time.sleep(0.01)
+                wait_until(lambda: asker._question not in (None, first))
                 # Put whole, its prompt given to the console too
                 with asker._putting:
                     before_the_user(asker)

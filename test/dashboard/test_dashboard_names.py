@@ -21,7 +21,6 @@ from claude_airlock.dashboard.trace.traces import Choice, Tally, figures_said
 from claude_airlock.events import Event, Kind, Who, flat, holds_unseen
 from claude_airlock.projects import transcript_dir_name
 from claude_airlock.recording import started
-from claude_airlock.recording.transcripts.copies import copy_path
 from claude_airlock.report.brief import PREVIEW_WIDTH, shortened
 from claude_airlock.report.transcripts.summary import Counted, session_figures
 from claude_airlock.sandbox.runtime import Runtime
@@ -274,9 +273,7 @@ def left(
     )
     started.note_start(test.host, "claude-proj", start)
     path = test.write_transcript(conversation, entries)
-    copy = copy_path(test.host, path)
-    copy.parent.mkdir(parents=True, exist_ok=True)
-    copy.write_bytes(path.read_bytes())
+    test.keep_copy(path)
     name = transcript_dir_name(str(test.project))
     started.note_end(test.host, "claude-proj", [f"{name}/{conversation}.jsonl"], 0)
     dashboard = api.wired(test.host).dashboard

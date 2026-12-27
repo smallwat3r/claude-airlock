@@ -32,7 +32,7 @@ from claude_airlock.files import private_dir
 from claude_airlock.projects import transcript_dir_name
 from claude_airlock.recording import started
 from claude_airlock.recording.started import NotedStay
-from claude_airlock.recording.transcripts.copies import FIRST_SUFFIX, copy_path
+from claude_airlock.recording.transcripts.copies import FIRST_SUFFIX
 from claude_airlock.report.follow import Round
 from claude_airlock.report.records.owners import Sessions
 from claude_airlock.sandbox.runtime import Runtime
@@ -43,15 +43,6 @@ from claude_airlock.settings import Settings
 # figures.py
 FIGURES_BYTES_OF = "claude_airlock.dashboard.data.figures.FIGURES_BYTES"
 FIGURES_SECONDS_OF = "claude_airlock.dashboard.data.figures.FIGURES_SECONDS"
-
-
-def wait_until(holds: Callable[[], bool], seconds: float = 30.0) -> None:
-    """Wait for what another thread does, by a deadline and not a sleep:
-    the check fails past it."""
-    deadline = time.monotonic() + seconds
-    while not holds():
-        assert time.monotonic() < deadline
-        time.sleep(0.01)
 
 
 def noted_start(case: LauncherTest, container: str, **given: object) -> None:
@@ -72,9 +63,7 @@ def first_copied(case: LauncherTest, path: Path) -> None:
     the clock the notes are stamped with: where a check has that tick at
     each note, between the notes around it."""
     when = state.stamp_now()
-    copy = copy_path(case.host, path)
-    copy.parent.mkdir(parents=True, exist_ok=True)
-    copy.write_bytes(path.read_bytes())
+    copy = case.keep_copy(path)
     Path(f"{copy}{FIRST_SUFFIX}").write_text(repr(when))
     os.utime(copy, (when, when))
 
@@ -196,9 +185,7 @@ def recorded_session(
     host = case.host
     noted_start(case, container, **given)
     path = case.write_transcript(conversation, list(entries))
-    copy = copy_path(host, path)
-    copy.parent.mkdir(parents=True, exist_ok=True)
-    copy.write_bytes(path.read_bytes())
+    case.keep_copy(path)
     name = transcript_dir_name(str(case.project))
     started.note_end(host, container, [f"{name}/{path.name}"], 0)
     return path

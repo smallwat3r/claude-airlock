@@ -18,8 +18,8 @@ from dashboard_harness import (
     docker_listing,
     noted_start,
     recorded_session,
-    wait_until,
 )
+from harness import wait_until
 
 from claude_airlock.dashboard.data import conversations
 from claude_airlock.dashboard.data.containers import list_containers

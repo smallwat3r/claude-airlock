@@ -13,14 +13,8 @@ import uuid
 from pathlib import Path
 
 import pytest
-from dashboard_harness import (
-    FIGURES_BYTES_OF,
-    a_call,
-    a_prompt,
-    noted_start,
-    wait_until,
-)
-from harness import LauncherTest, prompts_at
+from dashboard_harness import FIGURES_BYTES_OF, a_call, a_prompt, noted_start
+from harness import LauncherTest, prompts_at, wait_until
 
 from claude_airlock.dashboard.data import conversations
 from claude_airlock.dashboard.data.catalogue import Project, Run, Status
@@ -30,7 +24,6 @@ from claude_airlock.dashboard.trace import traces, views
 from claude_airlock.recording import started
 from claude_airlock.recording.transcripts import copies
 from claude_airlock.recording.transcripts.copier import Copier
-from claude_airlock.recording.transcripts.copies import copy_path
 from claude_airlock.report.session_trace import transcripts_bytes
 from claude_airlock.report.transcripts import entries
 from claude_airlock.report.transcripts.summary import Figures
@@ -44,9 +37,7 @@ class RunTranscriptsTest(LauncherTest):
     def copied_at(self, number: int, at: float) -> Path:
         """A transcript and the launcher's copy of it, both written at."""
         path = self.write_transcript(str(uuid.UUID(int=number)), [{"type": "x"}])
-        copy = copy_path(self.host, path)
-        copy.parent.mkdir(parents=True, exist_ok=True)
-        copy.write_bytes(path.read_bytes())
+        copy = self.keep_copy(path)
         for written in (path, copy):
             os.utime(written, (at, at))
         return path

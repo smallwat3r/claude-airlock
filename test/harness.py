@@ -18,7 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NoReturn
@@ -31,6 +31,7 @@ from claude_airlock.docker import SIDECAR_SEPARATOR
 from claude_airlock.launcher import Launcher
 from claude_airlock.recording.net import capture, egress_log
 from claude_airlock.recording.proc import processes
+from claude_airlock.recording.transcripts.copies import copy_path
 from claude_airlock.sandbox.net import networks
 from claude_airlock.sandbox.session import SESSION_LABEL
 
@@ -147,12 +148,20 @@ sys.stdout.write({answer!r})
 """
 
 
+def wait_until(holds: Callable[[], object], seconds: float = 30.0) -> None:
+    """Wait for what another thread or process does, by a deadline and not
+    a sleep: the check fails past it. By a clock of its own, that of
+    time.monotonic stands still in some checks."""
+    deadline = time.perf_counter() + seconds
+    while not holds():
+        assert time.perf_counter() < deadline
+        time.sleep(0.01)
+
+
 def in_a_session_of_its_own(told: Path) -> bool:
     """Whether what group_telling wrote down in told is a session and a
     process group other than this one's, once it has."""
-    deadline = time.monotonic() + 10
-    while not told.exists() and time.monotonic() < deadline:
-        time.sleep(0.05)
+    wait_until(told.exists)
     group, session = map(int, told.read_text().split())
     return group != os.getpgrp() and session != os.getsid(0)
 
@@ -521,6 +530,14 @@ class LauncherTest:
         file = self.transcripts / f"{session}.jsonl"
         file.write_text("\n".join(map(json.dumps, entries)) + "\n")
         return file
+
+    def keep_copy(self, transcript: Path) -> Path:
+        """Leave the launcher's copy of a transcript as it is now, all of
+        it copied. The copy."""
+        copy = copy_path(self.host, transcript)
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_bytes(transcript.read_bytes())
+        return copy
 
     def write_config(self, *lines: str) -> None:
         directory = self.home / ".config" / "claude-airlock"

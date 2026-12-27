@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 from chat_harness import PATIENCE, page, written
+from harness import wait_until
 
 from claude_airlock import files
 from claude_airlock.chat import pipe
@@ -122,10 +123,7 @@ class PipeTest:
             agent.prompt("x" * 100_000)
             stdin = agent._process.stdin
             assert stdin is not None
-            deadline = time.monotonic() + PATIENCE
-            while not stdin.closed and time.monotonic() < deadline:
-                time.sleep(0.05)
-            assert stdin.closed
+            wait_until(lambda: stdin.closed)
 
     def test_what_is_told_once_nothing_more_is_written_is_said_unsent(self):
         # Its input gone with it, a session that ended is said nothing,
@@ -281,10 +279,7 @@ class PipeTest:
         # A process of the session that writes to its errors without end,
         # claude not having ended: its output stays open
         with played("sh", "-c", "exec yes 3>&1 >&2") as agent:
-            deadline = time.monotonic() + PATIENCE
-            while len(agent.messages._held) < pipe.BACKLOG:
-                assert time.monotonic() < deadline
-                time.sleep(0.01)
+            wait_until(lambda: len(agent.messages._held) >= pipe.BACKLOG)
             # Nobody listens for a while: no more waits than may, and
             # the rest is left on its pipe, not written around whoever
             # listens, where no line would say that it is the session's

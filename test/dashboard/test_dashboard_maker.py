@@ -14,8 +14,8 @@ import uuid
 from pathlib import Path
 
 import pytest
-from dashboard_harness import SESSION, a_call, noted_start, recorded_session, wait_until
-from harness import LauncherTest, prompts_at
+from dashboard_harness import SESSION, a_call, noted_start, recorded_session
+from harness import LauncherTest, prompts_at, wait_until
 from packets import sample_capture
 from transcribed import prompt, result
 from views_harness import (
@@ -334,9 +334,7 @@ class MakerTest(LauncherTest):
         assert stored.transcripts_bytes(files_of(self, path)) == own + 30
         # Those gone, by the launcher's copies of them
         for transcript in (path, theirs):
-            copy = copy_path(self.host, transcript)
-            copy.parent.mkdir(parents=True, exist_ok=True)
-            copy.write_bytes(transcript.read_bytes())
+            self.keep_copy(transcript)
             transcript.unlink()
         assert stored.transcripts_bytes(files_of(self, path)) == own + 30
         assert not stored.long_to_make(
