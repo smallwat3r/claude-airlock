@@ -127,28 +127,6 @@ class RememberedTest(LauncherTest):
             )
         assert Remembered.load(self.host) == before
 
-    def test_an_earlier_versions_list_is_taken_by_the_directory_each_is_in(self):
-        # It kept one list for all, which a launch of any project could
-        # push an entry out of: each is kept for its own directory, and for
-        # the one it is found in once a launch searches that
-        deep = self.project / "config"
-        deep.mkdir()
-        files = [deep / "dev.secrets", self.project / "top.secrets"]
-        for file in files:
-            file.touch()
-        self.state.mkdir(parents=True)
-        record = self.state / "remembered.json"
-        record.write_text(json.dumps({"hidden_through_links": list(map(str, files))}))
-        assert Remembered.load(self.host).hidden_through_links == {
-            str(deep): (str(files[0]),),
-            str(self.project): (str(files[1]),),
-        }
-        project = str(self.project)
-        remember(self.host, hidden_through_links=map(str, files), searched=[project])
-        assert Remembered.load(self.host).hidden_through_links == {
-            project: tuple(map(str, files))
-        }
-
     def test_a_directory_written_is_kept_with_where_it_led_then(self):
         # Given through a link of the user's, then made a link to the
         # keys by a session that writes the directory above it: where it
@@ -217,7 +195,10 @@ class RememberedTest(LauncherTest):
         # By its path alone: where it leads now is not what was written
         self.state.mkdir(parents=True)
         record = self.state / "remembered.json"
-        entries = [str(self.project), {"path": str(self.home), "led": "rel"}]
+        entries = [
+            {"path": str(self.project), "led": None},
+            {"path": str(self.home), "led": "rel"},
+        ]
         record.write_text(json.dumps({"written": entries}))
         remember(self.host, written=[str(self.home / "ref")])
         assert Remembered.load(self.host).written == (
@@ -273,9 +254,10 @@ class RememberedTest(LauncherTest):
         assert record.read_text() == "{}"
         # Put back mended, it is gone by, and what in it is no absolute
         # path passed over
-        aside.write_text(json.dumps({"written": ["rel", 3, "/abs"]}))
+        entries = [{"path": path, "led": path} for path in ("rel", 3, "/abs")]
+        aside.write_text(json.dumps({"written": [*entries, "/abs", 3]}))
         aside.rename(record)
-        assert Remembered.load(self.host).written == (WrittenDir("/abs"),)
+        assert Remembered.load(self.host).written == (WrittenDir("/abs", "/abs"),)
         # Removed, the next starts anew
         record.write_text("[]")
         with pytest.raises(Fatal, match="it holds no JSON object"):

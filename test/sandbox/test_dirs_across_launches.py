@@ -367,7 +367,8 @@ class AcrossLaunchesTest(LauncherTest):
         mono, _ = self.remembered_made_a_link()
         record = self.state / "remembered.json"
         kept = json.loads(record.read_text())
-        kept["written"] = [each["path"] for each in kept["written"]]
+        for each in kept["written"]:
+            each["led"] = None
         record.write_text(json.dumps(kept))
         docs = mono / "docs"
         out = f"it is, or goes through, a link out of {mono}"

@@ -94,15 +94,7 @@ def _paths(value: object) -> tuple[str, ...]:
 
 def _hidden_through_links(value: object) -> dict[str, tuple[str, ...]]:
     """The files of the record hidden through a link, by the directory
-    each was searched in, none of what is no such entry. A list is what an
-    earlier version kept, one for all directories: each of it is taken by
-    the directory it is in, as _hidden_kept takes one found in none of
-    those searched, until a launch searches it."""
-    if isinstance(value, list):
-        by_dir: dict[str, list[str]] = {}
-        for path in _paths(value):
-            by_dir.setdefault(os.path.dirname(path), []).append(path)
-        return {directory: tuple(files) for directory, files in by_dir.items()}
+    each was searched in, none of what is no such entry."""
     if not isinstance(value, dict):
         return {}
     listed = {
@@ -117,14 +109,12 @@ def _written_dirs(value: object) -> tuple[WrittenDir, ...]:
     """The directories of the record that were a session's to write, none
     of what is no such entry: each by its absolute path, with where it led
     when that is an absolute path, and without it when it is not, as an
-    earlier version kept it. A path alone is one of those."""
+    earlier version kept it."""
     if not isinstance(value, list):
         return ()
     found = []
     for entry in value:
-        if _absolute(entry):
-            found.append(WrittenDir(entry))
-        elif isinstance(entry, dict) and _absolute(path := entry.get("path")):
+        if isinstance(entry, dict) and _absolute(path := entry.get("path")):
             led = entry.get("led")
             found.append(WrittenDir(path, led if _absolute(led) else None))
     return tuple(found)
