@@ -328,16 +328,16 @@ The other tabs:
 - **files**: what the conversation changed, to read through. The files
   are a tree on the left, and each has one diff of all that was done to
   it, whichever calls did it, commands included. Each change says which
-  call made it and why. Pick a turn to see its changes alone, or two
-  columns to see each file beside what it became. The **map** draws the
-  files by directory, each as large as the lines changed in it: green
-  for lines added, red for lines removed, amber stripes outside the
-  project. Below are the files Claude read and searched, and the pages
-  it fetched.
+  call made it and why. Pick a turn to see its changes alone, or **side
+  by side** to see each file beside what it became. A map over the diffs
+  draws the files by directory, each as large as the lines changed in
+  it: green for lines added, red for lines removed, amber stripes
+  outside the project. Click a box to see its diffs alone. Below are
+  the files Claude read and searched, and the pages it fetched.
 
-  ![What a conversation changed: its 14 files as a tree on the left with
-  the lines added and removed in each, and beside it the diff of each
-  file, every change under the turn and the call that made
+  ![What a conversation changed: a map of its 14 files, each as large as
+  the lines changed in it, and under it the files as a tree beside the
+  diff of each, every change under the turn and the call that made
   it](img/dashboard-files.png)
 
   To ask about lines, click a line's number, or drag over several, and

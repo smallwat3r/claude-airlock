@@ -2,9 +2,9 @@
 // their directories, and beside it what became of each, all that was done
 // to it as one diff, whichever calls did it. Of the whole conversation or
 // of one turn. Each diff is read as it comes near the view, and says the
-// calls each hunk is of and why Claude made them. Over them, on a click, a
-// map of the files by how much changed in each (see treemap.js). Read
-// apart from the trace, again as it is.
+// calls each hunk is of and why Claude made them. Over them, a map of the
+// files by how much changed in each (see treemap.js). Read apart from the
+// trace, again as it is.
 
 import { h } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -520,9 +520,9 @@ function TurnChoice({ turns, turn, onTurn }) {
 /**
  * What is over the files: what is shown and what it comes to, and how
  * it is shown
- * @param {{ answer: ReviewAnswer, files: readonly ReviewFile[], turn: number | null, onTurn: (turn: number | null) => void, split: boolean, onSplit: () => void, map: boolean, onMap: () => void }} props
+ * @param {{ answer: ReviewAnswer, files: readonly ReviewFile[], turn: number | null, onTurn: (turn: number | null) => void, split: boolean, onSplit: () => void }} props
  */
-function ReviewBar({ answer, files, turn, onTurn, split, onSplit, map, onMap }) {
+function ReviewBar({ answer, files, turn, onTurn, split, onSplit }) {
   return h(
     "div",
     { class: "review__bar" },
@@ -538,17 +538,6 @@ function ReviewBar({ answer, files, turn, onTurn, split, onSplit, map, onMap }) 
     h(
       "span",
       { class: "review__acts" },
-      h(
-        "button",
-        {
-          class: "btn btn--sm",
-          type: "button",
-          "aria-pressed": String(map),
-          title: "A map of the files by how much changed in each",
-          onClick: onMap,
-        },
-        "map",
-      ),
       h(
         "button",
         {
@@ -591,12 +580,13 @@ export function Review({ slug, id, trace, project }) {
   const { all, of: commentsOn } = useComments(scope);
   const [turn, setTurn] = useState(currentTurn);
   const [split, setSplit] = useState(() => kept(SPLIT_KEY) !== null);
-  const [map, setMap] = useState(false);
   const [chosen, setChosen] = useState(/** @type {Chosen | null} */ (null));
   const filter = useFilter("", { kept: false });
   const list = useRef(/** @type {HTMLDivElement | null} */ (null));
+  // With the turn it is of: the files of the one before stay shown until
+  // those of another are read, and their diffs are of theirs
   const reading = useAnswer(
-    (signal) => api.review(slug, id, turn, signal),
+    async (signal) => ({ ...(await api.review(slug, id, turn, signal)), turn }),
     [slug, id, turn, trace.made],
   );
   const { answer, reload } = reading;
@@ -620,15 +610,12 @@ export function Review({ slug, id, trace, project }) {
     keep(SPLIT_KEY, split ? null : "1");
     setSplit(!split);
   };
-  const onMap = () => {
-    setMap(!map);
-    setChosen(null);
-  };
   return h(
     "div",
     { class: "review" },
-    h(ReviewBar, { answer, files, turn, onTurn, split, onSplit, map, onMap }),
-    map
+    h(ReviewBar, { answer, files, turn, onTurn, split, onSplit }),
+    // Of one file it would be one box, which says nothing of its size
+    answer.files.length > 1
       ? h(FilesMap, {
           files: answer.files,
           chosen: chosen?.key ?? null,
@@ -654,14 +641,14 @@ export function Review({ slug, id, trace, project }) {
             { class: "review__files", ref: list },
             filesOf(rows).map((file) =>
               h(FileReview, {
-                key: `${turn ?? ""} ${file.place}`,
+                key: `${answer.turn ?? ""} ${file.place}`,
                 file,
                 comments: commentsOn(file.path),
                 scope,
                 root,
                 slug,
                 id,
-                turn,
+                turn: answer.turn,
                 madeRef,
                 split,
                 stale: reload,

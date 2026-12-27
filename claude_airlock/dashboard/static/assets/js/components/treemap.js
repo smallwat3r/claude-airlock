@@ -84,7 +84,7 @@ const ROOM = Object.freeze({ head: 16, pad: 2, gap: 1, openWide: 56, openHigh: 3
 // The least room a box has for its name, and for its lines under it
 const LABEL = Object.freeze({ wide: 26, high: 13, linesWide: 44, linesHigh: 27 });
 // How high the map is drawn, by its width, within bounds
-const HEIGHT = Object.freeze({ share: 0.3, least: 180, most: 320 });
+const HEIGHT = Object.freeze({ share: 0.2, least: 180, most: 240 });
 // The width the map is drawn at before it is measured
 const FIRST_WIDTH = 600;
 // Of the lines changed in all, the share each file has at least, all of

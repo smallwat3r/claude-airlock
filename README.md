@@ -235,9 +235,9 @@ Python, each as long as it ran, eight test workers side by side, the
 runs that failed in red, and the quiet stretches
 folded](docs/img/dashboard-commands.png)
 
-![What a conversation changed: its 14 files as a tree on the left with
-the lines added and removed in each, and beside it the diff of each
-file, every change under the turn and the call that made
+![What a conversation changed: a map of its 14 files, each as large as
+the lines changed in it, and under it the files as a tree beside the
+diff of each, every change under the turn and the call that made
 it](docs/img/dashboard-files.png)
 
 ![Which projects reached which hosts: bands from four projects to the
