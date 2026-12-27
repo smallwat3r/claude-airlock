@@ -565,8 +565,9 @@ export function Facts({ rows }) {
 
 /**
  * The head of a page: where it is, as a path of links (the last of them
- * where it is, without one), then its title, what it is in a word, and a
- * line of what is known of it
+ * where it is, without one), none for a page the bar at the top leads to,
+ * for the titles of those to stand at one place, then its title, what it
+ * is in a word, and a line of what is known of it
  * @param {{ crumbs?: readonly [string, string | null][], title: string, status?: ComponentChildren, meta?: ComponentChildren, actions?: ComponentChildren }} props
  */
 export function PageHeader({ crumbs = [], title, status, meta, actions }) {

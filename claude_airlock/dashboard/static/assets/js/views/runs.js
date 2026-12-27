@@ -71,10 +71,6 @@ export function Runs({ q }) {
 
   return [
     h(PageHeader, {
-      crumbs: [
-        ["airlock", link.overview()],
-        ["sessions", null],
-      ],
       title: "sessions",
       meta: "every session recorded on this machine, the latest first",
     }),

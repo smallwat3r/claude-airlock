@@ -76,10 +76,6 @@ export function Projects({ q }) {
 
   return [
     h(PageHeader, {
-      crumbs: [
-        ["airlock", link.overview()],
-        ["projects", null],
-      ],
       title: "projects",
       meta: "every directory claude-airlock ran a session in",
     }),

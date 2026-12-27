@@ -446,10 +446,6 @@ export function Network({ q }) {
   useTitle("network");
   return [
     h(PageHeader, {
-      crumbs: [
-        ["airlock", link.overview()],
-        ["network", null],
-      ],
       title: "network",
       meta: "every place the sessions of this machine reached, as their captures saw",
     }),
