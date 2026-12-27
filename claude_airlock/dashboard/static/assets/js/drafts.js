@@ -20,8 +20,8 @@ const WAITS_MS = 10 * 60 * 1000;
 export const leaveDraft = (page, text) => keep(KEY, JSON.stringify({ page, text, at: Date.now() }));
 
 /**
- * Take the text left for the terminal of a page, empty where none was, or too long
- * ago: it is there once
+ * Take the text left for the terminal of a page, empty where none was, or
+ * too long ago: it is there once
  * @param {string} page
  * @returns {string}
  */

@@ -58,16 +58,12 @@ async function whyRefused(response) {
 
 /**
  * A request that waits its turn, and what is told how it went
- * @typedef {object} Waiting
- * @property {TerminalAsked} asked
- * @property {((problem?: unknown) => void)[]} settle With a problem when it
- * was not sent
+ * @typedef {{ asked: TerminalAsked, resolve: () => void, reject: (problem: unknown) => void }} Waiting
  */
 
 /**
  * What is asked of a terminal, one request after the other: two on their
- * way at once could arrive the other way round. Text typed while one is
- * on its way goes with the next, together.
+ * way at once could arrive the other way round.
  */
 export class Outbox {
   /** @param {(asked: TerminalAsked) => Promise<void>} post */
@@ -85,29 +81,9 @@ export class Outbox {
    */
   send(asked) {
     return new Promise((resolve, reject) => {
-      this.#queued(asked).settle.push((problem) => (problem ? reject(problem) : resolve()));
+      this.waiting.push({ asked, resolve, reject });
       if (!this.sending) this.#run();
     });
-  }
-
-  /**
-   * Where a request waits: with the text typed last, or on its own
-   * @param {TerminalAsked} asked
-   * @returns {Waiting}
-   */
-  #queued(asked) {
-    const last = this.waiting.at(-1);
-    if (asked.type === "keys" && last?.asked.type === "keys") {
-      const text = last.asked.text + asked.text;
-      if (text.length <= MOST_TYPED) {
-        last.asked = { type: "keys", text };
-        return last;
-      }
-    }
-    /** @type {Waiting} */
-    const alone = { asked, settle: [] };
-    this.waiting.push(alone);
-    return alone;
   }
 
   async #run() {
@@ -115,12 +91,10 @@ export class Outbox {
     for (let next = this.waiting.shift(); next; next = this.waiting.shift()) {
       try {
         await this.post(next.asked);
-        for (const settle of next.settle) settle();
+        next.resolve();
       } catch (problem) {
-        // What was typed after it was typed on top of it
-        for (const { settle } of [next, ...this.waiting.splice(0)]) {
-          for (const each of settle) each(problem);
-        }
+        // What was asked after it was asked on top of it
+        for (const { reject } of [next, ...this.waiting.splice(0)]) reject(problem);
       }
     }
     this.sending = false;

@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { linesOf, MOST_TYPED, Outbox } from "/assets/js/terminal/connection.js";
+import { linesOf, Outbox } from "/assets/js/terminal/connection.js";
 import { handedOn, sends, writes } from "/assets/js/terminal/dock.js";
 import { givePrompt, isWritten, pastesOf } from "/assets/js/terminal/prompt.js";
 import { bytesOf, fontFor, scrollsBy, sizeFor } from "/assets/js/terminal/screen.js";
@@ -36,37 +36,20 @@ function heldPost() {
 
 const settled = () => new Promise((resolve) => setImmediate(resolve));
 
-test("what is typed while a request is on its way goes together, in order, with the next", async () => {
+test("what is asked goes one request after the other, in order", async () => {
   const { posted, post } = heldPost();
   const outbox = new Outbox(post);
-  const sent = [keys("a"), keys("b"), keys("c"), ENTER, keys("d")].map((one) => outbox.send(one));
-  assert.deepEqual(
-    posted.map(({ asked }) => asked),
-    [keys("a")],
-  );
-  for (let at = 0; at < 4; at += 1) {
+  const all = [keys("a"), keys("b"), ENTER];
+  const sent = all.map((one) => outbox.send(one));
+  for (const [at] of all.entries()) {
+    assert.deepEqual(
+      posted.map(({ asked }) => asked),
+      all.slice(0, at + 1),
+    );
     posted[at]?.done();
     await settled();
   }
   await Promise.all(sent);
-  assert.deepEqual(
-    posted.map(({ asked }) => asked),
-    [keys("a"), keys("bc"), ENTER, keys("d")],
-  );
-});
-
-test("no more is typed in one request than the session takes", async () => {
-  const { posted, post } = heldPost();
-  const outbox = new Outbox(post);
-  outbox.send(keys("a"));
-  outbox.send(keys("b".repeat(MOST_TYPED)));
-  outbox.send(keys("c"));
-  posted[0]?.done();
-  await settled();
-  assert.deepEqual(posted[1]?.asked, keys("b".repeat(MOST_TYPED)));
-  posted[1]?.done();
-  await settled();
-  assert.deepEqual(posted[2]?.asked, keys("c"));
 });
 
 test("what waits behind a request that was not sent is not sent either, and what comes after is", async () => {

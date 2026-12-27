@@ -78,7 +78,7 @@
   font-family: var(--font-mono);
 }
 
-/* The terminal, its first column under the dashboard's name. The scroll
+/* The terminal, its first column under the start of the bar. The scroll
    bar takes the room at its right. */
 
 .tty__pane {
@@ -94,7 +94,7 @@
 }
 
 /* The end of the terminal stays in sight where it is higher than its
-   room, over a keyboard: its foot is where a session is read and typed.
+   room, over a keyboard: its foot is where a session is read.
    As high as whole lines of it, see scale() of screen.js. */
 .tty__screen {
   display: flex;
