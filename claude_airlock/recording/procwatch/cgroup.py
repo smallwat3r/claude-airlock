@@ -281,11 +281,12 @@ class CgroupHealth:
             return
         out_of_turn = rose and now - self._out_of_turn_at >= OUT_OF_TURN_EVERY
         if not out_of_turn and not self._due(counted.get("cpu"), now):
-            if now - self._said_at >= QUIET_FOR:
+            if now - self._counted_at >= QUIET_FOR:
                 # Of a quiet time, which a session can end in: noted for
-                # the averages, which would leave it out, and not shown
+                # the averages, which would leave it out, and not shown.
+                # No line, so the next one is due as if this was not
                 said.update(self._since(counted, now), unsaid=True)
-                self._counted, self._counted_at, self._said_at = counted, now, now
+                self._counted, self._counted_at = counted, now
                 self._started_counting(now)
                 self._note(health=said)
             return

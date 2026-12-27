@@ -2391,6 +2391,16 @@ class HealthWatchTest:
         assert len(self.shown()) == stopped + 1
         assert "quiet" not in self.shown()[-1]["health"]
 
+    def test_a_prompt_right_after_a_sample_of_the_quiet_time_has_its_line(self):
+        stopped = self.stop()
+        kept = 1000.0 + procwatch.QUIET_FOR
+        self.quiet(1000.0 + procwatch.HEALTH_EVERY, kept)
+        assert self.said()[-1]["health"]["unsaid"] is True
+        self.works(True)
+        self.quiet(kept + 1, kept + 1)
+        assert len(self.shown()) == stopped + 1
+        assert self.shown()[-1]["health"]["seconds"] == 1.0
+
     def test_what_is_wrong_is_said_while_the_lines_are_stopped(self):
         stopped = self.stop()
         # Near a limit, out of turn, and the lines stay stopped after it
