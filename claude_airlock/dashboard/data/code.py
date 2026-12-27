@@ -17,10 +17,10 @@ import dataclasses
 import enum
 import os
 from collections import deque
-from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+from ...errors import Fatal
 from ...files import Unopened, opened_below, plain_below
 from ...recording.started import tightened_before
 from ...sandbox.mounts.hidden import SHADOWED_NAMES, names_secrets
@@ -133,28 +133,16 @@ def below(asked: str) -> PurePosixPath | None:
 
 
 @dataclass(frozen=True)
-class Code:
-    """The code of the projects under the directory they are mounted in,
-    see the module, empty where the user does not have it shown."""
+class ProjectCode:
+    """The code of a project: where it is mounted, and the names of its
+    files that are neither listed nor read, see hidden_names."""
 
-    top: str = ""
+    root: Path
+    secrets: tuple[str, ...]
 
-    @property
-    def shown(self) -> bool:
-        return bool(self.top)
-
-    def _root(self, slug: str) -> Path:
-        return Path(self.top, slug)
-
-    def has(self, slug: str) -> bool:
-        """Whether the launcher mounted the code of a project, by the name
-        of its records."""
-        return self.shown and self._root(slug).is_dir()
-
-    def listed(self, slug: str, names: Sequence[str]) -> Listed:
-        """The files of a project but for those of some names, the nearest
-        to its top first until there are too many."""
-        root = self._root(slug)
+    def listed(self) -> Listed:
+        """Its files, the nearest to its top first until there are too
+        many."""
         found = Listed()
         waiting = deque([""])
         looked = count = 0
@@ -164,7 +152,7 @@ class Code:
                 break
             looked += 1
             directory = waiting.popleft()
-            files, inside = self._in(root, directory, names, found)
+            files, inside = self._in(directory, found)
             files.sort()
             room = MOST_FILES - count
             found.cut |= len(files) > room
@@ -174,14 +162,11 @@ class Code:
             waiting += sorted(inside)
         return found
 
-    @staticmethod
-    def _in(
-        root: Path, directory: str, names: Sequence[str], found: Listed
-    ) -> tuple[list[str], list[str]]:
-        """The files of a directory of a project, by name, and the
-        directories in it to look into, by their paths. What of it is not
-        listed goes to found."""
-        opened = opened_below(root, root / directory)
+    def _in(self, directory: str, found: Listed) -> tuple[list[str], list[str]]:
+        """The files of a directory of it, by name, and the directories in
+        that to look into, by their paths. What is not listed goes to
+        found."""
+        opened = opened_below(self.root, self.root / directory)
         if isinstance(opened, Unopened):
             return [], []
         files: list[str] = []
@@ -198,7 +183,7 @@ class Code:
                             found.passed_over.add(name)
                         else:
                             inside.append(path)
-                    elif names_secrets(name, names):
+                    elif names_secrets(name, self.secrets):
                         found.hidden += 1
                     elif entry.is_file(follow_symlinks=False):
                         files.append(name)
@@ -209,15 +194,14 @@ class Code:
             os.close(opened)
         return files, inside
 
-    def read(self, slug: str, path: PurePosixPath, names: Sequence[str]) -> FileRead:
-        """What a file of a project holds, by its path below it, but for
-        one of some names, see the module."""
+    def read(self, path: PurePosixPath) -> FileRead:
+        """What a file of it holds, by its path below it, see the
+        module."""
         if GIT in (part.casefold() for part in path.parts):
             return FileRead(why=NotShown.GIT)
-        if names_secrets(path.name, names):
+        if names_secrets(path.name, self.secrets):
             return FileRead(why=NotShown.SECRET)
-        root = self._root(slug)
-        opened = plain_below(root, root / path)
+        opened = plain_below(self.root, self.root / path)
         if isinstance(opened, Unopened):
             return FileRead(why=_UNOPENED.get(opened, NotShown.NOT_PLAIN))
         try:
@@ -237,3 +221,27 @@ class Code:
         return dataclasses.replace(
             read, text=data.decode("utf-8", errors="replace"), cut=cut
         )
+
+
+@dataclass(frozen=True)
+class Code:
+    """The code of the projects under the directory they are mounted in,
+    see the module, empty where the user does not have it shown."""
+
+    top: str = ""
+
+    @property
+    def shown(self) -> bool:
+        return bool(self.top)
+
+    def of(self, slug: str, host: Host) -> ProjectCode | None:
+        """The code of a project, by the name of its records and its host.
+        None where the launcher did not mount it, or where the names of
+        its files of secrets cannot be told."""
+        root = Path(self.top, slug)
+        if not self.shown or not root.is_dir():
+            return None
+        try:
+            return ProjectCode(root, hidden_names(host))
+        except Fatal:
+            return None

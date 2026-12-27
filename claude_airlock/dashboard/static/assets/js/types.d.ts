@@ -1283,19 +1283,18 @@ export interface TraceTimed {
   counted: { tools: number };
 }
 
-/** What the files a conversation changed come to: the calls on those not listed, and of all the calls and the lines they added and removed. */
+/** What the files a conversation changed come to: the calls on those not listed, and of all the calls and the lines they added and removed, and the turns they came in, 0 for none. */
 export interface ChangesCounted {
   files: number;
   unlisted: number;
   changes: number;
   added: number;
   removed: number;
+  turns: number[];
 }
 
 /** A call that changed a file. */
 export interface FileChange {
-  /** The place of its event, which holds its diff or what it put in the file. */
-  i: number;
   /** Its number, which the events follow it by. */
   link: string;
   t: number;
@@ -1327,9 +1326,8 @@ export interface ReviewFile {
   /** How many calls changed it, and how many of them failed. */
   changes: number;
   failed: number;
+  /** When the last of them came. */
   last: number;
-  /** The turns that changed it, 0 for changes of none. */
-  turns: number[];
 }
 
 /** A turn that changed a file, with the first line of its prompt. */
@@ -1345,8 +1343,6 @@ export interface ReviewAnswer {
   turns: ReviewTurn[];
   added: number;
   removed: number;
-  /** The calls on files past those it lists. */
-  unlisted: number;
 }
 
 /** Lines of a file next to each other with what changed among them. */
@@ -1678,7 +1674,6 @@ export type CodeAnswer =
 
 /** A file of a project: its text, none with why it is not shown */
 export interface CodeFile {
-  path: string;
   size: number;
   written: number;
   text: string | null;

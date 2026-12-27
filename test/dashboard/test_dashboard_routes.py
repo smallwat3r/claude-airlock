@@ -68,7 +68,6 @@ class TraceRoutesTest(RecordedTest):
             "/commands",
             "/turns",
             "/timeline",
-            "/changes",
             "/troubles",
             "/processes",
             "/events/0",
@@ -347,8 +346,6 @@ class ListRoutesTest(RecordedTest):
         ] == [(1, "fix the build", False)]
         assert timeline["counted"]["calls"] == len(timeline["calls"]) == 1
         assert trace["timed"]["counted"]["tools"] == 1
-        changes = self.said(f"{self.of_conversation}/changes")
-        assert (changes["made"], changes["files"]) == (trace["made"], [])
         assert trace["changes"]["files"] == 0
         troubles = self.said(f"{self.of_conversation}/troubles")
         assert troubles["made"] == trace["made"]
@@ -376,7 +373,6 @@ class ListRoutesTest(RecordedTest):
             ("/projects/nope/conversations/nope/commands", "no such project"),
             ("/projects/nope/conversations/nope/turns", "no such project"),
             ("/projects/nope/conversations/nope/timeline", "no such project"),
-            ("/projects/nope/conversations/nope/changes", "no such project"),
             ("/projects/nope/conversations/nope/troubles", "no such project"),
             ("/projects/nope/conversations/nope/processes", "no such project"),
             ("/runs/nothing~here~1", "no such run"),
@@ -459,7 +455,7 @@ class ReviewRoutesTest(ServedTest):
             "modified",
             2,
         )
-        assert (said["added"], said["removed"], said["unlisted"]) == (1, 1, 0)
+        assert (said["added"], said["removed"]) == (1, 1)
         assert said["turns"] == [{"n": 1, "prompt": "rename it"}]
         whole = self.said(f"{self.review}/0?made={said['made']!r}")["file"]
         ((hunk,),) = [part["hunks"] for part in whole["parts"]]

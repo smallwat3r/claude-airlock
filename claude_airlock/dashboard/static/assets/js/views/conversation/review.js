@@ -692,11 +692,11 @@ export function Review({ slug, id, trace, project }) {
       conversation: id,
       pathOf: (path) => pathIn(path, root),
     }),
-    answer.unlisted
+    trace.changes.unlisted
       ? h(
           "p",
           { class: "unlisted" },
-          `the first ${fmt.count(answer.files.length)} files are shown, ${fmt.plural(answer.unlisted, "call")} on others are not`,
+          `the first ${fmt.count(trace.changes.files)} files are shown, ${fmt.plural(trace.changes.unlisted, "call")} on others are not`,
         )
       : null,
   );

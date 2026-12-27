@@ -33,7 +33,6 @@ const fileOf = (path, more = {}) => ({
   changes: 1,
   failed: 0,
   last: 0,
-  turns: [1],
   parts: [],
   calls: {},
   unseen: 0,
@@ -90,7 +89,7 @@ test("the files shown are those whose path holds every word typed, among those c
   const paths = (/** @type {ReviewFile[]} */ some) => some.map((file) => file.path);
   assert.deepEqual(paths(filesShown(files, "", null, "")), paths(files));
   assert.deepEqual(paths(filesShown(files, "", null, " queue src")), ["src/Queue.py"]);
-  const chosen = { key: "", said: "", has: (/** @type {ReviewFile} */ file) => file === files[2] };
+  const chosen = { key: "", has: (/** @type {ReviewFile} */ file) => file === files[2] };
   assert.deepEqual(paths(filesShown(files, "", chosen, "queue")), ["test/queue.py"]);
 });
 

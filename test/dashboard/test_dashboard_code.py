@@ -14,7 +14,7 @@ from dashboard_harness import ServedTest, noted_start
 from harness import LauncherTest
 
 from claude_airlock.dashboard.data import code
-from claude_airlock.dashboard.data.code import Code, NotShown, below
+from claude_airlock.dashboard.data.code import Code, NotShown, ProjectCode, below
 from claude_airlock.dashboard.host import code as mounted
 from claude_airlock.dashboard.host.code import CODE_DIR, code_mounts
 from claude_airlock.errors import Fatal
@@ -25,7 +25,7 @@ SLUG = "proj-1"
 
 
 class ReadTest:
-    """What is read of a project a session writes, see Code."""
+    """What is read of a project a session writes, see ProjectCode."""
 
     @pytest.fixture(autouse=True)
     def project(self, tmp_path: Path) -> None:
@@ -38,13 +38,13 @@ class ReadTest:
         (self.root / "src" / "app" / "main.py").write_text("print(1)\n")
         (self.root / ".git").mkdir()
         (self.root / ".git" / "config").write_text("url = https://token@host\n")
-        self.code = Code(str(tmp_path / "code"))
+        self.code = ProjectCode(self.root, SHADOWED_NAMES)
 
     def listed(self) -> code.Listed:
-        return self.code.listed(SLUG, SHADOWED_NAMES)
+        return self.code.listed()
 
     def read(self, path: str) -> code.FileRead:
-        return self.code.read(SLUG, PurePosixPath(path), SHADOWED_NAMES)
+        return self.code.read(PurePosixPath(path))
 
     def test_the_files_by_the_directory_they_are_in(self):
         found = self.listed()
@@ -71,8 +71,8 @@ class ReadTest:
         read = self.read("src/.env")
         assert (read.text, read.why) == (None, NotShown.SECRET)
         # By the names a project adds too
-        asked = PurePosixPath("README.md")
-        read = self.code.read(SLUG, asked, (*SHADOWED_NAMES, "*.md"))
+        named = replace(self.code, secrets=(*SHADOWED_NAMES, "*.md"))
+        read = named.read(PurePosixPath("README.md"))
         assert read.why is NotShown.SECRET
 
     def test_nothing_of_gits_own_is_read_in_any_case(self):
@@ -185,6 +185,13 @@ class CodeRoutesTest(ServedTest):
         assert self.said(asked)["text"] == "a key\n"
         self.write_config("CLAUDE_AIRLOCK_SHADOW=*.pem")
         assert self.said(asked)["why"] == "secret"
+
+    def test_none_is_shown_where_the_names_of_secrets_cannot_be_told(self):
+        self.given()
+        self.write_config("CLAUDE_AIRLOCK_NO_SUCH=1")
+        assert self.said(self.of_code)["state"] == "missing"
+        answer = self.with_token(f"/api/v1{self.of_code}/file?path=.env")
+        assert answer.status == 404
 
     def test_a_path_out_of_the_project_is_none_there_is(self):
         self.given()

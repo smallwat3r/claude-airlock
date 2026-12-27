@@ -10,18 +10,21 @@ the containers alone, through a proxy that lets nothing else through.
 
   host/             what runs on the host, in the launcher: its
                     containers and the --dashboard command (sidecar.py),
-                    the sessions it starts (starter.py), and the maker
-                    of the views of a project's conversations, the
-                    standard library alone
+                    the code of the projects it is given (code.py), the
+                    sessions it starts (starter.py), and the maker of the
+                    views of a project's conversations, the standard
+                    library alone
   access.py         who may reach it: a token, the names it answers to,
                     and the headers every answer carries
   data/             what it reads and keeps: every project and each of
                     its runs, the containers docker runs, the
                     transcripts of a project and the trace of each, what
-                    the running sessions do as they do it, and the lists
+                    the running sessions do as they do it, the code of the
+                    projects where the user has it shown, and the lists
                     the pages ask for
   trace/            the view of the trace of one conversation, made of
-                    its events gone through once, and its sections
+                    its events gone through once, its sections, and the
+                    review of what it changed
   api.py            what each route of the JSON API answers, with no
                     HTTP in it
   web/              the HTTP server, FastAPI on uvicorn, its routes and

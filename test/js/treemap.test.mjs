@@ -10,6 +10,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { h, render } from "preact";
 import {
   changeTone,
+  boxSaid,
   choiceOf,
   commonParts,
   FilesMap,
@@ -193,13 +194,13 @@ test("a box chosen holds its files, a directory those changed under it since too
   const docs = boxes.find((box) => box.path === "/p/docs/c.md");
   assert.ok(src && docs);
   const dir = choiceOf(src);
-  assert.equal(dir.said, "/p/src/");
+  assert.equal(boxSaid(src), "/p/src/");
   assert.ok(dir.has(fileOf("/p/src/a.py")));
   assert.ok(dir.has(fileOf("/p/src/later.py")), "a file changed since under it");
   assert.ok(!dir.has(fileOf("/p/srcs/x.py")));
   assert.ok(!dir.has(fileOf("/p/src/x.py", { outside: true })));
   const file = choiceOf(docs);
-  assert.equal(file.said, "/p/docs/c.md");
+  assert.equal(boxSaid(docs), "/p/docs/c.md");
   assert.ok(file.has(fileOf("/p/docs/c.md")));
   assert.ok(!file.has(fileOf("/p/docs/d.md")));
 });

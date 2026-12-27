@@ -57,6 +57,10 @@ def swap(old: str, new: str, *, every: bool = False) -> Step:
     return Step(How.SWAP, old=old, new=new, every=every)
 
 
+def written(text: str, *, makes: bool = False) -> Step:
+    return Step(How.WHOLE, new=text, makes=makes)
+
+
 def review_of(*steps: Step) -> Composed:
     return composed(enumerate(steps))
 
@@ -143,7 +147,7 @@ def test_a_change_by_something_else_starts_another_part():
 def test_tabs_noted_as_spaces_are_the_same_line():
     old = ["\tone", "two"]
     made = review_of(
-        Step(How.MADE, new="\tone\ntwo\n", makes=True),
+        written("\tone\ntwo\n", makes=True),
         Step(How.PATCH, (Hunk(1, ("     one", "-two", "+three")),)),
     )
     assert len(made.parts) == 1
@@ -152,7 +156,7 @@ def test_tabs_noted_as_spaces_are_the_same_line():
 
 def test_a_file_made_then_edited_is_all_added():
     made = review_of(
-        Step(How.MADE, new="a\nb\nc\n", makes=True),
+        written("a\nb\nc\n", makes=True),
         swap("b", "B"),
         swap("c\n", "c\nd\n"),
     )
@@ -161,12 +165,10 @@ def test_a_file_made_then_edited_is_all_added():
 
 
 def test_a_file_written_whole_again_is_held_against_what_it_held():
-    made = review_of(
-        patched([], ["a", "b", "c"], makes=True), Step(How.REWRITTEN, new="a\nc\n")
-    )
+    made = review_of(patched([], ["a", "b", "c"], makes=True), written("a\nc\n"))
     assert lines_in(made) == ["+a", "+c"]
     # Of one that was not known, all it holds is given and said to be
-    made = review_of(Step(How.REWRITTEN, new="a\nc\n"))
+    made = review_of(written("a\nc\n"))
     assert made.parts[0]["rewritten"]
     assert lines_in(made) == ["+a", "+c"]
 
@@ -174,7 +176,7 @@ def test_a_file_written_whole_again_is_held_against_what_it_held():
 def test_a_file_removed_and_made_again_is_one_diff():
     made = review_of(
         patched(["a", "b"], [], removes=True),
-        Step(How.MADE, new="a\nz\n", makes=True),
+        written("a\nz\n", makes=True),
     )
     assert lines_in(made) == [" a", "-b", "+z"]
 
@@ -196,9 +198,7 @@ def test_a_replacement_within_known_lines_is_placed():
     assert hunk["old"] == 7
     assert "+11" in hunk["lines"]
     # Every one of a file is only known of one known whole
-    whole = review_of(
-        Step(How.MADE, new="a\nb\na\n", makes=True), swap("a", "c", every=True)
-    )
+    whole = review_of(written("a\nb\na\n", makes=True), swap("a", "c", every=True))
     assert lines_in(whole) == ["+c", "+b", "+c"]
     part = review_of(patched(FILE, first), swap("line", "row", every=True))
     assert len(part.parts[0]["hunks"]) == 2
@@ -212,7 +212,7 @@ def test_hunks_that_overlap_are_each_shown_as_they_are():
 
 def test_steps_past_the_most_lines_are_counted():
     long = "x\n" * (MOST_ROWS + 1)
-    made = review_of(Step(How.MADE, new=long, makes=True), swap("y", "z"))
+    made = review_of(written(long, makes=True), swap("y", "z"))
     assert made.left_out == 1
 
 

@@ -53,7 +53,7 @@ what starts a session are web/'s own.
                                              lines its changes come to
   GET .../ID/review/N[?turn=N&made=MADE]     what it changed in one of
                                              them, as one diff
-  GET .../ID/turns, timeline, troubles, changes, processes
+  GET .../ID/turns, timeline, troubles, processes
                                              a section of its trace,
                                              see Section of views.py
   GET /api/v1/stream                         what the running sessions
@@ -86,7 +86,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .. import __version__
-from ..errors import Fatal
 from ..recording.started import Start
 from ..recording.transcripts.copies import last_written
 from ..recording.unix_socket import launcher_socket, launcher_sockets
@@ -95,7 +94,7 @@ from ..report.session_list import SessionRow
 from ..sandbox.net.networks import EGRESS_PROXY
 from ..settings import Host
 from .data.catalogue import Catalogue, Project, Run, Snapshot, Status
-from .data.code import Code, below, hidden_names
+from .data.code import Code, ProjectCode, below
 from .data.containers import Listing, list_containers
 from .data.conversations import NOTHING_ONGOING, Conversations, Ongoing, opens
 from .data.live import Hub, LiveFeed, RunLive
@@ -721,16 +720,16 @@ class Dashboard:
         """The files of a project as they are on disk, by the directories
         they are in, or why they are not shown, see CodeShown."""
         snapshot, project = self._project(slug)
-        state, names = self._code_of(project)
-        said = {
-            "state": state.value,
-            "project": self._project_said(snapshot, project),
-        }
-        if state is not CodeShown.ON:
-            return said
-        found = self.code.listed(project.slug, names)
+        said = {"project": self._project_said(snapshot, project)}
+        if not self.code.shown:
+            return {**said, "state": CodeShown.OFF.value}
+        code = self._code_of(project)
+        if code is None:
+            return {**said, "state": CodeShown.MISSING.value}
+        found = code.listed()
         return {
             **said,
+            "state": CodeShown.ON.value,
             "dirs": [
                 {"path": path, "files": files} for path, files in found.dirs.items()
             ],
@@ -743,13 +742,12 @@ class Dashboard:
         """What a file of a project holds, by its path below it, or why
         that is not shown, see NotShown of data/code.py."""
         _, project = self._project(slug)
-        state, names = self._code_of(project)
+        code = self._code_of(project)
         asked = below(path)
-        if state is not CodeShown.ON or asked is None:
+        if code is None or asked is None:
             raise NotFound("no such file")
-        read = self.code.read(project.slug, asked, names)
+        read = code.read(asked)
         return {
-            "path": str(asked),
             "size": read.size,
             "written": read.written,
             "text": read.text,
@@ -757,17 +755,9 @@ class Dashboard:
             "cut": read.cut,
         }
 
-    def _code_of(self, project: Project) -> tuple[CodeShown, tuple[str, ...]]:
-        """Whether the code of a project is shown, and the names of its
-        files that are not: none of it where those cannot be told."""
-        if not self.code.shown:
-            return CodeShown.OFF, ()
-        if not self.code.has(project.slug):
-            return CodeShown.MISSING, ()
-        try:
-            return CodeShown.ON, hidden_names(project.host(self.catalogue.base))
-        except Fatal:
-            return CodeShown.MISSING, ()
+    def _code_of(self, project: Project) -> ProjectCode | None:
+        """The code of a project, none where it is not shown."""
+        return self.code.of(project.slug, project.host(self.catalogue.base))
 
     def network(
         self,
@@ -999,14 +989,13 @@ class Dashboard:
         wait: float | None = None,
     ) -> dict:
         """A section of the trace of a conversation, see Section: such as
-        its turns, each from a prompt to the next (see turns.py), what
-        went wrong in it, those alike once (see troubles.py), or the
-        files it changed, each with the calls that changed it (see
-        changes.py). Of its timeline, when its calls ran, its steps came
-        and its connections were opened (see timeline.py), with the span
-        of each of its turns and whether a call of it runs still. Of its
-        processes, each program it started under the one that started it
-        (see Commands.tree of commands.py)."""
+        its turns, each from a prompt to the next (see turns.py), or what
+        went wrong in it, those alike once (see troubles.py). Of its
+        timeline, when its calls ran, its steps came and its connections
+        were opened (see timeline.py), with the span of each of its turns
+        and whether a call of it runs still. Of its processes, each
+        program it started under the one that started it (see
+        Commands.tree of commands.py)."""
         view, _ = self._trace(slug, conversation, wait)
         said = {"made": view.made, **view.section(name)}
         if name is Section.TIMELINE:
@@ -1056,7 +1045,6 @@ class Dashboard:
             "turns": view.turns_reviewed(),
             "added": sum(file["added"] for file in files),
             "removed": sum(file["removed"] for file in files),
-            "unlisted": view.section(Section.CHANGES)["unlisted"],
         }
 
     def reviewed(

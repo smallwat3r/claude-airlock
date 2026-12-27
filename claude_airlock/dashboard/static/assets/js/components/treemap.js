@@ -70,10 +70,10 @@ import { Tooltip } from "./chart.js";
  */
 
 /**
- * A box chosen, whose files the list shows alone: its key, what it is
- * said as, and whether a file is among those it holds, a file changed
- * since under a directory chosen too
- * @typedef {{ key: string, said: string, has: (file: ReviewFile) => boolean }} Chosen
+ * A box chosen, whose files the list shows alone: its key, and whether a
+ * file is among those it holds, a file changed since under a directory
+ * chosen too
+ * @typedef {{ key: string, has: (file: ReviewFile) => boolean }} Chosen
  */
 
 // What the boxes are drawn within, in pixels: the head of a directory
@@ -520,7 +520,6 @@ export function choiceOf(box) {
   const dir = box.kind === "dir" || box.kind === "fold";
   return {
     key: box.key,
-    said: boxSaid(box),
     has: (file) =>
       held.has(file.path) || (dir && file.outside === box.outside && under(file.path, box.path)),
   };

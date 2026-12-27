@@ -50,7 +50,6 @@ SECTIONS = (
     Section.TURNS,
     Section.TIMELINE,
     Section.TROUBLES,
-    Section.CHANGES,
     Section.PROCESSES,
 )
 

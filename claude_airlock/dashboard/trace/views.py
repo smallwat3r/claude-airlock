@@ -75,8 +75,8 @@ from ...report.transcripts.summary import Flag
 from ...report.unicode_known import known_lower
 from ...report.worked import Worked
 from ...settings import Host
-from .composed import How, Step, composed
 from .lists import counted_of, cut
+from .review import ReviewedFile
 from .sections.agents import Agents
 from .sections.changes import Changes
 from .sections.commands import (
@@ -520,89 +520,6 @@ def _new_database() -> sqlite3.Connection:
     return db
 
 
-class Became(enum.StrEnum):
-    """What became of a file by the changes of a conversation."""
-
-    ADDED = "added"
-    MODIFIED = "modified"
-    DELETED = "deleted"
-    # Made and removed again
-    GONE = "gone"
-
-
-@dataclass(frozen=True)
-class ReviewedFile:
-    """A file a conversation changed, for its review: its path, whether it
-    is outside the project, the calls that changed it, all of them or
-    those of one turn, and what those that did not fail changed (see
-    Step), each by the place of its call among all of them."""
-
-    place: int
-    path: str
-    outside: bool
-    changes: dict[int, dict]
-    more: int
-    steps: list[tuple[int, Step]]
-
-    @classmethod
-    def read(cls, place: int, kept: bytes, turn: int | None) -> ReviewedFile:
-        """What a view keeps of a file, see Changes.reviewed."""
-        said = json.loads(_inflated(kept))
-        file = said["file"]
-        changes = {
-            at: change
-            for at, change in enumerate(file["changes"])
-            if turn is None or change["turn"] == turn
-        }
-        steps = [(at, Step.read(step)) for at, step in said["steps"] if at in changes]
-        return cls(place, file["path"], file["outside"], changes, file["more"], steps)
-
-    @property
-    def became(self) -> Became:
-        """What became of it, as its first and last changes say."""
-        if not self.steps:
-            return Became.MODIFIED
-        made, gone = self.steps[0][1].makes, self.steps[-1][1].removes
-        if made:
-            return Became.GONE if gone else Became.ADDED
-        return Became.DELETED if gone else Became.MODIFIED
-
-    def _head(self, added: int, removed: int) -> dict:
-        return {
-            "place": self.place,
-            "path": self.path,
-            "outside": self.outside,
-            "became": self.became.value,
-            "added": added,
-            "removed": removed,
-            "changes": len(self.changes),
-            "failed": sum(one["failed"] is True for one in self.changes.values()),
-            "last": max(one["t"] for one in self.changes.values()),
-            "turns": sorted({one["turn"] for one in self.changes.values()}),
-        }
-
-    def listed(self) -> dict:
-        """As the list of the files says it."""
-        made = composed(self.steps)
-        return self._head(made.added, made.removed)
-
-    def said(self) -> dict | None:
-        """Whole, with its diff: the calls each hunk is of by their place
-        among those said with it. None where no call of the turn asked for
-        changed it."""
-        if not self.changes:
-            return None
-        made = composed(self.steps)
-        return {
-            **self._head(made.added, made.removed),
-            "parts": made.parts,
-            "calls": {str(at): change for at, change in self.changes.items()},
-            # What changed it unseen, and what is not in the diff for its size
-            "unseen": sum(step.how is How.UNSEEN for _, step in self.steps),
-            "left_out": made.left_out + self.more,
-        }
-
-
 class TraceView:
     """The view of a trace, see the module: the conversation it is of,
     what its about says, its events and its commands, asked of its
@@ -706,7 +623,7 @@ class TraceView:
             "tally": self._part("tally") or {},
             "agents": self.section(Section.AGENTS),
             "turns": _turns_counted(self.section(Section.TURNS)),
-            "changes": _changes_counted(self.section(Section.CHANGES)),
+            "changes": self.section(Section.CHANGES),
             "troubles": _troubles_counted(self.section(Section.TROUBLES)),
             "commands": self._about.get("commands", {}),
             "told": self.section(Section.TOLD),
@@ -800,7 +717,7 @@ class TraceView:
                     rows = self._db.execute(
                         "SELECT place, kept FROM reviewed ORDER BY place"
                     ).fetchall()
-                files = (ReviewedFile.read(place, kept, turn) for place, kept in rows)
+                files = (_reviewed(place, kept, turn) for place, kept in rows)
                 found = [file.listed() for file in files if file.changes]
                 if len(self._reviews) >= MOST_REVIEWS:
                     self._reviews.clear()
@@ -809,7 +726,7 @@ class TraceView:
 
     def turns_reviewed(self) -> list[dict]:
         """The turns that changed a file, each by its number and prompt."""
-        changed = {turn for file in self.review() for turn in file["turns"]}
+        changed = set(self.section(Section.CHANGES)["turns"])
         turns = self.section(Section.TURNS)["turns"]
         return [
             {"n": turn["n"], "prompt": turn["prompt"]}
@@ -825,7 +742,7 @@ class TraceView:
             row = self._db.execute(
                 "SELECT kept FROM reviewed WHERE place = ?", (place,)
             ).fetchone()
-        return None if row is None else ReviewedFile.read(place, row[0], turn).said()
+        return None if row is None else _reviewed(place, row[0], turn).said()
 
     def commands(
         self, query: CommandQuery, offset: int, limit: int
@@ -906,6 +823,11 @@ class TraceView:
             db.close()
             return None
         return cls(path, db, about, held=0)
+
+
+def _reviewed(place: int, kept: bytes, turn: int | None) -> ReviewedFile:
+    """A file as its row keeps it, for the review of a turn or of all."""
+    return ReviewedFile.read(place, json.loads(_inflated(kept)), turn)
 
 
 def _held_bytes(db: sqlite3.Connection) -> int:
@@ -1047,18 +969,6 @@ def _others_said(
             if one.container in taken and one.over is not None
         ],
         "counted": counted_of(others),
-    }
-
-
-def _changes_counted(changes: Mapping[str, Any]) -> dict[str, Any]:
-    """What a trace's summary says of the files it changed, which a page
-    asks for apart: how many, and the calls and lines of all of them."""
-    return {
-        "files": len(changes.get("files", [])),
-        **{
-            key: changes.get(key, 0)
-            for key in ("unlisted", "changes", "added", "removed")
-        },
     }
 
 

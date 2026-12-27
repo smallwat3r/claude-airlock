@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import enum
 import re
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple
@@ -51,10 +52,8 @@ class How(enum.StrEnum):
 
     # The hunks of a diff of the file
     PATCH = "patch"
-    # The file whole, one that was not there
-    MADE = "made"
-    # The file whole, in the place of what it held
-    REWRITTEN = "rewritten"
+    # The file whole, in the place of what it held if it was there
+    WHOLE = "whole"
     # A text and what replaced it, not where
     SWAP = "swap"
     # That it changed, not what
@@ -164,15 +163,16 @@ def _alike(one: str, other: str) -> bool:
     return one == other or BLANKS.sub("", one) == BLANKS.sub("", other)
 
 
-def _around(blocks: Sequence[Block], start: int, end: int) -> list[Row]:
-    """The rows of blocks next to each other from a line of the new side
-    up to another, those between them not known."""
+def _around(met: Iterable[tuple[Block, int]], start: int, end: int) -> list[Row]:
+    """The rows of blocks next to each other, each with the line it ends
+    at, from a line of the new side up to another, those between them not
+    known."""
     rows: list[Row] = []
     at = start
-    for block in blocks:
+    for block, block_end in met:
         rows += [Row(SAME, None)] * (block.new - at)
         rows += block.rows
-        at = block.new_end
+        at = block_end
     return rows + [Row(SAME, None)] * (end - at)
 
 
@@ -217,13 +217,16 @@ def _composed(blocks: Sequence[Block], start: int, lines: Sequence[Row]) -> list
     line of their new side composed with those it meets."""
     taken = sum(line.kind != ADDED for line in lines)
     end = start + taken
-    before = [block for block in blocks if block.new_end < start]
-    met = [block for block in blocks if block.new_end >= start and block.new <= end]
-    after = [block for block in blocks if block.new_end >= start and block.new > end]
+    # Counted once, each being told by all the rows of its block
+    ends = [block.new_end for block in blocks]
+    low = bisect_left(ends, start)
+    high = bisect_right(blocks, end, key=lambda block: block.new)
+    before, met, after = blocks[:low], blocks[low:high], blocks[high:]
     first = min([start, *(block.new for block in met)])
-    last = max([end, *(block.new_end for block in met)])
-    laid = _laid_over(_around(met, first, last), start - first, lines)
-    moved = before[-1].old_end - before[-1].new_end if before else 0
+    last = max([end, *ends[low:high]])
+    known = _around(zip(met, ends[low:high], strict=True), first, last)
+    laid = _laid_over(known, start - first, lines)
+    moved = before[-1].old_end - ends[low - 1] if before else 0
     shift = sum(line.kind == ADDED for line in lines) - sum(
         line.kind == REMOVED for line in lines
     )
@@ -252,18 +255,15 @@ def _swap_in(block: Block, step: Step, by: int) -> Block | None:
     count = text.count(old) if old else 0
     if not count or (count > 1 and not step.every):
         return None
-    if step.every:
-        now = text.replace(old, new)
-        lines = _swapped(text.split("\n"), now.split("\n"), by)
-        (swapped,) = _composed([block], block.new, lines)
-        return swapped
-    at = text.index(old)
-    # The lines it is in, whole
-    start = text.rfind("\n", 0, at) + 1
-    end = text.find("\n", at + len(old))
-    end = len(text) if end < 0 else end
-    now = text[start:at] + new + text[at + len(old) : end]
-    lines = _swapped(text[start:end].split("\n"), now.split("\n"), by)
+    start, end = 0, len(text)
+    if not step.every:
+        # The lines it is in, whole
+        at = text.index(old)
+        start = text.rfind("\n", 0, at) + 1
+        broken = text.find("\n", at + len(old))
+        end = end if broken < 0 else broken
+    was = text[start:end]
+    lines = _swapped(was.split("\n"), was.replace(old, new).split("\n"), by)
     (swapped,) = _composed([block], block.new + text.count("\n", 0, start), lines)
     return swapped
 
@@ -292,9 +292,7 @@ class Part:
             return self._swap(step, by)
         if step.how is How.PATCH:
             return self._patch(step, by)
-        if step.how is How.MADE:
-            return self._put(step.new, by, empty=True)
-        return step.how is How.REWRITTEN and self._put(step.new, by, empty=False)
+        return step.how is How.WHOLE and self._put(step, by)
 
     def _patch(self, step: Step, by: int) -> bool:
         if self.loose:
@@ -317,14 +315,16 @@ class Part:
         self.whole = self.whole or ((step.makes or step.removes) and len(blocks) == 1)
         return True
 
-    def _put(self, text: str, by: int, *, empty: bool) -> bool:
-        """The file whole, after steps that left it known whole: empty, of
-        one that was made again."""
-        if not self.whole or (empty and self.blocks and self.blocks[0].text):
+    def _put(self, step: Step, by: int) -> bool:
+        """The file whole, after steps that left it known whole: with
+        nothing in it, of one that was made again."""
+        if not self.whole:
             return False
         (block,) = self.blocks
+        if step.makes and block.text:
+            return False
         held = [row.text or "" for row in block.rows if row.kind != REMOVED]
-        self.blocks = _composed([block], 1, _swapped(held, lines_of(text), by))
+        self.blocks = _composed([block], 1, _swapped(held, lines_of(step.new), by))
         return True
 
     def _swap(self, step: Step, by: int) -> bool:
@@ -351,10 +351,9 @@ class Part:
 
 def _begun(step: Step, by: int) -> Part:
     """A part that starts with a step."""
-    if step.how in (How.MADE, How.REWRITTEN):
+    if step.how is How.WHOLE:
         rows = tuple(Row(ADDED, line, by) for line in lines_of(step.new))
-        rewritten = step.how is How.REWRITTEN
-        return Part([Block(1, 1, rows)], whole=True, rewritten=rewritten)
+        return Part([Block(1, 1, rows)], whole=True, rewritten=not step.makes)
     part = Part()
     if not part.goes_on(step, by):
         # Hunks of one diff that say they are at the same lines, which

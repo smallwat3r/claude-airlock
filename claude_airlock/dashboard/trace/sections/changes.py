@@ -1,12 +1,11 @@
-"""The files a conversation changed, as its view says them (see views.py),
-worked out of the events of its trace as they are gone through once: each
-file with the calls that changed it, in the order they came, and each call
-by the place of its event, its number, when it came and in which turn, its
-tool, why Claude made it, how many lines it added and removed, and whether
-it failed. Those a command changed too, as far as Claude Code noted them. A
-page asks for them apart from the trace (see Dashboard.section of api.py),
-and for what the calls changed in a file as one diff, which the steps kept
-of each file are composed to (see composed.py, and TraceView.review)."""
+"""The files a conversation changed, worked out of the events of its trace
+as they are gone through once: each file with the calls that changed it, in
+the order they came, and each call by its number, when it came and in which
+turn, its tool, why Claude made it, how many lines it added and removed, and
+whether it failed. Those a command changed too, as far as Claude Code noted
+them. A view says of them what they all come to (see Changes.said), and
+keeps each file apart (see Changes.reviewed) with the steps its changes are
+composed of to one diff (see composed.py, and TraceView.review)."""
 
 from __future__ import annotations
 
@@ -54,7 +53,6 @@ class Change:
     """A call that changed a file, see the module. failed: None while its
     result has not come."""
 
-    place: int
     link: str
     when: float
     turn: int
@@ -68,7 +66,6 @@ class Change:
 
     def said(self) -> dict:
         return {
-            "i": self.place,
             "link": self.link,
             "t": self.when,
             "turn": self.turn,
@@ -90,8 +87,7 @@ def _written(tool: str, asked: dict, noted: dict) -> Step:
     if hunks := hunks_read(patch.get("diff", ())):
         return Step(How.PATCH, hunks, makes=makes)
     if tool == "Write":
-        how = How.MADE if makes else How.REWRITTEN
-        return Step(how, new=clean(asked.get("content", "")), makes=makes)
+        return Step(How.WHOLE, new=clean(asked.get("content", "")), makes=makes)
     if tool == "Edit":
         old, new = (clean(asked.get(key, "")) for key in ("old_string", "new_string"))
         return Step(How.SWAP, old=old, new=new, every=asked.get("replace_all") is True)
@@ -142,19 +138,13 @@ class ChangedFile:
     outside: bool
     changes: list[Change] = field(default_factory=list)
     more: int = 0
-    added: int = 0
-    removed: int = 0
-    last: float = 0.0
     # What each of its changes that did not fail changed, by the place of
     # it among them
     steps: list[tuple[int, Step]] = field(default_factory=list)
 
     def add(self, change: Change) -> bool:
-        """A call that changed it, counted whether or not it is said:
-        whether it is."""
-        self.added += change.added
-        self.removed += change.removed
-        self.last = max(self.last, change.when)
+        """A call that changed it, said or counted alone: whether it is
+        said."""
         if len(self.changes) >= MOST_CHANGES:
             self.more += 1
             return False
@@ -167,11 +157,6 @@ class ChangedFile:
             "outside": self.outside,
             "changes": [change.said() for change in self.changes],
             "more": self.more,
-            "added": self.added,
-            "removed": self.removed,
-            "failed": sum(change.failed is True for change in self.changes),
-            "first": self.changes[0].when if self.changes else None,
-            "last": self.last,
         }
 
 
@@ -183,6 +168,11 @@ class Changes:
     files: dict[str, ChangedFile] = field(default_factory=dict)
     # The calls that changed a file past the most said
     unlisted: int = 0
+    # The lines the calls on the files said added and removed, and the
+    # turns they came in
+    added: int = 0
+    removed: int = 0
+    turns: set[int] = field(default_factory=set)
     turn: int = 0
     # The changes said whose result has not come, by their number
     running: dict[str, Asked] = field(default_factory=dict)
@@ -190,8 +180,8 @@ class Changes:
     kept: int = 0
 
     def add(self, place: int, event: Event) -> None:
-        """An event at its place in the trace: a prompt that starts a turn,
-        a call that changes a file, or the result of one told apart."""
+        """An event of the trace: a prompt that starts a turn, a call that
+        changes a file, or the result of one told apart."""
         if starts_turn(event):
             self.turn += 1
             return
@@ -204,9 +194,9 @@ class Changes:
             if done is not None:
                 done.change.failed = values.get("failed") is True
                 self._step(done, values)
-            self._ran(place, event)
+            self._ran(event)
             return
-        self._ran(place, event)
+        self._ran(event)
         tool = values.get("tool")
         asked = values.get("input")
         if tool not in FILE_TOOLS or not isinstance(asked, dict):
@@ -224,7 +214,6 @@ class Changes:
         failed = ended if isinstance(ended, bool) and stage != Stage.CALL else None
         added, removed = _counted(tool, event, asked)
         change = Change(
-            place,
             event.link,
             event.when,
             self.turn,
@@ -235,7 +224,7 @@ class Changes:
             failed,
             event.who is Who.AGENT,
         )
-        if not changed.add(change):
+        if not self._changed(changed, change):
             return
         made = Asked(changed, len(changed.changes) - 1, asked)
         if stage == Stage.CALL:
@@ -259,7 +248,7 @@ class Changes:
             self.kept += length
         file.steps.append((at, step))
 
-    def _ran(self, place: int, event: Event) -> None:
+    def _ran(self, event: Event) -> None:
         """The files a command changed, as its result says them."""
         for noted in event.fields.get("changed") or ():
             path = flat(noted.get("path"))[:PATH_WIDTH]
@@ -270,7 +259,6 @@ class Changes:
             step = _ran(noted)
             tool = event.fields.get("tool")
             change = Change(
-                place,
                 event.link,
                 event.when,
                 self.turn,
@@ -281,8 +269,15 @@ class Changes:
                 False,
                 event.who is Who.AGENT,
             )
-            if file.add(change):
+            if self._changed(file, change):
                 self._keep(file, len(file.changes) - 1, step)
+
+    def _changed(self, file: ChangedFile, change: Change) -> bool:
+        """A call that changed a file, counted: whether it is said."""
+        self.added += change.added
+        self.removed += change.removed
+        self.turns.add(change.turn)
+        return file.add(change)
 
     def _file(self, path: str, outside: object) -> ChangedFile | None:
         """The file a call changed, none past the most said."""
@@ -302,13 +297,13 @@ class Changes:
             yield place, {"file": file.said(), "steps": steps}
 
     def said(self) -> dict:
-        """The files, in the order they were first changed, and what they
-        all come to."""
-        files = self.files.values()
+        """What the changes come to: how many files, calls and lines, and
+        the turns they came in."""
         return {
-            "files": [one.said() for one in files],
+            "files": len(self.files),
             "unlisted": self.unlisted,
-            "changes": sum(len(one.changes) + one.more for one in files),
-            "added": sum(one.added for one in files),
-            "removed": sum(one.removed for one in files),
+            "changes": sum(len(one.changes) + one.more for one in self.files.values()),
+            "added": self.added,
+            "removed": self.removed,
+            "turns": sorted(self.turns),
         }
