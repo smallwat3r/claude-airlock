@@ -4,7 +4,7 @@ changed and reached, and its events chosen by turn:N."""
 
 from __future__ import annotations
 
-from events_harness import ESCAPES, a_view
+from events_harness import ESCAPES, a_view, prompt
 
 from claude_airlock.dashboard.api import NO_TURN, TURN_NUMBER, numbers_of
 from claude_airlock.dashboard.trace.sections.turns import MOST_TURNS, Turns, covered
@@ -13,10 +13,6 @@ from claude_airlock.dashboard.trace.values import SAID_WIDTH
 from claude_airlock.dashboard.trace.views import Section
 from claude_airlock.events import Event, Kind, Stage, Who
 from claude_airlock.report.transcripts.told import INTERRUPTED
-
-
-def prompt(when: float, text: str, **fields: object) -> Event:
-    return Event(when, Who.USER, Kind.PROMPT, [text], dict(fields))
 
 
 def step(when: float, out: int, new: int, cached: int, who: Who = Who.CLAUDE) -> Event:

@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime
 
 import transcribed
-from events_harness import ESCAPES, a_view
+from events_harness import ESCAPES, a_view, prompt
 
 from claude_airlock.dashboard.trace.sections import timeline as timeline_module
 from claude_airlock.dashboard.trace.sections.timeline import SLOWEST, Timeline
@@ -79,9 +79,6 @@ def test_a_call_whose_result_has_not_come_runs_until_the_last_event():
 
 
 def test_a_call_told_whole_with_no_result_runs_no_further_than_its_turn():
-    def prompt(when: float) -> Event:
-        return Event(when, Who.USER, Kind.PROMPT, ["go"], {})
-
     def stuck(when: float, link: str) -> Event:
         event = call(when, link, "Bash")
         event.fields["no_result"] = True

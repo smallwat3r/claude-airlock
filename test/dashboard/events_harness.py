@@ -27,6 +27,11 @@ def a_view(
     return made_view(Path("c.jsonl"), trace, made, sessions=sessions)
 
 
+def prompt(when: float, text: str = "go", **fields: object) -> Event:
+    """What the user asks, which starts a turn."""
+    return Event(when, Who.USER, Kind.PROMPT, [text], dict(fields))
+
+
 def ran(pid: int, ppid: int, *argv: str, when: float = 1.0, **fields: object) -> Event:
     """A program started, as the record of processes gives it."""
     values = {"pid": pid, "ppid": ppid, "exe": f"/usr/bin/{argv[0]}", "argv": [*argv]}

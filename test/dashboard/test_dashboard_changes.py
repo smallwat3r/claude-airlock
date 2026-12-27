@@ -4,18 +4,14 @@ turn, why, the lines added and removed, and whether the call failed."""
 
 from __future__ import annotations
 
-from events_harness import ESCAPES, a_view
+from events_harness import ESCAPES, a_view, prompt
 
 from claude_airlock.dashboard.trace.sections.changes import (
     MOST_CHANGES,
     MOST_FILES,
     Changes,
 )
-from claude_airlock.events import Event, Kind, Stage, Who
-
-
-def prompt(when: float) -> Event:
-    return Event(when, Who.USER, Kind.PROMPT, ["go"], {})
+from claude_airlock.events import Event, Stage, Who
 
 
 def edit(

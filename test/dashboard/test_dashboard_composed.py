@@ -8,7 +8,7 @@ import itertools
 import random
 
 import pytest
-from events_harness import a_view
+from events_harness import a_view, prompt
 
 from claude_airlock.dashboard.trace.composed import (
     MOST_ROWS,
@@ -21,7 +21,7 @@ from claude_airlock.dashboard.trace.composed import (
     lines_of,
 )
 from claude_airlock.dashboard.trace.sections import changes as changes_section
-from claude_airlock.events import Event, Kind, Who
+from claude_airlock.events import Event, Who
 
 FILE = [f"line {n}" for n in range(1, 41)]
 
@@ -231,10 +231,6 @@ def test_a_step_is_read_as_it_was_kept():
         (3, ("-a", "+b"))
     ]
     assert Step.read(kept).makes
-
-
-def prompt(when: float) -> Event:
-    return Event(when, Who.USER, Kind.PROMPT, ["go"], {})
 
 
 def call(when: float, link: str, tool: str, asked: dict, **noted: object) -> Event:
