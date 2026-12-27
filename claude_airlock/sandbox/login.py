@@ -36,11 +36,10 @@ and the secrets of their clients, the secrets of plugins, a token of the
 device, and whatever a later version adds. The login alone is carried,
 all else is each side's own whatever it is called: a session is given
 nothing of the host's, what it writes of that stays in the base, and a
-logout leaves both sides the rest of their own, see _taken_from. What the
-base still holds of the host's from launchers that carried all of it is
-dropped from it, see LoginPair.clear. A store of the host's that is no JSON
-object, which Claude Code could not read either, has no login to tell
-from the rest: nothing is carried while it is so, see Login.told.
+logout leaves both sides the rest of their own, see _taken_from. A store
+of the host's that is no JSON object, which Claude Code could not read
+either, has no login to tell from the rest: nothing is carried while it
+is so, see Login.told.
 
 Not a boundary: a session can read and replace the login, as it could
 before, with that of another account too, which then is the host's.
@@ -101,9 +100,6 @@ TOKENS = ("accessToken", "refreshToken")
 MOST_LOGIN = 1536
 # What is noted when the two last agreed that there is no login
 ABSENT = "absent"
-# Noted in the state directory once a look found the base holding nothing
-# of the host's store but the login, see LoginPair.clear
-CLEARED = "login-cleared"
 # The item Claude Code keeps its login in, in the Keychain of macOS
 KEYCHAIN_ITEM = "Claude Code-credentials"
 # The account of the item is the user's name, this one when the name is
@@ -285,44 +281,6 @@ def _taken_from(own: Login, other: Login) -> bytes | None:
     return _written({**login, **own.own})
 
 
-def _cleared(base: Login, host: Login) -> dict | None:
-    """What the base is to hold without what it still holds of the host's
-    store, from launchers that carried all of it but the logins to the
-    MCP servers: each key but the login whose value is the host's for it,
-    and of an object under a key, each entry the host's holds the same.
-    Only the host's could have put the same there. None when it holds
-    nothing of the host's.
-
-    What the host changed since it was last carried is not told from a
-    session's own, and stays: a token renewed, a secret given another
-    value. Nor is a value of a session's own that the host has too, one
-    typed in on both sides: that goes."""
-    if base.held is None or host.held is None:
-        return None
-    hosts = host.own
-    kept = {}
-    for key, value in base.own.items():
-        if key in hosts and hosts[key] == value:
-            continue
-        theirs = hosts.get(key)
-        if isinstance(value, dict) and isinstance(theirs, dict):
-            left = {
-                name: entry
-                for name, entry in value.items()
-                if name not in theirs or theirs[name] != entry
-            }
-            if value and not left:
-                # All of it the host's
-                continue
-            value = left
-        kept[key] = value
-    if kept == base.own:
-        return None
-    if ACCOUNT_LOGIN in base.held:
-        return {ACCOUNT_LOGIN: base.held[ACCOUNT_LOGIN], **kept}
-    return kept
-
-
 class LoginStore(Protocol):
     """What holds a login, the host's or the base's."""
 
@@ -350,18 +308,13 @@ class Held:
     def take(self, other: Login) -> bool:
         """Make the store hold the login of another in the place of its
         own, and keep all else it holds, see _taken_from. Not when what
-        it would hold cannot be written, nor see put."""
+        it would hold cannot be written, nor when the store was written
+        since this one was read, the next look settles that."""
         try:
             kept = _taken_from(self.login, other)
         except ValueError:
             return False
-        return self.put(kept)
-
-    def put(self, content: bytes | None) -> bool:
-        """Make the store hold what it is given, None removes it. Not when
-        it was written since this one was read, the next look settles
-        that."""
-        return self.store.unchanged(self.login) and self.store.write(content)
+        return self.store.unchanged(self.login) and self.store.write(kept)
 
 
 def _version_of(found: os.stat_result) -> tuple[int, ...]:
@@ -684,9 +637,6 @@ class LoginPair:
             os.path.join(host.state.sandbox_claude_dir, LOGIN),
             first_in=host.state.unnamed_dir,
         )
-        # Whether this launch looked for what the base holds of the host's
-        # store, see clear
-        self.cleared = False
         # The length of the longest login of the base that was not carried
         # for it, see MOST_LOGIN, to be said
         self.refused = 0
@@ -720,7 +670,6 @@ class LoginPair:
         shared = _last_shared(self.host)
         if ours.login.shared == theirs.login.shared and theirs.login.plain:
             self.note(ours.login, shared)
-            self.clear(ours.login, theirs)
             return
         if shared == theirs.login.noted or not theirs.login.fit:
             source = ours
@@ -740,35 +689,6 @@ class LoginPair:
         the one noted (shared), whichever launcher noted it."""
         if shared != login.noted:
             _note_shared(self.host, login)
-
-    def clear(self, host: Login, theirs: Held) -> None:
-        """Drop from the base what it still holds of the host's store, see
-        _cleared, once a launch, at the first look that finds the two
-        settled. Until a look finds nothing of the host's there, which is
-        noted in the state directory for no later launch to look again: a
-        launcher that carried all of the store and still runs carries it
-        again meanwhile. Not done while the base cannot be written, nor
-        when it was written since it was read: the next look that finds
-        the two settled tries again. Nor when it is nested too deep to
-        compare or write, a session's doing: the next launch does."""
-        if self.cleared:
-            return
-        done = os.path.join(self.host.state.top, CLEARED)
-        if host.held is None or os.path.exists(done):
-            # No store of the host's to tell its own by, or nothing to tell
-            self.cleared = True
-            return
-        try:
-            kept = _cleared(theirs.login, host)
-            if kept is not None and not theirs.put(_written(kept)):
-                return
-        except (ValueError, RecursionError):
-            self.cleared = True
-            return
-        if kept is None:
-            self.host.state.made()
-            write_whole(done, "")
-        self.cleared = True
 
     def say_refused(self) -> None:
         """Say that a login of the base was not carried to the host for

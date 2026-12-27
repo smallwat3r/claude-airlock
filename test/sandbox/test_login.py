@@ -368,36 +368,6 @@ class LoginPairTest(LauncherTest):
         self.pair.settle()
         assert held(self.ours) == OF_HOST
 
-    def test_what_the_sandbox_holds_of_the_hosts_store_is_dropped_from_it(self):
-        # As launchers left it that carried all of the store but the logins
-        # to the MCP servers: what is the host's to the letter, a key or an
-        # entry of one, came from the host. The host has added a plugin
-        # since, a session logged into a server of its own.
-        plugins = {"deploy@market": {"api_key": "the host's"}, "added": {"k": "s"}}
-        of_host = {**OF_HOST, "pluginSecrets": plugins}
-        self.ours.write_text(with_login("host", **of_host))
-        of_session = {"jira": {"accessToken": "a session's"}}
-        given = {**OF_HOST, "mcpOAuth": of_session}
-        self.theirs.write_text(with_login("host", **given))
-        self.pair.settle()
-        kept = {"claudeAiOauth": logged_in("host"), "mcpOAuth": of_session}
-        assert json.loads(self.theirs.read_text()) == kept
-        assert "the host's" not in self.theirs.read_text()
-        assert self.ours.read_text() == with_login("host", **of_host)
-        # Once a launch: a launcher of before that still runs carries it
-        # all again, and a later launch drops it again
-        self.theirs.write_text(with_login("host", **given))
-        self.pair.settle()
-        assert self.theirs.read_text() == with_login("host", **given)
-        login.LoginPair(self.host).settle()
-        assert json.loads(self.theirs.read_text()) == kept
-        # Until a launch finds nothing of the host's: from then on, what a
-        # session writes is its own, the same as the host's or not
-        login.LoginPair(self.host).settle()
-        self.theirs.write_text(with_login("host", **given))
-        login.LoginPair(self.host).settle()
-        assert self.theirs.read_text() == with_login("host", **given)
-
     def test_a_hosts_store_that_is_no_json_object_is_left_alone(
         self, subtests: pytest.Subtests
     ):
