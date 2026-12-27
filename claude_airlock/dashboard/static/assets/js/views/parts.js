@@ -532,12 +532,13 @@ export function runAsker() {
 
 /**
  * The pages of a project, as links that read as tabs
- * @param {{ slug: string, current: "sessions" | "network" }} props
+ * @param {{ slug: string, current: "sessions" | "network" | "code" }} props
  */
 export function ProjectNav({ slug, current }) {
   const pages = /** @type {const} */ ([
     ["sessions", "sessions and conversations", link.project(slug)],
     ["network", "network", link.projectNetwork(slug)],
+    ["code", "code", link.projectCode(slug)],
   ]);
   return h(
     "nav",

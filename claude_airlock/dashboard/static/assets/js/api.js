@@ -3,7 +3,7 @@
 // route is a function of its own, its answer typed as the server makes it
 // (see types.d.ts).
 
-/** @import { ActivityItem, CommandsPage, ConversationBrief, ConversationRecords, ConversationsPage, EventAnswer, EventsPage, IndexAnswer, Meta, Note, OverviewAnswer, PlacesPage, ProcessesAnswer, ProjectAnswer, ProjectsAnswer, ProjectStats, ReviewAnswer, ReviewedAnswer, RunAnswer, RunRecords, RunsPage, RunsPayload, StartAnswer, TimelineAnswer, TraceAnswer, TroublesAnswer, TurnsAnswer } from "./types" */
+/** @import { ActivityItem, CodeAnswer, CodeFile, CommandsPage, ConversationBrief, ConversationRecords, ConversationsPage, EventAnswer, EventsPage, IndexAnswer, Meta, Note, OverviewAnswer, PlacesPage, ProcessesAnswer, ProjectAnswer, ProjectsAnswer, ProjectStats, ReviewAnswer, ReviewedAnswer, RunAnswer, RunRecords, RunsPage, RunsPayload, StartAnswer, TimelineAnswer, TraceAnswer, TroublesAnswer, TurnsAnswer } from "./types" */
 
 const API = "/api/v1";
 // How long the stream waits to open again once closed for good, as when
@@ -270,6 +270,23 @@ export const api = {
    */
   projectStats: (slug, signal) =>
     /** @type {Promise<ProjectStats>} */ (get(`${projectPath(slug)}/stats`, signal)),
+  /**
+   * The files of a project as they are on disk
+   * @param {string} slug
+   * @param {AbortSignal} [signal]
+   */
+  code: (slug, signal) =>
+    /** @type {Promise<CodeAnswer>} */ (get(`${projectPath(slug)}/code`, signal)),
+  /**
+   * What one of them holds, by its path below the project
+   * @param {string} slug
+   * @param {string} path
+   * @param {AbortSignal} [signal]
+   */
+  codeFile: (slug, path, signal) =>
+    /** @type {Promise<CodeFile>} */ (
+      get(`${projectPath(slug)}/code/file${query({ path })}`, signal)
+    ),
   /**
    * @param {string} slug
    * @param {Query} asked

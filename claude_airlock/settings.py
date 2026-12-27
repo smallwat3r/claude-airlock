@@ -223,6 +223,9 @@ class Settings:
     # Whether --dashboard starts a session when the dashboard asks for one
     # there, see dashboard/host/starter.py
     dashboard_start: bool = False
+    # Whether the dashboard is given the code of the projects to show, see
+    # dashboard/host/code.py
+    dashboard_code: bool = False
     # None is ~/claude-shared when it exists, "" no shared directory
     shared_dir: str | None = None
     extra_dirs: tuple[str, ...] = ()
@@ -876,6 +879,15 @@ SETTINGS = (
         "1 has --dashboard start the sessions the dashboard asks for, with"
         " DASHBOARD_TERMINAL",
         # Whoever may type there may start sessions too, in every project
+        environment=False,
+        loosens=None,
+    ),
+    Setting(
+        "DASHBOARD_CODE",
+        Kind.SWITCH,
+        "1 has the dashboard show the code of the projects, read-only",
+        # The code of every project, not of the one whose environment
+        # would say so
         environment=False,
         loosens=None,
     ),

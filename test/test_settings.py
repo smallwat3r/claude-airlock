@@ -503,6 +503,13 @@ class DashboardTerminalTest(LauncherTest):
         with pytest.raises(errors.Fatal, match=self.NAME):
             self.read(env={self.NAME: "1"})
 
+    def test_the_code_is_shown_on_this_machine_too_by_the_config_file_alone(self):
+        code = "CLAUDE_AIRLOCK_DASHBOARD_CODE"
+        assert self.read().dashboard_code is False
+        assert self.read(f"{code}=1").dashboard_code is True
+        with pytest.raises(errors.Fatal, match=code):
+            self.read(env={code: "1"})
+
     def test_sessions_are_started_from_it_where_that_is_turned_on_too(self):
         start = "CLAUDE_AIRLOCK_DASHBOARD_START"
         shown = [f"{self.URL}=https://machine.tailnet.ts.net", f"{self.NAME}=1"]

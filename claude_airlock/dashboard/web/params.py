@@ -51,6 +51,8 @@ from ..trace.traces import Choice
 MOST_NAMES = 50
 # The latest time a parameter takes, the year 5138: past any a run had
 MOST_WHEN = 1e11
+# The longest path of a file, as Linux bounds one (PATH_MAX)
+MOST_PATH = 4096
 # The highest number of a turn, as TURN_NUMBER of api.py has it
 MOST_TURN = 999_999_999
 
@@ -142,6 +144,13 @@ class ConversationsAsked(PageAsked):
 
     def query(self) -> ConversationQuery:
         return ConversationQuery(searched(self.q), self.sort, self.descending)
+
+
+class CodeAsked(Asked):
+    """What GET /projects/SLUG/code/file takes: the path of the file below
+    its project."""
+
+    path: Annotated[str, Field(min_length=1, max_length=MOST_PATH)]
 
 
 class PlacesAsked(PageAsked):

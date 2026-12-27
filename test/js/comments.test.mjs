@@ -17,7 +17,7 @@ import {
   rewriteComment,
   scopeOf,
 } from "/assets/js/comments.js";
-import { HEADINGS, sessionsFor } from "/assets/js/components/comments.js";
+import { headingOf, sessionsFor } from "/assets/js/components/comments.js";
 import { leaveDraft, takeDraft } from "/assets/js/drafts.js";
 
 /** @import { Run } from "/assets/js/types" */
@@ -114,8 +114,10 @@ test("a prompt quotes the lines of each comment, and holds no key of a terminal"
   const on = { from: 13, to: 14, old: false };
   const one = { id: "1", scope: "", path: "/p/a.py", sent: false, text: " why?\n", ...on };
   const esc = "\u001b[201~\r";
-  const prompt = promptOf(HEADINGS.aside, [{ ...one, lines: ["+d", "", `+e${esc}`] }], (path) =>
-    path.slice(3),
+  const prompt = promptOf(
+    headingOf("aside", true),
+    [{ ...one, lines: ["+d", "", `+e${esc}`] }],
+    (path) => path.slice(3),
   );
   assert.equal(
     prompt,
@@ -169,4 +171,11 @@ test("a text left for a terminal is there once, for that one, and not for long",
   assert.equal(takeDraft("/terminal#a"), "");
   stored.set("airlock-draft", "{");
   assert.equal(takeDraft("/terminal#a"), "");
+});
+
+test("a prompt says whether it is of changes or of the code as it is", () => {
+  assert.equal(headingOf("aside", false), "/btw About this code:");
+  assert.match(headingOf("agent", false), /^Give this to a subagent .* about this code:$/);
+  assert.equal(headingOf("other", false), "About this code:");
+  assert.equal(headingOf("other", true), "About these changes to the project:");
 });

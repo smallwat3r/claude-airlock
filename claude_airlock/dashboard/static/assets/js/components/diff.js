@@ -250,7 +250,7 @@ function lineAt(target, any = false) {
  * @param {(picked: Picked, done: boolean) => void} onPick done: whether
  *   the last of them is picked too
  */
-function usePicking(picked, more, onPick) {
+export function usePicking(picked, more, onPick) {
   const from = useRef(/** @type {{ at: number, side: Picked["side"] } | null} */ (null));
   /** @param {PointerEvent} event @param {boolean} done */
   const pick = (event, done) => {

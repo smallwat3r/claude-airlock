@@ -241,10 +241,10 @@ all: `reached:pypi.org` lists the sessions that reached a host.
 ### A project, and a conversation
 
 `projects` lists every directory a session ran in. A project's page has
-its sessions and conversations, its network, and what its
-conversations did all together, as `--trace stats` sums it: tool calls
-by tool, files written, files read outside the project and pages
-fetched.
+its sessions and conversations, its network,
+[its code](#reading-a-projects-code), and what its conversations did all
+together, as `--trace stats` sums it: tool calls by tool, files written,
+files read outside the project and pages fetched.
 
 A conversation starts with its figures (prompts, calls, tokens, cost,
 events, duration), each a link to what makes it up. Then come its tabs,
@@ -401,6 +401,31 @@ background, the latest first and up to 2 GB for each project. Others are
 read as they are opened. If that goes wrong, the reason is logged under
 `~/.local/state/claude-airlock/views`.
 
+### Reading a project's code
+
+The dashboard can show the files of each project as they are on disk,
+beside what the sessions did to them. It is off by default.
+
+1. Add this to `~/.config/claude-airlock/config`:
+
+   ```
+   CLAUDE_AIRLOCK_DASHBOARD_CODE=1
+   ```
+
+2. Start `claude-airlock --dashboard` again, or a new session.
+3. Open the **code** page of a project, or press `file` over a diff in a
+   conversation's **files** tab.
+
+The files are a tree on the left. Type part of a name to find one: `/`
+puts you in the box, and Enter opens the first match. Click a line's
+number to comment on it, as in a diff, and take that to a session. What
+you see is the file as it is now, read again when you come back to the
+tab.
+
+Files of secrets, such as `.env` and those in `CLAUDE_AIRLOCK_SHADOW`,
+are neither listed nor shown, and nor is anything in `.git`. Directories
+such as `node_modules` are left out of the tree.
+
 ### The network
 
 Every place the machine's sessions reached: how many sessions and which
@@ -510,8 +535,10 @@ A query is words, which must all match, and keys with values:
   since that code runs on your host, and stops at 16 sessions in tmux.
 - **What it reads.** The launcher's records, Claude Code's transcripts,
   the launcher's configuration and the egress proxy's log, all
-  read-only. Nothing a session keeps secret, such as the SSH agent or
-  the sandbox's login.
+  read-only. With `CLAUDE_AIRLOCK_DASHBOARD_CODE=1` also your projects,
+  read-only, their files of secrets hidden as they are from a session.
+  Nothing a session keeps secret, such as the SSH agent or the sandbox's
+  login.
 - **How it runs.** As you, with no capabilities, on a filesystem it
   cannot write, with limits on its memory and processes. It sees
   Docker only through a proxy that lets it list containers and nothing

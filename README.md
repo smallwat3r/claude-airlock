@@ -396,6 +396,7 @@ What is recorded:
 | `CLAUDE_AIRLOCK_DASHBOARD_URL` | none | The address other machines reach the dashboard at, such as `https://machine.tailnet.ts.net`. Only read from the [config file](#the-config-file). See [from a tablet or another machine](docs/dashboard.md#from-a-tablet-or-another-machine) |
 | `CLAUDE_AIRLOCK_DASHBOARD_TERMINAL` | `0` | `1` lets you see and type into a session's terminal from the dashboard, at the address above. Needs `CLAUDE_AIRLOCK_TMUX=1` and a Linux host. Only read from the [config file](#the-config-file). See [prompting a session](docs/dashboard.md#prompting-a-session-from-the-dashboard) |
 | `CLAUDE_AIRLOCK_DASHBOARD_START` | `0` | `1` lets you start sessions from the dashboard, while `claude-airlock --dashboard` runs on the host. Needs `CLAUDE_AIRLOCK_DASHBOARD_TERMINAL=1`. Only read from the [config file](#the-config-file). See [starting a session](docs/dashboard.md#starting-a-session-from-the-dashboard) |
+| `CLAUDE_AIRLOCK_DASHBOARD_CODE` | `0` | `1` lets you browse the code of your projects in the dashboard, read-only and without the files of secrets. Only read from the [config file](#the-config-file). See [reading a project's code](docs/dashboard.md#reading-a-projects-code) |
 
 How Claude Code runs:
 

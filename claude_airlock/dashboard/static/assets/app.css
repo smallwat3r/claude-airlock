@@ -4923,6 +4923,34 @@ button.ev__link[aria-pressed="true"] {
   cursor: pointer;
 }
 
+/* A directory of a tree that opens */
+.tree__file--dir {
+  align-items: center;
+  color: var(--color-text-tertiary);
+}
+
+.tree__file--dir[aria-expanded="true"] .chevron {
+  transform: rotate(90deg);
+}
+
+/* A file under the names of the directories beside it, past their arrows */
+a.tree__file {
+  padding-left: calc(var(--space-2) + var(--depth, 0) * var(--space-4) + var(--size-icon-toggle) + var(--space-2));
+}
+
+/* Found by its name, by its whole path */
+.tree a.tree__file--found {
+  padding-left: var(--space-2);
+}
+
+.tree__note {
+  margin: var(--space-2) 0 0;
+  padding-inline: var(--space-2);
+  color: var(--color-text-tertiary);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+}
+
 .tree__file:hover {
   background: var(--color-surface-hover);
   color: var(--color-text-primary);
@@ -5182,6 +5210,25 @@ button.ev__link[aria-pressed="true"] {
   background: var(--color-diff-removed-word);
 }
 
+/* A file as it is, its lines by their numbers alone */
+.source {
+  padding-block: var(--space-1);
+}
+
+.source__block {
+  content-visibility: auto;
+  contain-intrinsic-height: auto calc(var(--lines) * var(--size-diff-row));
+}
+
+.source .dline {
+  grid-template-columns: calc(var(--digits) * 1ch + var(--space-5)) minmax(0, 1fr);
+}
+
+/* The one a link leads to */
+.dline--at {
+  background: var(--color-surface-cursor);
+}
+
 .dline--none {
   background: var(--color-surface-sunken);
 }
@@ -5422,6 +5469,27 @@ button.ev__link[aria-pressed="true"] {
 
   .review__side {
     max-height: calc(100dvh - var(--inset-top) - var(--page-end) - 2 * var(--size-statusline) - var(--space-8) - var(--size-control));
+  }
+}
+
+/* The code of a project is on a page that scrolls whole, at any width */
+.review--code {
+  --review-top: calc(var(--inset-top) - var(--space-2));
+  --review-bottom: calc(var(--size-statusline) + var(--space-2));
+
+  margin-top: var(--space-3);
+  scroll-margin-top: var(--review-top);
+}
+
+@media (min-width: 56rem) {
+  .review--code .review__side {
+    max-height: calc(100dvh - var(--review-top) - var(--size-statusline) - var(--space-3));
+  }
+}
+
+@media (max-width: 48rem) {
+  .review--code {
+    --review-top: 0px;
   }
 }
 

@@ -62,6 +62,8 @@ export interface Host {
    * Whether a session can be started from here: off where the user has not
    * turned that on, down where no --dashboard runs on the host to do it.
    */
+  /** Whether the dashboard is given the code of the projects */
+  code: boolean;
   starts: "off" | "down" | "up";
 }
 
@@ -1647,4 +1649,37 @@ export interface StreamEventMap {
   runs: StreamRunsPayload;
   activity: ActivityItem;
   note: Note;
+}
+
+/** The files of a project in a directory of it, by name */
+export interface CodeDir {
+  /** Below the project, empty for its top */
+  path: string;
+  files: string[];
+}
+
+/** The files of a project as they are on disk, or why they are not shown */
+export type CodeAnswer =
+  | { state: "off" | "missing"; project: Project }
+  | {
+      state: "on";
+      project: Project;
+      dirs: CodeDir[];
+      /** The names of the directories not looked into */
+      passed_over: string[];
+      /** How many files are not listed, as their names are those of secrets */
+      hidden: number;
+      /** Whether there are more than were listed */
+      cut: boolean;
+    };
+
+/** A file of a project: its text, none with why it is not shown */
+export interface CodeFile {
+  path: string;
+  size: number;
+  written: number;
+  text: string | null;
+  why: "gone" | "secret" | "git" | "not-plain" | "closed" | "binary" | null;
+  /** Whether the text is the start of it alone */
+  cut: boolean;
 }

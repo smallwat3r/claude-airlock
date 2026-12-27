@@ -197,6 +197,18 @@ export function focusRow(
   return true;
 }
 
+/**
+ * Bring an element into view in the box that scrolls it, moving that box
+ * alone and no further than it takes
+ * @param {Element} box
+ * @param {Element} element
+ */
+export function showWithin(box, element) {
+  const [within, at] = [box.getBoundingClientRect(), element.getBoundingClientRect()];
+  if (at.top < within.top) box.scrollTop -= within.top - at.top;
+  else if (at.bottom > within.bottom) box.scrollTop += at.bottom - within.bottom;
+}
+
 // The keys that step along items in a row, and how far each goes: Home
 // and End to either end
 const STEP_KEYS = Object.freeze({ ArrowLeft: -1, ArrowRight: 1, Home: -Infinity, End: Infinity });

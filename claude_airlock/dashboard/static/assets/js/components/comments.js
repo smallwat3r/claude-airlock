@@ -139,20 +139,25 @@ export function sessionsFor(runs, slug, conversation) {
   return { own: open.find(isOwn) ?? null, others: open.filter((run) => !isOwn(run)) };
 }
 
-// What a prompt of comments starts with, by who is given it. aside: the
-// session that made the changes, asked beside its conversation, which
-// neither the question nor the answer is added to. agent: the same
-// session, for a subagent of it to do. other: another session, or whoever
-// a copy is given to. code: of code as it is, whoever made it so.
-export const HEADINGS = Object.freeze({
-  aside: "/btw About the changes you made:",
-  agent:
-    "Give this to a subagent and go on with what you are doing. It is about the changes you made:",
-  other: "About these changes to the project:",
-  code: "About this code:",
-});
+/**
+ * What a prompt of comments starts with, by who is given it. aside: a
+ * session asked beside its conversation, which neither the question nor
+ * the answer is added to. agent: the same session, for a subagent of it to
+ * do. other: another session, or whoever a copy is given to. changes:
+ * whether they are on what a conversation changed, and not on code as it
+ * is, whoever made it so.
+ * @param {"aside" | "agent" | "other"} given
+ * @param {boolean} changes
+ */
+export function headingOf(given, changes) {
+  const what = changes ? "the changes you made" : "this code";
+  if (given === "aside") return `/btw About ${what}:`;
+  if (given === "agent")
+    return `Give this to a subagent and go on with what you are doing. It is about ${what}:`;
+  return changes ? "About these changes to the project:" : "About this code:";
+}
 
-/** @typedef {keyof typeof HEADINGS} Given */
+/** @typedef {Parameters<typeof headingOf>[0]} Given */
 
 /**
  * The bar of the comments on what a page shows, none without any: how
@@ -166,10 +171,11 @@ export function CommentBar({ comments, project, conversation = "", pathOf }) {
   const left = comments.filter((one) => !one.sent);
   const { own, others } = sessionsFor(payload?.runs ?? [], project.slug, conversation);
   const starts = payload?.host.starts ?? "off";
-  // Whoever is given comments on no changes is told of the code alone
-  const other = conversation === "" ? "code" : "other";
+  const changes = conversation !== "";
+  // Of code as it is, the one session there is to ask is asked aside too
+  const beside = own ?? (!changes && others.length === 1 ? (others[0] ?? null) : null);
   /** @param {Given} given */
-  const prompt = (given) => promptOf(HEADINGS[given], left, pathOf);
+  const prompt = (given) => promptOf(headingOf(given, changes), left, pathOf);
   const ids = left.map((one) => one.id);
   /** @param {Run} run @param {Given} given */
   const give = (run, given) => {
@@ -179,10 +185,10 @@ export function CommentBar({ comments, project, conversation = "", pathOf }) {
     location.assign(page);
   };
   const start = async () => {
-    if (await startSession(project, prompt(other))) markSent(ids);
+    if (await startSession(project, prompt("other"))) markSent(ids);
   };
   const copy = async () => {
-    if (await copySaying(prompt(other), "copied as a prompt")) markSent(ids);
+    if (await copySaying(prompt("other"), "copied as a prompt")) markSent(ids);
   };
   /** @param {string} label @param {string} title @param {() => void} act @param {boolean} [main] */
   const button = (label, title, act, main = false) =>
@@ -210,18 +216,18 @@ export function CommentBar({ comments, project, conversation = "", pathOf }) {
     h(
       "span",
       { class: "cbar__acts" },
-      own
+      beside
         ? [
             button(
               "ask aside",
               `With /btw, beside the conversation and not added to it. ${READY}`,
-              () => give(own, "aside"),
+              () => give(beside, "aside"),
               true,
             ),
             button(
               "to a subagent",
               `For the session to hand over and go on with its work. ${READY}`,
-              () => give(own, "agent"),
+              () => give(beside, "agent"),
             ),
           ]
         : null,
@@ -229,10 +235,10 @@ export function CommentBar({ comments, project, conversation = "", pathOf }) {
         h(
           "span",
           { key: run.id },
-          button(`to ${run.container}`, READY, () => give(run, other)),
+          button(`to ${run.container}`, READY, () => give(run, "other")),
         ),
       ),
-      starts === "up" ? button("to a new session", READY, start, !own) : null,
+      starts === "up" ? button("to a new session", READY, start, !beside) : null,
       button("copy", "Copy them as a prompt", copy),
       h(
         "button",

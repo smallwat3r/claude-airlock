@@ -26,6 +26,7 @@ from claude_airlock import state
 from claude_airlock.dashboard import __main__ as dashboard_main
 from claude_airlock.dashboard.access import IMPORT_MAP_HASH
 from claude_airlock.dashboard.api import Wired, wired
+from claude_airlock.dashboard.data.code import Code
 from claude_airlock.dashboard.host import sidecar
 from claude_airlock.docker import Answer as Docker
 from claude_airlock.files import private_dir
@@ -255,9 +256,9 @@ class AppTest(LauncherTest):
         monkeypatch.setenv("XDG_STATE_HOME", self.host.state_home)
         monkeypatch.setenv("XDG_CONFIG_HOME", self.host.config_home)
 
-        def made_here(host: Host, *, starting: bool) -> Wired:
+        def made_here(host: Host, *, starting: bool, code: Code) -> Wired:
             # The dashboard of the check's own project, for the check to ask
-            self.wired = wired(self.host, starting=starting)
+            self.wired = wired(self.host, starting=starting, code=code)
             return self.wired
 
         monkeypatch.setattr(dashboard_main, "wired", made_here)

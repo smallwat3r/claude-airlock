@@ -18,6 +18,11 @@ what starts a session are web/'s own.
   GET /api/v1/projects/SLUG/conversations[?q=...]
                                              its conversations a query
                                              takes, a page at a time
+  GET /api/v1/projects/SLUG/code             its files as they are on
+                                             disk, where the dashboard
+                                             is given them
+  GET /api/v1/projects/SLUG/code/file?path=PATH
+                                             what one of them holds
   GET /api/v1/network[?slug=SLUG&...]        the places the runs
                                              reached, a page at a time,
                                              and what each project
@@ -81,6 +86,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .. import __version__
+from ..errors import Fatal
 from ..recording.started import Start
 from ..recording.transcripts.copies import last_written
 from ..recording.unix_socket import launcher_socket, launcher_sockets
@@ -89,6 +95,7 @@ from ..report.session_list import SessionRow
 from ..sandbox.net.networks import EGRESS_PROXY
 from ..settings import Host
 from .data.catalogue import Catalogue, Project, Run, Snapshot, Status
+from .data.code import Code, below, hidden_names
 from .data.containers import Listing, list_containers
 from .data.conversations import NOTHING_ONGOING, Conversations, Ongoing, opens
 from .data.live import Hub, LiveFeed, RunLive
@@ -155,6 +162,10 @@ TURN_RANGE = re.compile(
 )
 
 
+# No code of any project, for a dashboard that is given none
+NO_CODE = Code()
+
+
 class Starts(enum.StrEnum):
     """Whether a session can be started from the dashboard, see
     host/starter.py."""
@@ -164,6 +175,17 @@ class Starts(enum.StrEnum):
     # No --dashboard runs on the host to start it
     DOWN = "down"
     UP = "up"
+
+
+class CodeShown(enum.StrEnum):
+    """Whether the code of a project is shown, see data/code.py."""
+
+    # The user has not turned it on
+    OFF = "off"
+    # The dashboard was not given it: it was started before the first
+    # session of the project, or its launcher kept it back
+    MISSING = "missing"
+    ON = "on"
 
 
 class NotFound(Exception):
@@ -274,8 +296,10 @@ class Dashboard:
         reaches: Reaches,
         *,
         starting: bool = False,
+        code: Code = NO_CODE,
     ):
         self.catalogue = catalogue
+        self.code = code
         # Whether the user has sessions started from it
         self._starting = starting
         self.conversations = conversations
@@ -400,6 +424,7 @@ class Dashboard:
             "state_dir": self.catalogue.base.state.top,
             "version": __version__,
             "starts": self.starts.value,
+            "code": self.code.shown,
         }
 
     def _totals(self, snapshot: Snapshot, live: Mapping[str, RunLive]) -> dict:
@@ -533,6 +558,11 @@ class Dashboard:
         said.sort(key=lambda one: (one["running"], one["last"] or 0.0), reverse=True)
         return said
 
+    def _project_said(self, snapshot: Snapshot, project: Project) -> dict:
+        """A project as the list of them says it."""
+        said = self._projects_said(snapshot)
+        return next(one for one in said if one["slug"] == project.slug)
+
     def projects(self) -> dict:
         snapshot = self.catalogue.snapshot()
         return {"projects": self._projects_said(snapshot)}
@@ -624,11 +654,7 @@ class Dashboard:
         conversations, left_out = self._conversation_facts(snapshot, project)
         figures = [one.figures for one in conversations if one.figures is not None]
         return {
-            "project": next(
-                one
-                for one in self._projects_said(snapshot)
-                if one["slug"] == project.slug
-            ),
+            "project": self._project_said(snapshot, project),
             "conversations": len(conversations),
             "left_out": left_out,
             "totals": {
@@ -686,6 +712,58 @@ class Dashboard:
                 for one in page
             ],
         }
+
+    def code_files(self, slug: str) -> dict:
+        """The files of a project as they are on disk, by the directories
+        they are in, or why they are not shown, see CodeShown."""
+        snapshot, project = self._project(slug)
+        state, names = self._code_of(project)
+        said = {
+            "state": state.value,
+            "project": self._project_said(snapshot, project),
+        }
+        if state is not CodeShown.ON:
+            return said
+        found = self.code.listed(project.slug, names)
+        return {
+            **said,
+            "dirs": [
+                {"path": path, "files": files} for path, files in found.dirs.items()
+            ],
+            "passed_over": sorted(found.passed_over),
+            "hidden": found.hidden,
+            "cut": found.cut,
+        }
+
+    def code_file(self, slug: str, path: str) -> dict:
+        """What a file of a project holds, by its path below it, or why
+        that is not shown, see NotShown of data/code.py."""
+        _, project = self._project(slug)
+        state, names = self._code_of(project)
+        asked = below(path)
+        if state is not CodeShown.ON or asked is None:
+            raise NotFound("no such file")
+        read = self.code.read(project.slug, asked, names)
+        return {
+            "path": str(asked),
+            "size": read.size,
+            "written": read.written,
+            "text": read.text,
+            "why": read.why and read.why.value,
+            "cut": read.cut,
+        }
+
+    def _code_of(self, project: Project) -> tuple[CodeShown, tuple[str, ...]]:
+        """Whether the code of a project is shown, and the names of its
+        files that are not: none of it where those cannot be told."""
+        if not self.code.shown:
+            return CodeShown.OFF, ()
+        if not self.code.has(project.slug):
+            return CodeShown.MISSING, ()
+        try:
+            return CodeShown.ON, hidden_names(project.host(self.catalogue.base))
+        except Fatal:
+            return CodeShown.MISSING, ()
 
     def network(
         self,
@@ -1082,15 +1160,19 @@ def wired(
     follower: Callable[[Project], Follower] | None = None,
     *,
     starting: bool = False,
+    code: Code = NO_CODE,
 ) -> Wired:
     """The dashboard of a host's state directory, see Wired: docker
     listed by lister, and each project with a session that runs followed
     by what follower makes, the feed's own without one. starting: whether
-    the user has sessions started from it."""
+    the user has sessions started from it. code: the code of the projects,
+    where the user has it shown."""
     catalogue = Catalogue(host, lister)
     hub = Hub()
     conversations = Conversations(host)
-    made = Dashboard(catalogue, conversations, Reaches(host), starting=starting)
+    made = Dashboard(
+        catalogue, conversations, Reaches(host), starting=starting, code=code
+    )
     feed = LiveFeed(catalogue, hub, made.payload, follower)
     made.feed = feed
     # Figures made since the runs were last said have them said again

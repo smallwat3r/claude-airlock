@@ -617,6 +617,20 @@ export function PageHeader({ crumbs = [], title, status, meta, actions }) {
 }
 
 /**
+ * A path with its directories quieter than its name
+ * @param {{ path: string }} props
+ */
+export function PathSaid({ path }) {
+  const at = path.lastIndexOf("/") + 1;
+  return h(
+    "span",
+    { class: "path-said" },
+    at ? h("span", { class: "path-said__dir" }, path.slice(0, at)) : null,
+    path.slice(at),
+  );
+}
+
+/**
  * Keys as they are pressed, one after the other
  * @param {{ keys: readonly string[] }} props
  */

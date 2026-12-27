@@ -17,7 +17,7 @@ import { signal } from "@preact/signals";
  * @typedef {{ q: string, tab: string, visit: number }} Visit
  * @typedef {Visit & { name: "overview" | "runs" | "projects" | "network" | "locked" | "missing" }} PlainRoute
  * @typedef {Visit & { name: "run", run: string }} RunRoute
- * @typedef {Visit & { name: "project" | "projectNetwork", project: string }} ProjectRoute
+ * @typedef {Visit & { name: "project" | "projectNetwork" | "projectCode", project: string }} ProjectRoute
  * @typedef {Visit & { name: "conversation", project: string, conversation: string }} ConversationRoute
  * @typedef {PlainRoute | RunRoute | ProjectRoute | ConversationRoute} Route
  * @typedef {Route["name"]} RouteName
@@ -33,6 +33,7 @@ const ROUTES = [
   ["projects", /^\/projects\/?$/, []],
   ["project", new RegExp(`^/projects/${SEGMENT}/?$`), ["project"]],
   ["projectNetwork", new RegExp(`^/projects/${SEGMENT}/network/?$`), ["project"]],
+  ["projectCode", new RegExp(`^/projects/${SEGMENT}/code/?$`), ["project"]],
   ["network", /^\/network\/?$/, []],
   [
     "conversation",
@@ -54,6 +55,8 @@ const PAGE_SAID = /^[1-9][0-9]{0,5}$/;
 
 // A turn, by its number
 const TURN_SAID = /^[1-9][0-9]{0,8}$/;
+// A line of a file
+const LINE_SAID = /^[1-9][0-9]{0,8}$/;
 
 /** @param {string} part */
 function decoded(part) {
@@ -169,6 +172,20 @@ export const link = {
    * @param {string} [q]
    */
   projectNetwork: (slug, q) => withQuery(`/projects/${encodeURIComponent(slug)}/network`, q),
+  /**
+   * The code of a project, open on one of its files, by its path below the
+   * project, at a line of it
+   * @param {string} slug
+   * @param {string} [file]
+   * @param {number | null} [line]
+   */
+  projectCode: (slug, file, line) => {
+    const asked = new URLSearchParams();
+    if (file) asked.set("file", file);
+    if (file && line) asked.set("line", String(line));
+    const path = `#/projects/${encodeURIComponent(slug)}/code`;
+    return asked.size ? `${path}?${asked}` : path;
+  },
   /** @param {string} [q] */
   network: (q) => withQuery("/network", q),
   /**
@@ -262,6 +279,13 @@ export function currentTurn() {
   return TURN_SAID.test(said) ? Number(said) : null;
 }
 
+// The file of a project the link names, empty for none, and the line of it
+export function currentFile() {
+  const asked = new URLSearchParams(parts(location.hash)[1]);
+  const line = asked.get("line") ?? "";
+  return { file: asked.get("file") ?? "", line: LINE_SAID.test(line) ? Number(line) : null };
+}
+
 // The page of a list its link says, by the name the list keeps it under:
 // the first where it says none
 /** @param {string} key */
@@ -328,3 +352,10 @@ export const keepTurn = (turn) => keep({ turn: turn === null ? "" : String(turn)
  * @param {number} page
  */
 export const keepPage = (key, page) => keep({ [key]: page > 1 ? String(page) : "" });
+
+/**
+ * Another file of the project shown, in a new entry of the history, see
+ * keep: Back goes to the one before it
+ * @param {string} file
+ */
+export const pushFile = (file) => keep({ file, line: "" }, true);

@@ -31,6 +31,7 @@ import { startSession } from "./components/starting.js";
 import { keyOfTab, pressTab, pressTabAt, showInPanel } from "./components/tabs.js";
 import { Toasts } from "./components/toasts.js";
 import { Brand, Keys } from "./components/ui.js";
+import { ProjectCode } from "./views/code.js";
 import { Conversation } from "./views/conversation.js";
 import { Boundary, Locked, Missing } from "./views/locked.js";
 import { Network, ProjectNetwork } from "./views/network.js";
@@ -62,6 +63,7 @@ const SECTION = {
   projects: "projects",
   project: "projects",
   projectNetwork: "projects",
+  projectCode: "projects",
   conversation: "projects",
   network: "network",
 };
@@ -191,6 +193,14 @@ const HELP = [
     [
       [["j", "k"], "the next or previous file"],
       [["o"], "fold the file, or open it again"],
+    ],
+  ],
+  [
+    "the code of a project",
+    [
+      [["/"], "find a file by its name, enter opens the first"],
+      [["j", "k"], "the next or previous row of the tree"],
+      [["enter"], "open the file, or the directory"],
     ],
   ],
   [
@@ -493,6 +503,8 @@ function View({ at }) {
       return h(ProjectPage, { project: at.project, q: at.q });
     case "projectNetwork":
       return h(ProjectNetwork, { project: at.project, q: at.q });
+    case "projectCode":
+      return h(ProjectCode, { project: at.project });
     case "network":
       return h(Network, { q: at.q });
     case "conversation":
