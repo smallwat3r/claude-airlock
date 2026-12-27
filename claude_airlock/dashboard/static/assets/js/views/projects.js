@@ -283,7 +283,7 @@ function ProjectStatsPanel({ slug, root, reloads }) {
     shown = [
       h(
         "p",
-        { class: "text-quiet" },
+        { class: "boxes__about" },
         `of ${fmt.plural(answer.conversations, "conversation")}${pending}, each its ${MOST_MIXED} most of each list`,
       ),
       h(
@@ -323,7 +323,7 @@ function ProjectStatsPanel({ slug, root, reloads }) {
       ),
     ];
   }
-  return h(Panel, { title: "what its conversations did" }, shown);
+  return h(Panel, { title: "what its conversations did", bare: true }, shown);
 }
 
 /**

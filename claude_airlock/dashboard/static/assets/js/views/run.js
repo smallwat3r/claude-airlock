@@ -382,6 +382,7 @@ function RunConversations({ run }) {
           Panel,
           {
             title: "conversation",
+            bare: true,
             actions: h("a", { class: "link", href: conversationHref(slug, shown) }, "open alone"),
           },
           // Each conversation its own panel: another one shown is read

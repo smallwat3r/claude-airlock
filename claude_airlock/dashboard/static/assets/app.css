@@ -247,7 +247,7 @@ svg {
   align-items: stretch;
   gap: var(--space-4);
   height: var(--size-topbar);
-  padding-inline: var(--space-4);
+  padding-inline: var(--space-6);
   background: var(--color-surface-bar);
   border-bottom: var(--size-hairline) solid var(--color-border);
 }
@@ -333,11 +333,11 @@ svg {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-5);
   width: 100%;
   max-width: var(--size-page);
   margin-inline: auto;
-  padding: var(--space-4) var(--space-5) var(--page-end);
+  padding: var(--space-5) var(--space-6) var(--page-end);
 }
 
 .page:focus {
@@ -394,9 +394,10 @@ svg {
 
 .head__title {
   min-width: 0;
-  font-size: var(--text-lg);
+  font-size: var(--text-xl);
   font-weight: var(--weight-bold);
   line-height: var(--leading-tight);
+  letter-spacing: -0.01em;
   overflow-wrap: anywhere;
 }
 
@@ -451,20 +452,35 @@ svg {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  min-height: var(--size-row);
+  min-height: var(--size-head);
   padding-inline: var(--space-3);
-  background: var(--color-surface-bar);
   border-bottom: var(--size-hairline) solid var(--color-border-subtle);
 }
 
+/* A part of the page that holds boxes of its own: its title over them on
+   the page itself, for no box to be drawn within another */
+.panel--bare {
+  background: transparent;
+  border: 0;
+}
+
+.panel--bare > .panel__head {
+  padding-inline: 0;
+}
+
+.panel--bare > .panel__body {
+  padding: var(--space-4) 0 0;
+}
+
 .panel__title {
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   font-weight: var(--weight-bold);
-  color: var(--color-text-secondary);
+  color: var(--color-text-primary);
 }
 
 .panel__count {
   margin-left: var(--space-2);
+  font-size: var(--text-sm);
   font-weight: var(--weight-regular);
   color: var(--color-text-tertiary);
 }
@@ -499,6 +515,7 @@ svg {
    as the card of a tab does, in its tone */
 .panel__detail {
   margin-left: var(--space-2);
+  font-size: var(--text-sm);
 }
 
 .panel__actions {
@@ -537,10 +554,10 @@ svg {
   display: flex;
   flex: 1 1 var(--size-stat-min);
   flex-direction: column;
-  gap: var(--space-0);
+  gap: var(--space-1);
   min-width: 0;
   margin: 0 calc(-1 * var(--size-hairline)) calc(-1 * var(--size-hairline)) 0;
-  padding: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-4);
   border-right: var(--size-hairline) solid var(--color-border-subtle);
   border-bottom: var(--size-hairline) solid var(--color-border-subtle);
 }
@@ -989,9 +1006,9 @@ svg {
 .table th {
   height: var(--size-row);
   padding: 0 var(--space-3);
-  background: var(--color-surface-bar);
   border-bottom: var(--size-hairline) solid var(--color-border);
   color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
   font-weight: var(--weight-regular);
   text-align: left;
   white-space: nowrap;
@@ -1011,6 +1028,14 @@ svg {
 
 .table .num {
   text-align: right;
+}
+
+/* On a tablet the cells give up some of their room before a column is
+   out of sight */
+@media (max-width: 64rem) {
+  .table :is(th, td) {
+    padding-inline: var(--space-2);
+  }
 }
 
 .table tbody tr:hover {
@@ -1135,14 +1160,12 @@ svg {
 .ev--wrong,
 .logline--wrong,
 .ranked__item.row--wrong.row--critical,
-.trouble.row--wrong.row--critical,
 .access__row.row--wrong.row--critical,
 .row--wrong.row--critical:not(.row-detail) > td {
   background-image: linear-gradient(var(--color-critical-tint), var(--color-critical-tint));
 }
 
 .ranked__item.row--wrong.row--serious,
-.trouble.row--wrong.row--serious,
 .access__row.row--wrong.row--serious,
 .row--wrong.row--serious:not(.row-detail) > td {
   background-image: linear-gradient(var(--color-serious-tint), var(--color-serious-tint));
@@ -1540,7 +1563,7 @@ svg {
 }
 
 .panel--log .toolbar {
-  padding-inline: var(--space-2);
+  padding-inline: var(--space-3);
 }
 
 .loglines {
@@ -2289,10 +2312,18 @@ button.ev__link[aria-pressed="true"] {
   gap: var(--space-3);
 }
 
+/* What the boxes under it are of */
+.boxes__about {
+  margin-bottom: var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+}
+
 .box {
   min-width: 0;
   padding: var(--space-2) var(--space-3);
-  border: var(--size-hairline) solid var(--color-border-subtle);
+  background: var(--color-surface-panel);
+  border: var(--size-hairline) solid var(--color-border);
   font-size: var(--text-sm);
 }
 
@@ -2698,12 +2729,12 @@ button.ev__link[aria-pressed="true"] {
 
 .flow__fill {
   fill: var(--flow-colour, var(--color-text-tertiary));
-  fill-opacity: 0.35;
+  fill-opacity: 0.28;
 }
 
 .flow__red {
   fill: var(--color-critical);
-  fill-opacity: 0.85;
+  fill-opacity: 0.7;
 }
 
 .flow__band.is-lit .flow__fill {
@@ -2785,7 +2816,7 @@ button.ev__link[aria-pressed="true"] {
    what a conversation did being worth seeing before one is opened. As
    many to a line as fit, the same width, wrapped on a narrow screen:
    none is out of sight along a line to scroll. The open tab is marked
-   under it, set on the page as its panel is */
+   under it, on the ground of a box */
 .tabs-root {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -2795,15 +2826,14 @@ button.ev__link[aria-pressed="true"] {
 .tabs {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(var(--size-tab-min), 1fr));
-  background: var(--color-surface-sunken);
-  border: var(--size-hairline) solid var(--color-border);
+  border-bottom: var(--size-hairline) solid var(--color-border);
 }
 
 .tab {
   display: flex;
   flex-direction: column;
   gap: var(--space-0);
-  padding: var(--space-1) var(--space-3);
+  padding: var(--space-2) var(--space-3);
   background: transparent;
   border: 0;
   border-bottom: var(--size-indicator) solid transparent;
@@ -2821,8 +2851,10 @@ button.ev__link[aria-pressed="true"] {
   outline-offset: calc(-1 * var(--size-ring));
 }
 
+/* Where the tabs take several lines, the line under it alone would seem
+   to be over the tab below: its ground says which it is of */
 .tab[aria-selected="true"] {
-  background: var(--color-surface-page);
+  background: var(--color-surface-panel);
   border-bottom-color: var(--color-accent);
 }
 
@@ -2851,9 +2883,12 @@ button.ev__link[aria-pressed="true"] {
   font-weight: var(--weight-bold);
 }
 
-/* The key that opens a tab, drawn as one */
-.tab__key {
+/* The key that opens a tab, drawn as one, quieter than what it opens */
+.tab .tab__key {
   margin-right: var(--space-2);
+  background: transparent;
+  border-color: var(--color-border);
+  color: var(--color-text-tertiary);
 }
 
 .tab__count {
@@ -2888,17 +2923,10 @@ button.ev__link[aria-pressed="true"] {
    conversation's head, figures and boxes, for its panel to take the
    window, and back up to them */
 @media (min-width: 56rem) and (min-height: 36rem) {
-  /* In the panel of a session's page, the last of it: under the bar at
-     the top by a gap, over the padding and border of its panel, the
-     padding of the page and the status line */
+  /* The last of its page: over the padding of the page and the status
+     line, under the bar at the top by its gap */
   .tabs-root {
     grid-template-rows: auto minmax(0, 1fr);
-    height: calc(100dvh - var(--inset-top) - var(--space-3) - var(--page-end) - var(--size-statusline) - 2 * var(--size-hairline));
-  }
-
-  /* Alone on its page, the last of it: over the padding of the page and
-     the status line */
-  .conversation-page .tabs-root {
     height: calc(100dvh - var(--inset-top) - var(--page-end) - var(--size-statusline) - var(--size-hairline));
   }
 
@@ -2917,10 +2945,6 @@ button.ev__link[aria-pressed="true"] {
     z-index: var(--layer-pinned);
     padding-block: var(--space-1);
     background: var(--color-surface-page);
-  }
-
-  .panel .log__bar {
-    background: var(--color-surface-panel);
   }
 
   .log .ev {
@@ -3079,7 +3103,8 @@ button.ev__link[aria-pressed="true"] {
 
 .chart {
   min-width: 0;
-  border: var(--size-hairline) solid var(--color-border-subtle);
+  background: var(--color-surface-panel);
+  border: var(--size-hairline) solid var(--color-border);
 }
 
 .chart__head {
@@ -3609,7 +3634,7 @@ button.ev__link[aria-pressed="true"] {
 }
 
 .timeline__band--odd {
-  fill: var(--color-surface-sunken);
+  fill: var(--color-lane);
 }
 
 .timeline__name {
@@ -3618,7 +3643,7 @@ button.ev__link[aria-pressed="true"] {
 }
 
 .timeline__fold {
-  fill: var(--color-grid);
+  fill: var(--color-fold);
 }
 
 .timeline__fold-label {
@@ -3627,7 +3652,7 @@ button.ev__link[aria-pressed="true"] {
 }
 
 .timeline__turn {
-  fill: var(--color-kind-chat-tint);
+  fill: var(--color-kind-chat-wash);
   stroke: var(--color-kind-chat);
   stroke-width: var(--size-hairline);
 }
@@ -3646,7 +3671,7 @@ button.ev__link[aria-pressed="true"] {
 /* The model that took the steps under them, an edge where another took
    over, and its name on a ground of its own over the steps */
 .timeline__model {
-  fill: var(--color-kind-chat-tint);
+  fill: var(--color-kind-chat-wash);
 }
 
 .timeline__model-edge {
@@ -3788,7 +3813,7 @@ button.ev__link[aria-pressed="true"] {
 
 .timeline__swatch--turn {
   height: var(--size-swatch);
-  background: var(--color-kind-chat-tint);
+  background: var(--color-kind-chat-wash);
   border: var(--size-hairline) solid var(--color-kind-chat);
 }
 
@@ -3815,7 +3840,7 @@ button.ev__link[aria-pressed="true"] {
 
 .timeline__swatch--fold {
   height: var(--size-swatch);
-  background: var(--color-grid);
+  background: var(--color-fold);
 }
 
 .timeline__tip {
@@ -4393,21 +4418,22 @@ button.ev__link[aria-pressed="true"] {
 
 .troubles__list {
   display: grid;
-  margin: 0 calc(-1 * var(--space-3));
+  margin: calc(-1 * var(--space-3)) calc(-1 * var(--space-3)) 0;
   padding: 0;
   list-style: none;
 }
 
+/* All of them went wrong: the bar at the edge of each says so, a tint
+   under every row would tell none from another */
 .trouble {
   display: grid;
   gap: var(--space-0);
-  padding: var(--space-1) var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-bottom: var(--size-hairline) solid var(--color-border-subtle);
 }
 
 .trouble:has(:focus-visible) {
   background-color: var(--color-surface-cursor);
-  background-image: none;
 }
 
 .trouble__head {
@@ -4640,7 +4666,8 @@ button.ev__link[aria-pressed="true"] {
 .flame {
   min-width: 0;
   margin-bottom: var(--space-3);
-  border: var(--size-hairline) solid var(--color-border-subtle);
+  background: var(--color-surface-panel);
+  border: var(--size-hairline) solid var(--color-border);
 }
 
 .flame__head {
@@ -4674,13 +4701,13 @@ button.ev__link[aria-pressed="true"] {
 }
 
 .flame__box {
-  fill: var(--color-kind-proc-tint);
+  fill: var(--color-kind-proc-wash);
   stroke: var(--color-kind-proc);
   stroke-width: var(--size-hairline);
 }
 
 .flame__box--failed {
-  fill: var(--color-critical-tint);
+  fill: var(--color-critical-subtle);
   stroke: var(--color-critical);
 }
 
@@ -4716,7 +4743,7 @@ button.ev__link[aria-pressed="true"] {
 }
 
 .flame__fold {
-  fill: var(--color-grid);
+  fill: var(--color-fold);
 }
 
 .flame__now {
@@ -4750,12 +4777,12 @@ button.ev__link[aria-pressed="true"] {
   display: inline-block;
   width: var(--size-swatch);
   height: var(--size-swatch);
-  background: var(--color-kind-proc-tint);
+  background: var(--color-kind-proc-wash);
   border: var(--size-hairline) solid var(--color-kind-proc);
 }
 
 .flame__swatch--failed {
-  background: var(--color-critical-tint);
+  background: var(--color-critical-subtle);
   border-color: var(--color-critical);
 }
 
@@ -4770,7 +4797,7 @@ button.ev__link[aria-pressed="true"] {
 }
 
 .flame__swatch--fold {
-  background: var(--color-grid);
+  background: var(--color-fold);
   border: 0;
 }
 

@@ -191,12 +191,13 @@ export function useOpenRows(first = []) {
 /**
  * A box of the page with a title bar, as a pane of tmux: its title, how
  * many it holds, what acts on it, then its body. flush: a body without
- * padding, for a table or a list that reaches the edges. label: what a
- * box without a title is read out as. folded: a box shown by its title
- * bar alone at first, which opens it, for what is seldom looked at, and
- * false for one open at first that folds, onFold told each time. level:
- * that of its title's heading, 2 unless it is within another box.
- * @param {{ title?: string, count?: ComponentChildren, actions?: ComponentChildren, className?: string, flush?: boolean, label?: string, folded?: boolean, onFold?: (open: boolean) => void, level?: 2 | 3, id?: string, children?: ComponentChildren }} props
+ * padding, for a table or a list that reaches the edges. bare: a title
+ * alone over what draws boxes of its own, with none around them. label:
+ * what a box without a title is read out as. folded: a box shown by its
+ * title bar alone at first, which opens it, for what is seldom looked
+ * at, and false for one open at first that folds, onFold told each time.
+ * level: that of its title's heading, 2 unless it is within another box.
+ * @param {{ title?: string, count?: ComponentChildren, actions?: ComponentChildren, className?: string, flush?: boolean, bare?: boolean, label?: string, folded?: boolean, onFold?: (open: boolean) => void, level?: 2 | 3, id?: string, children?: ComponentChildren }} props
  */
 export function Panel({
   title,
@@ -204,6 +205,7 @@ export function Panel({
   actions,
   className,
   flush = false,
+  bare = false,
   label,
   folded,
   onFold,
@@ -222,7 +224,7 @@ export function Panel({
   return h(
     "section",
     {
-      class: cx("panel", folds && !open && "panel--folded", className),
+      class: cx("panel", folds && !open && "panel--folded", bare && "panel--bare", className),
       id,
       "aria-labelledby": title ? titleId : undefined,
       "aria-label": title ? undefined : label,
