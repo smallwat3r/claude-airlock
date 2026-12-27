@@ -1,7 +1,8 @@
 """The checks that went wrong, said as annotations of a job of GitHub
 Actions (ci_annotations.py): each at its file and line, as many as
 GitHub shows, a run stopped before its end with why, and none of it
-anywhere else."""
+anywhere else. With the last words of a step that failed
+(ci_commands.py)."""
 
 from __future__ import annotations
 
@@ -12,7 +13,8 @@ import textwrap
 from pathlib import Path
 
 import pytest
-from ci_annotations import MOST_NAMED, commands_of
+from ci_annotations import MOST_NAMED, commands_of, summary_of
+from ci_commands import MOST_LINES
 
 HERE = Path(__file__).resolve().parent
 
@@ -47,11 +49,12 @@ def run_checks(
     env = {
         name: value
         for name, value in os.environ.items()
-        if name not in ("GITHUB_ACTIONS", "PYTEST_ADDOPTS")
+        if name not in ("GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY", "PYTEST_ADDOPTS")
     }
     env["PYTHONPATH"] = str(HERE)
     if on_github:
         env["GITHUB_ACTIONS"] = "true"
+        env["GITHUB_STEP_SUMMARY"] = str(tmp_path / "summary.md")
     return subprocess.run(
         [
             sys.executable,
@@ -95,6 +98,14 @@ def test_each_check_that_went_wrong_is_said_at_where_it_did(tmp_path: Path):
         "test_some.py::test_set_up_fails - RuntimeError: no fixture"
     )
     assert len(said) == 3
+    # And at the head of the run's summary, which a job that fails no run
+    # is read by
+    assert (tmp_path / "summary.md").read_text() == (
+        "### 3 checks went wrong\n\n"
+        "    test_some.py::test_fails\n"
+        "    test_some.py::test_named_oddly[a,b:c%d\\nnext]\n"
+        "    test_some.py::test_set_up_fails\n\n"
+    )
 
 
 def test_a_run_stopped_before_its_end_says_why(tmp_path: Path):
@@ -118,6 +129,8 @@ def test_a_run_stopped_before_its_end_says_why(tmp_path: Path):
             " after 1 passed: session-timeout: 2520.0 sec exceeded"
         )
     ]
+    said = (tmp_path / "summary.md").read_text()
+    assert said == "### The checks were stopped before their end\n\n"
 
 
 def test_nothing_is_said_away_from_github(tmp_path: Path):
@@ -136,3 +149,28 @@ def test_no_more_are_named_than_github_shows(tmp_path: Path):
     assert said[-1] == "::error title=more::5 more went wrong, see the job's log"
     # And nothing for a run that went well
     assert commands_of({"passed": [object()]}, None, tmp_path) == []
+    assert summary_of({"passed": [object()]}, None) == ""
+
+
+def test_the_last_lines_of_a_step_that_failed_are_one_error(tmp_path: Path):
+    def said_of(log: Path) -> str:
+        script = [sys.executable, str(HERE / "ci_commands.py"), "make rebuild"]
+        run = subprocess.run(
+            [*script, str(log)], capture_output=True, text=True, check=True
+        )
+        return run.stdout
+
+    log = tmp_path / "said.log"
+    steps = [f"#{n} RUN step {n}" for n in range(MOST_LINES)]
+    failed = "\x1b[31mERROR: 100% of it\x1b[0m"
+    log.write_text("\n".join([*steps, "", failed, "make: *** Error 1\r", ""]))
+    kept = "%0A".join(steps[2:])
+    assert said_of(log) == (
+        f"::error title=make rebuild::{kept}"
+        "%0AERROR: 100%25 of it%0Amake: *** Error 1\n"
+    )
+    # Nor is a step that kept nothing passed over
+    for nothing in (tmp_path / "none.log", tmp_path / "empty.log"):
+        if nothing.name == "empty.log":
+            nothing.touch()
+        assert said_of(nothing) == "::error title=make rebuild::it said nothing\n"

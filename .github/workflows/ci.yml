@@ -114,9 +114,10 @@ jobs:
       - run: PYTEST_ADDOPTS="--session-timeout=$(( (MINUTES - 8) * 60 ))" make test
 
   # What the tests leave unrun, for reading, never a check to pass: the job
-  # fails no run, whatever it finds or a test it runs does. The report is
-  # the summary of the run, least covered first, and the page of each file
-  # is in the coverage artifact.
+  # fails no run, whatever it finds or a test it runs does. The tests that
+  # failed head the summary of the run (test/ci_annotations.py), the report
+  # is under them, least covered first, and the page of each file is in the
+  # coverage artifact.
   coverage:
     runs-on: ubuntu-latest
     continue-on-error: true
@@ -159,10 +160,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      # Base and tail plus one small feature, the full set takes too long
-      - run: make rebuild
+      # Base and tail plus one small feature, the full set takes too long.
+      # What it said last is an annotation of the job when it fails, which
+      # the public API shows. Named, this shell fails with make, not with
+      # tee.
+      - run: make rebuild 2>&1 | tee "$RUNNER_TEMP/said.log"
+        shell: bash
         env:
           CLAUDE_AIRLOCK_FEATURES: go
+      - if: failure()
+        run: python3 test/ci_commands.py 'make rebuild' "$RUNNER_TEMP/said.log"
 
   # make smoke against the runner's Docker: real sessions in a throwaway
   # project, checked from the inside and from the host. The unit tests it
@@ -178,6 +185,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - run: make smoke
+      # Said as the build job says it
+      - run: make smoke 2>&1 | tee "$RUNNER_TEMP/said.log"
+        shell: bash
         env:
           SMOKE_UNIT_TESTS: "0"
+      - if: failure()
+        run: python3 test/ci_commands.py 'make smoke' "$RUNNER_TEMP/said.log"
