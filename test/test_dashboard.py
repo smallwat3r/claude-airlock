@@ -2037,6 +2037,21 @@ class RunningApiTest(LauncherTest):
             "alerts_live": 0,
         }
 
+    def test_a_run_cut_short_days_ago_is_none_of_the_day(self):
+        # Its launcher was killed, so nothing notes that it is over
+        days_ago = time.time() - 3 * api.DAY
+        with unittest.mock.patch.object(time, "time", return_value=days_ago):
+            noted_start(self, "claude-cut")
+        dashboard = api.wired(
+            self.host, lambda: list_containers(docker_listing("claude-proj"))
+        ).dashboard
+        assert {run["status"] for run in dashboard.runs()["runs"]} == {
+            "running",
+            "cut-short",
+        }
+        totals = dashboard.overview()["totals"]
+        assert (totals["running"], totals["runs_day"]) == (1, 1)
+
 
 class OrderedTest:
     def test_those_without_a_value_stay_last_whichever_way(self):

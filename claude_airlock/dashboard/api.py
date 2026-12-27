@@ -90,6 +90,7 @@ from .data.queries import (
     PlaceQuery,
     RunFacts,
     RunQuery,
+    ran_since,
 )
 from .data.reach import (
     MOST_RUNS_READ,
@@ -358,7 +359,7 @@ class Dashboard:
         """What the runs of the last day come to, of those whose figures
         were made: partial says how many were not yet."""
         since = snapshot.at - DAY
-        day = [run for run in snapshot.runs if (run.over or snapshot.at) >= since]
+        day = [run for run in snapshot.runs if ran_since(run, since)]
         cost = 0.0
         calls = failed = prompts = partial = 0
         for run in day:
