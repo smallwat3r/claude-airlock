@@ -75,6 +75,10 @@ test("an event another following tells again is kept once, two alike of one foll
   assert.deepEqual(lines(more), ["new", "alike", "alike", "first"]);
   // Nothing to draw again for those alone
   assert.equal(withActivity(more, [by(3, "a", 10, "first, once more")]), more);
+  // Told by both before the log changed, as a page its browser holds
+  // back gathers them
+  const both = withActivity([], [by(1, "a", 10, "first"), by(2, "a", 10, "first, again")]);
+  assert.deepEqual(lines(both), ["first"]);
 });
 
 test("more events than are kept come to the latest of them, in order", () => {
