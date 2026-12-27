@@ -3,10 +3,9 @@ one sandbox, from the start its launcher noted to the end it noted (see
 started.py), with how it was started and whether it runs now.
 
 The projects are those with a record of starts, each in a directory of
-its own under RECORDS (see state.py), and those an earlier version noted
-in the one file of every project. Which of the runs runs now is docker's
-word (see containers.py): a run not noted over whose container docker
-lists as running runs, one docker no longer has was cut short, its
+its own under RECORDS (see state.py). Which of the runs runs now is
+docker's word (see containers.py): a run not noted over whose container
+docker lists as running runs, one docker no longer has was cut short, its
 launcher killed, and of one docker did not say, nothing is known.
 
 What is worked out here is kept for a moment and shared by the requests
@@ -136,19 +135,14 @@ class Snapshot:
 
 
 def starts_records(top: str) -> list[Lines]:
-    """The record of starts of every project of a state directory, each
-    with the file an earlier version kept every project's in."""
-    earlier = os.path.join(top, STARTS_FILE)
+    """The record of starts of every project of a state directory."""
     directory = os.path.join(top, RECORDS)
     try:
         with os.scandir(directory) as entries:
             names = sorted(entry.name for entry in entries if entry.is_dir())
     except OSError:
         names = []
-    return [
-        Lines(os.path.join(directory, name, STARTS_FILE), STARTS, earlier)
-        for name in names
-    ]
+    return [Lines(os.path.join(directory, name, STARTS_FILE), STARTS) for name in names]
 
 
 def known_projects(top: str) -> list[Project]:

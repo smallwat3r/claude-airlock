@@ -208,19 +208,19 @@ class LinesTest(LauncherTest):
         self,
     ):
         kept = state._Read(most=10)
-        one, two, three = (((name,), 100) for name in "123")
-        stamps = ((1,),)
-        kept.keep(one, stamps, 4, [{"n": 1}])
-        kept.keep(two, stamps, 4, [{"n": 2}])
-        assert kept.get(one, stamps) == [{"n": 1}]
-        kept.keep(three, stamps, 4, [{"n": 3}])
-        assert kept.get(two, stamps) is None
-        assert kept.get(one, stamps) == [{"n": 1}]
-        assert kept.get(one, ((2,),)) is None
+        one, two, three = ((name, 100) for name in "123")
+        stamp = (1,)
+        kept.keep(one, stamp, 4, [{"n": 1}])
+        kept.keep(two, stamp, 4, [{"n": 2}])
+        assert kept.get(one, stamp) == [{"n": 1}]
+        kept.keep(three, stamp, 4, [{"n": 3}])
+        assert kept.get(two, stamp) is None
+        assert kept.get(one, stamp) == [{"n": 1}]
+        assert kept.get(one, (2,)) is None
         # Past the bound alone, it is not kept, nor what was of it before
-        kept.keep(one, stamps, 11, [{"n": 1}])
-        assert kept.get(one, stamps) is None
-        assert kept.get(three, stamps) == [{"n": 3}]
+        kept.keep(one, stamp, 11, [{"n": 1}])
+        assert kept.get(one, stamp) is None
+        assert kept.get(three, stamp) == [{"n": 3}]
 
 
 def written(record: state.Lines, *lines: dict | str) -> None:
@@ -426,20 +426,6 @@ class ProjectRecordsTest(LauncherTest):
         assert record.parent.name == paths.project_slug(str(self.project))
         assert record.parent.parent == self.state / state.RECORDS
         assert Path(other.state.calls.path).parent != record.parent
-
-    def test_what_an_earlier_version_kept_for_every_project_is_read_first(self):
-        earlier = self.state / "door-use.jsonl"
-        earlier.parent.mkdir(parents=True)
-        lines = [
-            {"t": 1.0, "project": str(self.project), "session": "a", "door": "docker"},
-            {"t": 2.0, "project": "/other", "session": "b", "door": "docker"},
-        ]
-        earlier.write_text("".join(json.dumps(line) + "\n" for line in lines))
-        doors.note_use(self.host, "c", doors.Door.DOCKER)
-        read = doors.read_uses(self.host, 0, time.time() + 1)
-        assert [said["session"] for said in read] == ["a", "c"]
-        # Never written
-        assert earlier.read_text().count("\n") == 2
 
     def test_a_trace_says_what_a_record_no_longer_keeps(self):
         with unittest.mock.patch.object(state, "DOOR_USES", state.Kept(2)):

@@ -1127,8 +1127,6 @@ mode, `api-drop` (where a running session leaves its requests to the
 model), `history` (each project's own Claude Code history), `gvisor`
 (the file gVisor's runtime is registered with) and `remembered.json`
 (see [What is read-only or hidden](sandbox.md#what-is-read-only-or-hidden)).
-Files of the same names at the top of the directory come from an
-earlier version: they are read, never written, and you can remove them.
 
 ## Limits
 

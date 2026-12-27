@@ -337,15 +337,10 @@ class Lines:
     added and each with when (T), by the launcher's clock. Its latest
     lines are kept, see Kept, those of so many days where they go by
     their age too (see let_go_of_older), and once it let go of its
-    oldest, its first line says so, see let_go.
-
-    earlier is the file of every project's lines an earlier version of
-    the launcher kept the record in, read before path while it is there
-    and never written."""
+    oldest, its first line says so, see let_go."""
 
     path: str
     kept: Kept
-    earlier: str = ""
 
     def add(self, said: Mapping[str, object]) -> None:
         """Add a line, stamped with the time under the lock: by that time
@@ -465,35 +460,29 @@ class Lines:
         write_whole(self.path, marker.line() + b"".join(ended))
 
     def read(self) -> list[dict]:
-        """The objects of the lines, in the order they were added: those
-        of earlier first, while it is there. What holds none is passed
-        over, as a line longer than the record keeps, and the line that
-        says what was let go of. Nothing of a file that cannot be read,
-        see unread for why. Read once while its files are as they were,
-        see _Read, each object a copy for what a caller does with it not
-        to be what the next read gives."""
-        paths = (self.earlier, self.path) if self.earlier else (self.path,)
-        key = (paths, self.kept.longest)
-        looked = _looked_at(paths)
+        """The objects of the lines, in the order they were added. What
+        holds none is passed over, as a line longer than the record keeps,
+        and the line that says what was let go of. Nothing of a file that
+        cannot be read, see unread for why. Read once while the file is as
+        it was, see _Read, each object a copy for what a caller does with
+        it not to be what the next read gives."""
+        key = (self.path, self.kept.longest)
+        looked = _looked_at(self.path)
         found = _READ.get(key, looked[0]) if looked else None
         if found is None:
-            found = self._read(paths)
+            found = self._read()
             if looked:
                 _READ.keep(key, *looked, found)
         return [dict(said) for said in found]
 
-    def _read(self, paths: tuple[str, ...]) -> list[dict]:
-        """The objects of the lines of these files, see read."""
+    def _read(self) -> list[dict]:
+        """The objects of the lines of the file, see read."""
         found = []
-        for path in paths:
-            try:
-                with open(path, "rb") as file:
-                    for line in bounded_lines(file, self.kept.longest):
-                        said = json_object(line) if line else None
-                        if said is not None and LET_GO not in said:
-                            found.append(said)
-            except OSError:
-                continue
+        with contextlib.suppress(OSError), open(self.path, "rb") as file:
+            for line in bounded_lines(file, self.kept.longest):
+                said = json_object(line) if line else None
+                if said is not None and LET_GO not in said:
+                    found.append(said)
         return found
 
     def let_go(self) -> LetGo | None:
@@ -520,59 +509,51 @@ class Lines:
             return problem.strerror or type(problem).__name__
 
 
-# What tells the files of a record from the same written since, see
-# _looked_at
-type Stamps = tuple[tuple[int, ...] | None, ...]
-# A record of Lines as _Read knows it: its files, and the longest line
-# they are read with
-type ReadKey = tuple[tuple[str, ...], int]
+# What tells the file of a record from the same written since, none for
+# one that is not there, see _looked_at
+type Stamp = tuple[int, ...] | None
+# A record of Lines as _Read knows it: its file, and the longest line it
+# is read with
+type ReadKey = tuple[str, int]
 
 
-def _looked_at(paths: tuple[str, ...]) -> tuple[Stamps, int] | None:
-    """The stamps of files (see stat_stamp), none for one that is not
-    there, and how many bytes they hold in all. None when one cannot be
-    looked at, or changed too lately for its stamp to tell it from what is
-    written next, see stamp_settled."""
-    stamps: list[tuple[int, ...] | None] = []
-    size = 0
-    for path in paths:
-        try:
-            about = os.stat(path)
-        except FileNotFoundError:
-            stamps.append(None)
-            continue
-        except OSError:
-            return None
-        if not stamp_settled(about):
-            return None
-        stamps.append(stat_stamp(about))
-        size += about.st_size
-    return tuple(stamps), size
+def _looked_at(path: str) -> tuple[Stamp, int] | None:
+    """The stamp of a file (see stat_stamp), none for one that is not
+    there, and how many bytes it holds. None when it cannot be looked at,
+    or changed too lately for its stamp to tell it from what is written
+    next, see stamp_settled."""
+    try:
+        about = os.stat(path)
+    except FileNotFoundError:
+        return None, 0
+    except OSError:
+        return None
+    return (stat_stamp(about), about.st_size) if stamp_settled(about) else None
 
 
 class _Read:
-    """What Lines.read read of records, each while its files are as they
-    were then (see _looked_at), for a trace of many sessions not to read
-    and parse the records of their project again for each one. Up to most
+    """What Lines.read read of records, each while its file is as it was
+    then (see _looked_at), for a trace of many sessions not to read and
+    parse the records of their project again for each one. Up to most
     bytes of them, the least lately read let go of first."""
 
     def __init__(self, most: int = MOST_READ_KEPT) -> None:
         self._most = most
-        self._kept: OrderedDict[ReadKey, tuple[Stamps, int, list[dict]]] = OrderedDict()
+        self._kept: OrderedDict[ReadKey, tuple[Stamp, int, list[dict]]] = OrderedDict()
         self._bytes = 0
         self._lock = threading.Lock()
 
-    def get(self, key: ReadKey, stamps: Stamps) -> list[dict] | None:
-        """What was read of a record, None when it was not, or its files
+    def get(self, key: ReadKey, stamp: Stamp) -> list[dict] | None:
+        """What was read of a record, None when it was not, or its file
         changed since."""
         with self._lock:
             found = self._kept.get(key)
-            if found is None or found[0] != stamps:
+            if found is None or found[0] != stamp:
                 return None
             self._kept.move_to_end(key)
             return found[2]
 
-    def keep(self, key: ReadKey, stamps: Stamps, size: int, read: list[dict]) -> None:
+    def keep(self, key: ReadKey, stamp: Stamp, size: int, read: list[dict]) -> None:
         """Keep what was read of a record of size bytes, in the place of
         what was of it before."""
         with self._lock:
@@ -584,7 +565,7 @@ class _Read:
             while self._kept and self._bytes + size > self._most:
                 _, (_, gone, _) = self._kept.popitem(last=False)
                 self._bytes -= gone
-            self._kept[key] = (stamps, size, read)
+            self._kept[key] = (stamp, size, read)
             self._bytes += size
 
 
@@ -756,16 +737,14 @@ class State:
         return sorted(tops)
 
     def _of_project(self, name: str, kept: Kept) -> Lines:
-        """The record of Lines of a name for this project, and the one of
-        every project an earlier version kept."""
+        """The record of Lines of a name for this project."""
         directory = os.path.join(self.top, RECORDS, project_slug(self.project))
-        return Lines(os.path.join(directory, name), kept, os.path.join(self.top, name))
+        return Lines(os.path.join(directory, name), kept)
 
     def aged_records(self) -> list[Lines]:
         """The records of Lines whose lines go by their age too (see
         Kept.aged), of every project: those of each directory of RECORDS,
-        a project's, and the one of all of them. Not what an earlier
-        version kept, which is never written."""
+        a project's, and the one of all of them."""
         named = (
             (DOOR_USE_FILE, DOOR_USES),
             (CHANGES_FILE, CHANGES),
@@ -830,13 +809,6 @@ class State:
         return Document(
             os.path.join(directory, "destinations.json"), DESTINATIONS_BYTES
         )
-
-    @property
-    @seen(Seen.READ)
-    def destinations_earlier(self) -> str:
-        # Where an earlier version kept them for every project, read for
-        # the project's until it has a Document of its own
-        return os.path.join(self.top, "destinations.json")
 
     @property
     @seen(Seen.IN_SIGHT)

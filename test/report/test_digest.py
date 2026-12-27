@@ -128,21 +128,6 @@ class DigestTest(LauncherTest):
         assert list(json.loads(record.read_text())) == ["tcp known.test 443"]
         assert digest.known_destinations(other) == {"tcp other.test 443"}
 
-    def test_what_an_earlier_version_kept_is_read_until_the_project_has_its_own(
-        self,
-    ):
-        earlier = Path(self.host.state.destinations_earlier)
-        earlier.parent.mkdir(parents=True, exist_ok=True)
-        noted = {"tcp known.test 443": 1, "tcp old.test 443": 2}
-        earlier.write_text(json.dumps({str(self.project): noted, "/other": {}}))
-        assert digest.known_destinations(self.host) == set(noted)
-        assert digest.newly_reached(self.host, ["tcp known.test 443"]) == []
-        new = digest.newly_reached(self.host, ["tcp new.test 443"])
-        assert new == ["tcp new.test 443"]
-        assert digest.known_destinations(self.host) == {*noted, *new}
-        # Never written
-        assert json.loads(earlier.read_text())["/other"] == {}
-
     def test_a_record_that_cannot_be_read_is_set_aside_and_said(self):
         record = Path(self.host.state.destinations.path)
         record.parent.mkdir(parents=True)

@@ -38,7 +38,7 @@ from pathlib import Path
 from ..budget import Budget, Spent
 from ..errors import Fatal
 from ..events import Event, Kind, flat
-from ..files import NotRead, Unopened, json_object, read_plain
+from ..files import Unopened
 from ..notice import warn
 from ..paths import is_within
 from ..projects import (
@@ -67,7 +67,7 @@ from ..recording.transcripts.copies import (
     unread_why,
 )
 from ..settings import Host
-from ..state import DESTINATIONS_BYTES, Unread
+from ..state import Unread
 from .brief import shortened
 from .records.net_events import (
     capture_incomplete,
@@ -248,26 +248,6 @@ def _add_reached(found: dict[str, Reach], there: dict[str, Reach]) -> None:
             had.sent += reach.sent
 
 
-def _noted_earlier(host: Host) -> dict | None:
-    """What an earlier version noted of the destinations of the project,
-    in the record of every project it kept, none when it noted nothing of
-    them or that cannot be read: read until the project has a record of
-    its own, see newly_reached, never written."""
-    content = read_plain(host.state.destinations_earlier, 16 * DESTINATIONS_BYTES)
-    projects = None if isinstance(content, NotRead) else json_object(content)
-    recorded = (projects or {}).get(host.project_dir)
-    return recorded if isinstance(recorded, dict) else None
-
-
-def _noted(host: Host) -> dict | Unread | None:
-    """The destinations the sessions of the project were noted to reach
-    up to now, by destination_key and when they were last reached. None
-    for a project no session of which was noted yet, whose destinations
-    are all new, and why not for a record that cannot be read."""
-    recorded = host.state.destinations.read()
-    return _noted_earlier(host) if recorded is None else recorded
-
-
 def known_destinations(host: Host) -> frozenset[str] | None:
     """The destinations the sessions of the project were noted to reach
     up to now, each as destination_key has it. None for a project no
@@ -275,7 +255,7 @@ def known_destinations(host: Host) -> frozenset[str] | None:
     when the record cannot be read: nothing is then said to be new, and
     the digest of the session that ends next says why, see
     newly_reached."""
-    recorded = _noted(host)
+    recorded = host.state.destinations.read()
     return (
         None
         if recorded is None or isinstance(recorded, Unread)
@@ -439,7 +419,7 @@ def newly_reached(host: Host, found: Collection[str]) -> list[str]:
     written over: this session is then the first."""
     record = host.state.destinations
     with record.locked():
-        recorded = _noted(host)
+        recorded = record.read()
         if isinstance(recorded, Unread):
             aside = record.set_aside()
             warn(
