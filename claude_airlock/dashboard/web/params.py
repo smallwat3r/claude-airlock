@@ -209,6 +209,7 @@ class CommandsAsked(PageAsked):
             not_programs=names(self.not_program),
             trees=numbers_of(self.tree, PLACE, NO_PLACE),
             not_trees=numbers_of(self.not_tree, PLACE, NO_PLACE),
+            texts=searched(self.q),
             sort=self.sort,
             descending=self.descending,
         )

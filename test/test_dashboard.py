@@ -50,7 +50,7 @@ from claude_airlock.dashboard.data.reach import Reach, summed
 from claude_airlock.dashboard.trace import traces, views
 from claude_airlock.dashboard.trace.sections import commands
 from claude_airlock.dashboard.trace.traces import Destination, shown_of
-from claude_airlock.dashboard.web.params import EventsAsked
+from claude_airlock.dashboard.web.params import CommandsAsked, EventsAsked
 from claude_airlock.docker import Answer as Docker
 from claude_airlock.events import Event, Kind, Who, Wrong
 from claude_airlock.launcher import Launcher
@@ -1700,6 +1700,10 @@ class ApiTest(LauncherTest):
         remote = commands.CommandQuery(frozenset({"remote"}))
         said = self.dashboard.commands(self.slug, self.CONVERSATION, remote)
         assert [one["git"]["reaches"] for one in said["commands"]] == [True]
+        # What the page's search box asks, every word of it in one command
+        words = CommandsAsked(q=["PUSH", "git"]).query()
+        said = self.dashboard.commands(self.slug, self.CONVERSATION, words)
+        assert [one["argv"] for one in said["commands"]] == [["git", "push", "-f"]]
         latest = commands.CommandQuery(descending=True)
         said = self.dashboard.commands(self.slug, self.CONVERSATION, latest, 1, 1)
         assert [one["pid"] for one in said["commands"]] == [11]
@@ -1714,6 +1718,26 @@ class ApiTest(LauncherTest):
             "flagged": 1,
             "failed": 0,
         }
+
+    def test_everything_a_page_can_ask_of_the_commands_is_in_the_query(self):
+        given = {
+            "is": ["git"],
+            "not_is": ["git"],
+            "program": ["git"],
+            "not_program": ["git"],
+            "tree": ["1"],
+            "not_tree": ["1"],
+            "q": ["push"],
+            "sort": "sent",
+            "order": "desc",
+        }
+        every = {
+            field.alias or name for name, field in CommandsAsked.model_fields.items()
+        }
+        assert given.keys() == every - {"offset", "limit"}
+        for name, value in given.items():
+            asked = CommandsAsked.model_validate({name: value})
+            assert asked.query() != commands.CommandQuery(), name
 
     def test_the_runs_a_query_takes_a_page_at_a_time(self):
         self.write_session(self.host, "claude-other")
