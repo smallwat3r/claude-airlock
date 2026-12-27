@@ -161,9 +161,8 @@ jobs:
         with:
           python-version: "3.13"
       # Base and tail plus one small feature, the full set takes too long.
-      # What it said last is an annotation of the job when it fails, which
-      # the public API shows. Named, this shell fails with make, not with
-      # tee.
+      # Why it failed, as it said it, is an annotation of the job, which the
+      # public API shows. Named, this shell fails with make, not with tee.
       - run: make rebuild 2>&1 | tee "$RUNNER_TEMP/said.log"
         shell: bash
         env:

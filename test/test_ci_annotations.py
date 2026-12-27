@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 from ci_annotations import MOST_NAMED, commands_of, summary_of
-from ci_commands import MOST_LINES
+from ci_commands import MOST_LINES, MOST_OF_A_LINE, MOST_SAID, said_of
 
 HERE = Path(__file__).resolve().parent
 
@@ -153,7 +153,7 @@ def test_no_more_are_named_than_github_shows(tmp_path: Path):
 
 
 def test_the_last_lines_of_a_step_that_failed_are_one_error(tmp_path: Path):
-    def said_of(log: Path) -> str:
+    def command_of(log: Path) -> str:
         script = [sys.executable, str(HERE / "ci_commands.py"), "make rebuild"]
         run = subprocess.run(
             [*script, str(log)], capture_output=True, text=True, check=True
@@ -165,7 +165,7 @@ def test_the_last_lines_of_a_step_that_failed_are_one_error(tmp_path: Path):
     failed = "\x1b[31mERROR: 100% of it\x1b[0m"
     log.write_text("\n".join([*steps, "", failed, "make: *** Error 1\r", ""]))
     kept = "%0A".join(steps[2:])
-    assert said_of(log) == (
+    assert command_of(log) == (
         f"::error title=make rebuild::{kept}"
         "%0AERROR: 100%25 of it%0Amake: *** Error 1\n"
     )
@@ -173,4 +173,74 @@ def test_the_last_lines_of_a_step_that_failed_are_one_error(tmp_path: Path):
     for nothing in (tmp_path / "none.log", tmp_path / "empty.log"):
         if nothing.name == "empty.log":
             nothing.touch()
-        assert said_of(nothing) == "::error title=make rebuild::it said nothing\n"
+        assert command_of(nothing) == "::error title=make rebuild::it said nothing\n"
+
+
+def test_a_check_of_the_smoke_test_that_failed_early_is_said(tmp_path: Path):
+    log = tmp_path / "said.log"
+    after = [f"ok   check {number}" for number in range(MOST_LINES * 2)]
+    last = [*after, "", "Some checks failed.", "make: *** [Makefile:133] Error 1"]
+    lines = [
+        "Preflight",
+        "ok   docker daemon is reachable",
+        "FAIL the session starts",
+        "     curl: (22) 404",
+        "     gave up",
+        "ok   next",
+        "FAIL session exited with an error, see below",
+        "claude-airlock: no such image",
+        *last,
+    ]
+    log.write_text("\n".join(lines))
+    said = [line for line in last if line][-MOST_LINES:]
+    assert said_of(log).split("\n") == [
+        *lines[2:5],
+        "...",
+        *lines[6:8],
+        "...",
+        *said,
+    ]
+
+
+def test_why_a_step_of_an_image_failed_is_said_whatever_its_length(tmp_path: Path):
+    # Docker prints the lines of the Dockerfile the step is after what the
+    # step said: more of them than are said of the end of a log
+    log = tmp_path / "said.log"
+    source = [f" {number:3} | >>> RUN line {number}" for number in range(40)]
+    command = "RUN set -eu; " + "x" * 2000
+    step = [f" > [stage-0  7/20] {command}:", "12.9 404 Not Found"]
+    ended = f"ERROR: failed to solve: {command}: exit code: 22"
+    lines = [
+        *(f"#11 {number}.0 fetched" for number in range(100)),
+        "#12 ERROR: exit code: 22",
+        "------",
+        *step,
+        "------",
+        "base.Dockerfile:12",
+        "--------------------",
+        *source,
+        "--------------------",
+        ended,
+    ]
+    log.write_text("\n".join(lines))
+    said = said_of(log).split("\n")
+    assert said[0] == "#12 ERROR: exit code: 22"
+    assert said[2].startswith(" > [stage-0  7/20] RUN set -eu; ")
+    assert said[3] == step[1]
+    # A long line without its middle
+    assert said[-1].startswith("ERROR: failed to solve: RUN set -eu; ")
+    assert said[-1].endswith("xxx: exit code: 22")
+    assert max(map(len, said)) == MOST_OF_A_LINE
+
+
+def test_no_more_is_said_than_github_keeps(tmp_path: Path):
+    log = tmp_path / "said.log"
+    why = "FAIL the first of them"
+    log.write_text("\n".join([why, *(f"{n} " + "x" * 400 for n in range(30)), "end"]))
+    said = said_of(log)
+    assert len(said) <= MOST_SAID
+    # Neither end of it is what goes
+    assert (said.split("\n")[0], said.split("\n")[-1]) == (why, "end")
+    log.write_text("\n".join(f"FAIL {n} " + "x" * 400 for n in range(30)))
+    assert len(said_of(log)) <= MOST_SAID
+    assert said_of(log).startswith("FAIL 0 ")
