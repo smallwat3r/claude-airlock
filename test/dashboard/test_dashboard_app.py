@@ -17,7 +17,8 @@ from typing import cast
 
 import pytest
 import uvicorn
-from dashboard_harness import GIVEN, SECURED, AppTest
+from dashboard_harness import GIVEN, SECURED, TERMINAL_KEY, AppTest
+from fastapi import FastAPI
 from harness import LauncherTest, wait_until
 from uvicorn.protocols.http.flow_control import FlowControl
 
@@ -34,7 +35,7 @@ from claude_airlock.dashboard.access import (
 from claude_airlock.dashboard.data.live import MOST_SUBSCRIBERS
 from claude_airlock.dashboard.host import sidecar
 from claude_airlock.dashboard.web import connections, guard
-from claude_airlock.dashboard.web.routes import pages, stream
+from claude_airlock.dashboard.web.routes import api_router, pages, stream
 from claude_airlock.files import private_dir
 
 
@@ -179,9 +180,70 @@ class ElsewhereTest(AppTest):
         assert entered.headers["Location"] == "/"
         assert "Secure" not in entered.headers["Set-Cookie"]
 
+    @pytest.mark.parametrize("path", ["/", "/terminal", "/api/v1/meta", "/?code="])
+    def test_nobody_is_let_in_from_the_internet(self, path: str):
+        # As tailscale funnel would, whatever key is given
+        code = made_code(str(self.codes))
+        path += code if path.endswith("=") else ""
+        funnelled = {"Tailscale-Funnel-Request": "?1"}
+        token = {"Authorization": f"Bearer {GIVEN}"}
+        answer = self.ask(path, host=self.NAME, headers={**token, **funnelled})
+        assert answer.status == 403
+        assert b"not for the internet" in answer.body
+        assert "Set-Cookie" not in answer.headers
+        # The code is not spent by it
+        assert self.ask(f"/?code={code}", host=self.NAME).headers["Location"] == "/"
+
     def test_any_other_name_is_refused_all_the_same(self):
         for name in ("evil.example", f"other.{self.NAME}", "tailnet.ts.net"):
             assert self.with_token("/api/v1/meta", host=name).status == 421
+
+
+class EveryRouteTest(AppTest):
+    """Each route of the API there is, those added later too, asked by
+    whoever has not the key it takes."""
+
+    NAME = ElsewhereTest.NAME
+    TOLD = (f"--url=https://{NAME}", "--terminal", "--start")
+    # Those that take the key to the terminals besides the token
+    TYPING = ("/api/v1/terminals/", "/api/v1/sessions")
+
+    @staticmethod
+    def routes() -> list[tuple[str, str]]:
+        """The method and the path of each."""
+        app = FastAPI()
+        app.include_router(api_router())
+        return [
+            (method.upper(), re.sub(r"{[^}]+}", "1", path))
+            for path, methods in app.openapi()["paths"].items()
+            for method in methods
+        ]
+
+    def answers(self, method: str, path: str, cookie: str) -> set[int]:
+        """What one answers to a cookie, under each name there is."""
+        headers = {"Cookie": cookie}
+        hosts = (self.NAME, f"127.0.0.1:{self.port}")
+        asked = (
+            self.ask(path, method=method, host=host, headers=headers) for host in hosts
+        )
+        return {answer.status for answer in asked}
+
+    def test_none_answers_without_the_token(self):
+        wrong = f"airlock_dashboard_{self.port}={'C' * 43}"
+        for cookie in ("", wrong, f"__Host-airlock_terminal={TERMINAL_KEY}"):
+            for method, path in self.routes():
+                assert self.answers(method, path, cookie) == {401}, path
+
+    def test_none_that_types_or_starts_answers_to_the_token_alone(self):
+        token = f"airlock_dashboard_{self.port}={GIVEN}"
+        typing = [one for one in self.routes() if one[1].startswith(self.TYPING)]
+        assert {method for method, _ in typing} == {"GET", "POST"}
+        # What changes something is one of them, whatever it is
+        assert not [
+            one for one in self.routes() if one[0] != "GET" and one not in typing
+        ]
+        for method, path in typing:
+            assert self.answers(method, path, token) == {403}, path
 
 
 class TokenTest(AppTest):

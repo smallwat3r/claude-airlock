@@ -67,9 +67,10 @@ the dashboard over HTTPS:
    ```
 
 Set `CLAUDE_AIRLOCK_DASHBOARD=always` too if you want to look at it when
-no session runs. Do not use `tailscale funnel`, which would put it on the
-internet. Any other proxy that serves the dashboard under a name of its
-own works the same way.
+no session runs. Do not use `tailscale funnel`, which is for the internet:
+the dashboard refuses what comes that way. Any other proxy that serves the
+dashboard under a name of its own works too, but then it is the proxy that
+decides who can reach it, so keep it off the internet.
 
 Without Tailscale, forward the port over SSH and open the address
 `--dashboard` prints:
@@ -529,6 +530,12 @@ A query is words, which must all match, and keys with values:
   setting is only read from the config file, as a session could write a
   `.env` that sets it. If a fresh address says locked, someone used its
   code first: run `claude-airlock --dashboard --new-key`.
+- **Who can reach it.** Its port is open on 127.0.0.1 only, so nothing on
+  your network gets to it, and with `tailscale serve` only the devices of
+  your tailnet do. Being on the tailnet is not enough: a device sees
+  a locked page until you sign it in with an address of `--dashboard`. It
+  then stays signed in for 30 days, and `--new-key` signs every device out
+  at once.
 - **Where the cookie goes.** Browsers send a cookie to a host whatever
   the port, so anything else answering on 127.0.0.1 gets it too: a
   development server of your project, or whatever takes the dashboard's

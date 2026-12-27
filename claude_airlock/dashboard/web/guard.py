@@ -41,6 +41,14 @@ OTHER_NAME = (
     "this dashboard answers on localhost, and at the address"
     f" {variable('dashboard_url')} gives"
 )
+# The header tailscale puts on a request that came from the internet, over
+# tailscale funnel. No request can leave it out or make it up: tailscale
+# drops those of its own names that a request arrives with
+FROM_INTERNET = b"tailscale-funnel-request"
+NOT_FOR_INTERNET = (
+    "this dashboard is not for the internet: serve it to your tailnet alone,"
+    " with tailscale serve and not tailscale funnel"
+)
 
 
 def _methods(path: str) -> tuple[str, ...]:
@@ -54,9 +62,10 @@ def _methods(path: str) -> tuple[str, ...]:
 
 class Guard:
     """One request made to a name the dashboard does not answer to is
-    refused (421), as DNS rebinding makes them, one of a method that is
-    not GET too (405), but for what types into a terminal or starts a
-    session (POST), and the headers of every answer are set."""
+    refused (421), as DNS rebinding makes them, one that came from the
+    internet too (403), and one of a method that is not GET (405), but for
+    what types into a terminal or starts a session (POST), and the headers
+    of every answer are set."""
 
     def __init__(self, app: ASGIApp, access: Access) -> None:
         self.app = app
@@ -74,6 +83,9 @@ class Guard:
         named = hosts[0].decode("latin-1") if len(hosts) == 1 else None
         if not self.access.allowed_host(named):
             await _plain(send, headers, 421, OTHER_NAME)
+            return
+        if any(name == FROM_INTERNET for name, _ in scope["headers"]):
+            await _plain(send, headers, 403, NOT_FOR_INTERNET)
             return
         methods = _methods(path)
         if scope["method"] not in methods:
