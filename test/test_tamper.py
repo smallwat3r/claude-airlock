@@ -27,7 +27,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from harness import LAUNCHER, ROOT, LauncherTest
+from harness import LAUNCHER, ROOT, LauncherTest, closed_to_its_owner
 
 from claude_airlock import cli, files, launcher, projects, settings
 from claude_airlock.budget import Budget, Spent
@@ -1555,7 +1555,7 @@ class TamperingTest(LauncherTest):
             assert watched.project_names(claude) is None
             assert tampered.planted_projects([], (), claude) is None
 
-    @pytest.mark.skipif(os.getuid() == 0, reason="no directory is closed to root")
+    @closed_to_its_owner
     def test_projects_that_cannot_be_listed_are_said(self):
         # A session can make them so: that is not that there are none
         claude = str(self.home / ".claude")

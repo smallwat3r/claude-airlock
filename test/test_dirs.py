@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from harness import CHOSEN, FOLDS_CASE, LauncherTest, Result
+from harness import CHOSEN, FOLDS_CASE, LauncherTest, Result, closed_to_its_owner
 
 from claude_airlock import cli, notice, settings
 from claude_airlock.action import Action
@@ -32,10 +32,6 @@ from claude_airlock.sandbox.runtime import DOCKERS_OWN
 # The bound of the files to hide, by its name for a patch: hidden is what
 # the checks here call what a launch hides
 MOST_HIDDEN = "claude_airlock.sandbox.mounts.hidden.MOST_HIDDEN"
-# Root lists and enters a directory whatever its mode says
-closed_to_its_owner = pytest.mark.skipif(
-    os.getuid() == 0, reason="no directory is closed to root"
-)
 
 
 def planned_settings(env: dict[str, str] | None = None) -> settings.Settings:

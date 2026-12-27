@@ -9,7 +9,7 @@ import re
 from unittest import mock
 
 import pytest
-from harness import LauncherTest
+from harness import LauncherTest, closed_to_its_owner
 
 from claude_airlock.errors import Fatal
 from claude_airlock.sandbox.mounts import remembered
@@ -226,7 +226,7 @@ class RememberedTest(LauncherTest):
             WrittenDir(str(self.home / "ref"), str(self.home / "ref")),
         )
 
-    @pytest.mark.skipif(os.getuid() == 0, reason="no directory is closed to root")
+    @closed_to_its_owner
     def test_a_file_in_a_directory_closed_to_the_launcher_is_not_forgotten(self):
         # A session can close it at a launch, for the file to be readable
         # once it is opened again, with nothing to say it holds secrets

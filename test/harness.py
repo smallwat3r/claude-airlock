@@ -254,6 +254,10 @@ reads_proc = pytest.mark.skipif(sys.platform != "linux", reason="reads /proc")
 mounts_host_sockets = pytest.mark.skipif(
     sys.platform == "darwin", reason="no socket of the host mounts there"
 )
+# Root lists and enters a directory whatever its mode says
+closed_to_its_owner = pytest.mark.skipif(
+    os.getuid() == 0, reason="no directory is closed to root"
+)
 # gVisor runs on Linux only, and its sink connects to a Unix socket of
 # SOCK_SEQPACKET, which macOS does not have
 gvisor_socket = pytest.mark.skipif(

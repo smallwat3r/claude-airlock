@@ -28,7 +28,15 @@ from typing import NamedTuple
 from unittest import mock
 
 import pytest
-from harness import CHOSEN, ROOT, LauncherTest, made_for, mounted_copy, networks_env
+from harness import (
+    CHOSEN,
+    ROOT,
+    LauncherTest,
+    closed_to_its_owner,
+    made_for,
+    mounted_copy,
+    networks_env,
+)
 
 from claude_airlock import docker, errors, files, launcher, paths, settings
 from claude_airlock.budget import Budget
@@ -48,9 +56,6 @@ from claude_airlock.sandbox.net import (
 # those of macOS do not (see FOLDS_CASE of harness.py)
 tells_case_apart = pytest.mark.skipif(
     sys.platform == "darwin", reason="the temporary directories fold case"
-)
-closed_to_its_owner = pytest.mark.skipif(
-    os.getuid() == 0, reason="no directory is closed to root"
 )
 
 
@@ -1497,7 +1502,7 @@ class HomeTest(LauncherTest):
         under = f":{self.CLAUDE}/plugins/"
         assert not [flag for flag in result.flags if under in flag]
 
-    @pytest.mark.skipif(os.getuid() == 0, reason="no directory is closed to root")
+    @closed_to_its_owner
     def test_a_part_through_a_directory_closed_to_the_launcher_is_not_mounted(self):
         # The session pointed what is in the repository at a key, at the
         # home, and closed the repository: the launcher could not see the

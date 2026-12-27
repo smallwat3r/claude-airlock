@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from harness import LauncherTest
+from harness import LauncherTest, closed_to_its_owner
 
 from claude_airlock import projects
 from claude_airlock.errors import Fatal
@@ -146,7 +146,7 @@ class HistoryTest(LauncherTest):
         ):
             history._other_projects(self.host)
 
-    @pytest.mark.skipif(os.getuid() == 0, reason="no directory is closed to root")
+    @closed_to_its_owner
     def test_projects_that_cannot_be_listed_end_the_launch(self):
         # A session can take the right to list them away, for the next one
         # to start with none of them covered, and give it back then
@@ -161,7 +161,7 @@ class HistoryTest(LauncherTest):
         self.projects.chmod(0o700)
         assert self.covered(self.launch().flags)
 
-    @pytest.mark.skipif(os.getuid() == 0, reason="no directory is closed to root")
+    @closed_to_its_owner
     def test_the_projects_own_transcripts_closed_end_the_launch(self):
         # A session can take away the rights to the project's own
         # transcripts, for the next session to keep none: covered as a
