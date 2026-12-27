@@ -203,6 +203,10 @@ def test_a_check_of_the_smoke_test_that_failed_early_is_said(tmp_path: Path):
         "...",
         *said,
     ]
+    # Of more than are said, the last, which a program ends on
+    notes = [f"claude-airlock: note {number}" for number in range(12)]
+    log.write_text("\n".join([lines[6], *notes, "docker: no space left", *after]))
+    assert "docker: no space left" in said_of(log)
     # What failed ahead of why, where there is no room for all of it
     many = [line for n in range(38) for line in (f"FAIL {n}", *["x" * 400] * 5)]
     log.write_text("\n".join(many))
@@ -220,6 +224,8 @@ def test_why_a_step_of_an_image_failed_is_said_whatever_its_length(tmp_path: Pat
     lines = [
         *(f"#11 {number}.0 fetched" for number in range(100)),
         "#12 ERROR: exit code: 22",
+        # What another step said meanwhile, as long as all that is kept
+        *(f"#13 {number}.0 " + "p" * 400 for number in range(12)),
         "------",
         *step,
         "------",
@@ -232,8 +238,8 @@ def test_why_a_step_of_an_image_failed_is_said_whatever_its_length(tmp_path: Pat
     log.write_text("\n".join(lines))
     said = said_of(log).split("\n")
     assert said[0] == "#12 ERROR: exit code: 22"
-    assert said[2].startswith(" > [stage-0  7/20] RUN set -eu; ")
-    assert said[3] == step[1]
+    at = said.index(step[1])
+    assert said[at - 1].startswith(" > [stage-0  7/20] RUN set -eu; ")
     # A long line without its middle
     assert said[-1].startswith("ERROR: failed to solve: RUN set -eu; ")
     assert said[-1].endswith("xxx: exit code: 22")

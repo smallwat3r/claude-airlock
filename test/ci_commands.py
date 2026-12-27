@@ -22,9 +22,10 @@ MOST_LINES = 20
 MOST_OF_A_LINE = 300
 MOST_SAID = 4000
 # How a line starts that says something failed, a check of make smoke or a
-# step of an image. As many as these after it can say why, up to the next
-# check that passed: what the check wrote, or the launcher and docker as a
-# session ended (see check and session of smoke/run.sh).
+# step of an image. The lines after it, up to the next check that passed,
+# can say why: what the check wrote, or the launcher and docker as a
+# session ended (see check and session of smoke/run.sh). No more than so
+# many of them, the last, as a program ends on why it does.
 _FAILED = re.compile(r"(?:#\d+ )?(?:FAIL|ERROR)\b")
 _PASSED = "ok "
 MOST_WHY = 10
@@ -52,27 +53,28 @@ def as_property(text: str) -> str:
 
 
 def of_the_failure(lines: Sequence[str]) -> list[int]:
-    """Which lines of a log say what failed, then which say why, see
-    _FAILED and _STEP."""
-    failed, why = [], []
-    in_step = False
-    after = 0
+    """Which lines of a log say what failed, then those of the step of an
+    image that did, then which others can say why, see _FAILED and
+    _STEP."""
+    failed: list[int] = []
+    step: list[int] = []
+    # Of each that failed, the lines after it
+    after: list[list[int]] = []
+    # Where a line goes that is neither
+    into: list[int] | None = None
     for number, line in enumerate(lines):
-        if line.startswith(_STEP):
-            in_step = True
-        elif line == _RULE:
-            in_step = False
         if _FAILED.match(line):
             failed.append(number)
-            after = MOST_WHY
-        elif in_step:
-            why.append(number)
-        elif after and line != _RULE and not line.startswith(_PASSED):
-            why.append(number)
-            after -= 1
+            after.append([])
+            into = after[-1]
+        elif line == _RULE or line.startswith(_PASSED):
+            into = None
         else:
-            after = 0
-    return failed + why
+            if line.startswith(_STEP):
+                into = step
+            if into is not None:
+                into.append(number)
+    return [*failed, *step, *(n for why in after for n in why[-MOST_WHY:])]
 
 
 def _short(line: str) -> str:
