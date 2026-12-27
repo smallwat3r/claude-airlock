@@ -96,6 +96,11 @@ and the HTTPS address set up above.
    from `claude-airlock --dashboard`.
 3. Press `terminal`, on the session's page or in the overview.
 
+It works from the host's own browser too, at the same HTTPS address:
+`terminal` and `new session` on `airlock.localhost` take you there. Sign
+that browser in once, with the address `claude-airlock --dashboard --url`
+prints.
+
 Write in the box at the bottom: Enter sends, Shift-Enter starts a new
 line. While the box is empty, Enter, Escape, `ctrl-c` and the arrows go
 to the session, to answer a question or interrupt Claude. The buttons
@@ -353,8 +358,9 @@ The other tabs:
   what Claude is working on alone, and **to a subagent** has the work
   done by one. Without a running session they go to a new one, or you
   can copy them. You see the prompt in the terminal page's box first,
-  to edit and send yourself. Comments stay in your browser until you
-  remove them.
+  to edit and send yourself. On `airlock.localhost` they are copied, for
+  you to paste in the terminal it links to. Comments stay in your
+  browser until you remove them.
 
 - **net**: every place the session connected to, with its traffic each
   way, failures in red and hosts no session reached before marked new,
@@ -530,11 +536,12 @@ A query is words, which must all match, and keys with values:
   and make a new key if something you do not trust answered there.
 - **Typing into a session**, when you turn it on, takes a second key.
   Only a browser signed in at the HTTPS address gets it, never one on
-  127.0.0.1. Whoever has it can do what you can in a session's terminal:
-  prompt Claude, run commands in the sandbox, allow a host. They cannot
-  run anything on the host. Anything else served under the same tailnet
-  name gets the key too, whatever its port, so do not serve what you do
-  not trust there. `--new-key` replaces both keys.
+  127.0.0.1, as other servers on your machine could read it there.
+  Whoever has it can do what you can in a session's terminal: prompt
+  Claude, run commands in the sandbox, allow a host. They cannot run
+  anything on the host. Anything else served under the same tailnet name
+  gets the key too, whatever its port, so do not serve what you do not
+  trust there. `--new-key` replaces both keys.
 - **Starting a session**, when you turn it on, takes that second key too.
   Whoever has it can then open any project a session already ran in. The
   browser only says which project: `--dashboard` on the host looks it up

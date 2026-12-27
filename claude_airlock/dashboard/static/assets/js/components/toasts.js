@@ -61,13 +61,15 @@ export function toast(
 
 /**
  * Copy a text, then say for a moment whether it was, as done says where
- * it was. Whether it was.
+ * it was, and how that is shown. Whether it was.
  * @param {string} text
  * @param {string} [done]
+ * @param {Shown} [how]
  */
-export async function copySaying(text, done = "copied") {
+export async function copySaying(text, done = "copied", how = {}) {
   const copied = await copyText(text);
-  toast(copied ? done : "the browser did not allow copying", copied ? "good" : "warning");
+  if (copied) toast(done, "good", how);
+  else toast("the browser did not allow copying", "warning");
   return copied;
 }
 

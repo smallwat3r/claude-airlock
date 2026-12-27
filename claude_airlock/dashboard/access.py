@@ -30,7 +30,7 @@ so this key is only given to a browser that comes in at the address from
 elsewhere, over HTTPS, and asked for there alone. What it types has to
 come from a page of that very address too (see from_own_page): to the
 browser every port of a name is the same site, which SameSite lets
-through.
+through. On the loopback, the page of a terminal leads to that address.
 
 The name a request is made to is checked too: a site whose name the
 attacker has resolve to 127.0.0.1 (DNS rebinding) is then the
@@ -315,6 +315,12 @@ class Access:
     @property
     def cookie_name(self) -> str:
         return f"{COOKIE_PREFIX}{self.port}"
+
+    @property
+    def terminals_at(self) -> str:
+        """The address the sessions are typed into from, that from
+        elsewhere alone, empty where their terminals are not shown."""
+        return self.url if self.terminal_key else ""
 
     def matches(self, given: str | None) -> bool:
         """Whether a token is the dashboard's, see _same."""

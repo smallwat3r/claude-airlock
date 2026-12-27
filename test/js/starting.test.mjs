@@ -14,6 +14,8 @@ import * as store from "/assets/js/store.js";
 import { startedWork } from "/assets/js/terminal/page.js";
 
 const PROJECT = { slug: "my-proj-1a2b3c4d", name: "my proj" };
+const HERE = "http://airlock.localhost:29480";
+const THERE = "https://machine.tailnet.ts.net";
 const globals = { fetch: globalThis.fetch, location: globalThis.location };
 /** @type {{ address: string, sent: RequestInit }[]} */
 let asked;
@@ -28,9 +30,9 @@ const answers = (answer) => {
   };
 };
 
-/** @param {string} starts */
-const told = (starts) => {
-  store.runs.value = /** @type {any} */ ({ host: { starts }, runs: [] });
+/** @param {string} starts @param {string} [terminals_at] */
+const told = (starts, terminals_at = "") => {
+  store.runs.value = /** @type {any} */ ({ host: { starts, terminals_at }, runs: [] });
 };
 
 const page = () => /** @type {any} */ (document.createElement("div"));
@@ -38,9 +40,10 @@ const page = () => /** @type {any} */ (document.createElement("div"));
 beforeEach(() => {
   asked = [];
   went = [];
+  told("up");
   Object.defineProperty(globalThis, "location", {
     configurable: true,
-    value: { hash: "", assign: (/** @type {string} */ to) => went.push(to) },
+    value: { hash: "", origin: HERE, assign: (/** @type {string} */ to) => went.push(to) },
   });
 });
 
@@ -87,6 +90,17 @@ test("why one is not started is said, and another can be asked for", async () =>
   await until(() => root.textContent.includes("not started: refusing to run in /x"), "why");
   await startSession(PROJECT);
   assert.equal(asked.length, 2);
+});
+
+test("on the loopback the project is opened at the address that starts sessions, and none is", async () => {
+  told("up", THERE);
+  assert.equal(await startSession(PROJECT), false);
+  assert.deepEqual(asked, []);
+  assert.deepEqual(went, [`${THERE}/#/projects/my-proj-1a2b3c4d`]);
+  // At that address itself it is started
+  told("up", HERE);
+  answers(() => new Response('{"launcher": 1}', { status: 201 }));
+  assert.equal(await startSession(PROJECT), true);
 });
 
 test("one is started at a time", async () => {

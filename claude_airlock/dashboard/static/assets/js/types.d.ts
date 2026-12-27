@@ -58,13 +58,16 @@ export interface Host {
   egress_proxy: string;
   state_dir: string;
   version: string;
-  /**
-   * Whether a session can be started from here: off where the user has not
-   * turned that on, down where no --dashboard runs on the host to do it.
-   */
   /** Whether the dashboard is given the code of the projects */
   code: boolean;
+  /**
+   * Whether a session can be started from the dashboard: off where the user
+   * has not turned that on, down where no --dashboard runs on the host to
+   * do it.
+   */
   starts: "off" | "down" | "up";
+  /** The address sessions are typed into and started from, empty where none are. */
+  terminals_at: string;
 }
 
 /** What the runs of the last day come to, of those whose figures were made. */

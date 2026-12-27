@@ -441,6 +441,26 @@ class PageTest(TerminalsTest):
         }.items():
             assert answer.headers.get_all(name) == [value], name
 
+    def test_on_the_loopback_it_is_that_of_the_address(self):
+        # The browser takes what is after the # along by itself
+        cookie = {"Cookie": f"airlock_dashboard_{self.port}={GIVEN}"}
+        for host in ("127.0.0.1", f"airlock.localhost:{self.port}"):
+            answer = self.ask("/terminal", host=host, headers=cookie)
+            assert answer.status == 303
+            assert answer.headers["Location"] == f"https://{NAME}/terminal"
+        assert self.ask("/terminal", host=NAME, headers=cookie).status == 200
+
+    def test_the_address_is_told_to_a_browser_with_the_token_alone(self):
+        for headers in ({}, {"Cookie": f"airlock_dashboard_{self.port}=wrong"}):
+            answer = self.ask("/terminal", host="127.0.0.1", headers=headers)
+            assert answer.status == 200
+            assert NAME.encode() not in answer.body
+            assert NAME not in str(answer.headers)
+
+    def test_the_pages_are_told_the_address(self):
+        overview = self.with_token("/api/v1/overview").json()
+        assert overview["host"]["terminals_at"] == f"https://{NAME}"
+
     def test_no_other_page_does(self):
         for path in ("/", "/terminal.html", "/terminal/", "/assets/terminal.css"):
             policy = self.ask(path, host=NAME).headers["Content-Security-Policy"]
@@ -472,6 +492,12 @@ class OffTest(AppTest):
         assert answer.status == 403
         assert "CLAUDE_AIRLOCK_DASHBOARD_TERMINAL=1" in answer.json()["error"]
         assert launcher.pages.empty()
+
+    def test_no_page_leads_to_the_address(self):
+        cookie = {"Cookie": f"airlock_dashboard_{self.port}={GIVEN}"}
+        assert self.ask("/terminal", headers=cookie).status == 200
+        overview = self.with_token("/api/v1/overview").json()
+        assert overview["host"]["terminals_at"] == ""
 
 
 class RunTest(LauncherTest):

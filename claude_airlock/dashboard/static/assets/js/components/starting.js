@@ -1,7 +1,9 @@
 // A session started from a page, in a project of the machine: --dashboard
 // starts it on the host, and the browser goes on to its terminal (see
 // terminal/page.js). By the key that types into the sessions: the
-// dashboard refuses a browser without it, and says what to do.
+// dashboard refuses a browser without it, and says what to do. On the
+// loopback, where no browser has it, the project is opened at the address
+// that gives it, for the session to be started there.
 
 import { h } from "preact";
 import { useId } from "preact/hooks";
@@ -21,6 +23,8 @@ const asking = signal(false);
 
 /**
  * Start a session in a project and go to its terminal, or say why not.
+ * From the loopback, go to the project where one can be: the address
+ * starts none by itself, or any site could lead there to start one.
  * draft: what is to be in the box it is written to from. Whether it was
  * started.
  * @param {{ slug: string, name: string }} project
@@ -28,6 +32,11 @@ const asking = signal(false);
  */
 export async function startSession({ slug, name }, draft = "") {
   if (asking.value) return false;
+  const there = store.elsewhere();
+  if (there) {
+    location.assign(`${there}/${link.project(slug)}`);
+    return false;
+  }
   asking.value = true;
   toast(`starting a session in ${name}`);
   try {
@@ -55,6 +64,7 @@ export function StartButton({ onStart }) {
   const starts = store.runs.value?.host.starts ?? "off";
   if (starts === "off") return null;
   const down = starts === "down";
+  const there = store.elsewhere();
   return [
     down
       ? h(
@@ -72,6 +82,7 @@ export function StartButton({ onStart }) {
         class: "btn btn--sm",
         disabled: down || asking.value,
         "aria-describedby": down ? why : undefined,
+        title: there ? `Opens the project at ${there}, to start it there` : undefined,
         onClick: onStart,
       },
       asking.value ? "starting" : "new session",

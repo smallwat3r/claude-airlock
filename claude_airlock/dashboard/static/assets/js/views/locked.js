@@ -50,6 +50,10 @@ export function untilUnlocked(unlocked) {
   };
 }
 
+// Whether the page is at a name of the loopback, and not at the address the
+// dashboard is reached at from elsewhere
+const LOOPBACK = /^(127\.0\.0\.1|\[::1\]|(.+\.)?localhost)$/;
+
 /**
  * The page of a browser without the key. A page left open past the life
  * of its cookie comes here, and the key is then given again in another
@@ -60,6 +64,7 @@ export function untilUnlocked(unlocked) {
 export function Locked({ onUnlocked }) {
   useTitle("locked");
   useEffect(() => untilUnlocked(onUnlocked), []);
+  const local = LOOPBACK.test(location.hostname);
   return h(
     "section",
     { class: "locked" },
@@ -69,13 +74,17 @@ export function Locked({ onUnlocked }) {
       null,
       "The dashboard answers the browser that opened the address it prints, which holds its key. Print it on the host and open it here:",
     ),
-    h(Command, { text: "claude-airlock --dashboard" }),
-    h(
-      "p",
-      { class: "text-quiet" },
-      "Over SSH, forward its port first, then open the address on this machine:",
-    ),
-    h(Command, { text: "ssh -L 29480:127.0.0.1:29480 you@host" }),
+    h(Command, { text: local ? "claude-airlock --dashboard" : "claude-airlock --dashboard --url" }),
+    local
+      ? [
+          h(
+            "p",
+            { class: "text-quiet" },
+            "Over SSH, forward its port first, then open the address on this machine:",
+          ),
+          h(Command, { text: "ssh -L 29480:127.0.0.1:29480 you@host" }),
+        ]
+      : null,
     h(
       "p",
       { class: "text-quiet" },

@@ -56,6 +56,16 @@ export const overlay = signal(/** @type {Overlay | null} */ (null));
 // once the reader asked for that (d)
 export const gaps = signal(kept(GAPS_KEY) === "on");
 
+/**
+ * The address the sessions are typed into and started from, where that is
+ * another than this page's: the browser of the host itself is at the
+ * loopback, which has no key to them. Empty where it is this one, or none.
+ */
+export function elsewhere() {
+  const at = runs.value?.host.terminals_at;
+  return at && new URL(at).origin !== location.origin ? at : "";
+}
+
 // Say the time since the event before each, or no longer, for this page
 // and those after
 export function switchGaps() {

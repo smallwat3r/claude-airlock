@@ -18,6 +18,9 @@ import * as store from "../store.js";
 import { startSession } from "./starting.js";
 import { copySaying } from "./toasts.js";
 
+// How long the way to a terminal is shown once a prompt for it was copied
+const COPIED_MS = 15_000;
+
 /** @import { TargetedKeyboardEvent } from "preact" */
 /** @import { Comment } from "../comments.js" */
 /** @import { ProjectRef, Run } from "../types" */
@@ -171,6 +174,8 @@ export function CommentBar({ comments, project, conversation = "", pathOf }) {
   const left = comments.filter((one) => !one.sent);
   const { own, others } = sessionsFor(payload?.runs ?? [], project.slug, conversation);
   const starts = payload?.host.starts ?? "off";
+  // A terminal shown at another address takes no draft left at this one
+  const there = store.elsewhere();
   const changes = conversation !== "";
   // Of code as it is, the one session there is to ask is asked aside too
   const beside = own ?? (!changes && others.length === 1 ? (others[0] ?? null) : null);
@@ -178,8 +183,14 @@ export function CommentBar({ comments, project, conversation = "", pathOf }) {
   const prompt = (given) => promptOf(headingOf(given, changes), left, pathOf);
   const ids = left.map((one) => one.id);
   /** @param {Run} run @param {Given} given */
-  const give = (run, given) => {
+  const give = async (run, given) => {
     const page = link.terminal(run.id);
+    if (there) {
+      const how = { href: page, title: `Opens it at ${there}`, ms: COPIED_MS };
+      if (await copySaying(prompt(given), "copied: open the terminal to paste it", how))
+        markSent(ids);
+      return;
+    }
     leaveDraft(page, prompt(given));
     markSent(ids);
     location.assign(page);
@@ -203,7 +214,9 @@ export function CommentBar({ comments, project, conversation = "", pathOf }) {
       },
       label,
     );
-  const READY = "Opens its terminal with this written, for you to send";
+  const READY = there
+    ? "Copies it, for you to paste in its terminal"
+    : "Opens its terminal with this written, for you to send";
   return h(
     "div",
     { class: "cbar", role: "group", "aria-label": "Your comments" },
@@ -238,7 +251,7 @@ export function CommentBar({ comments, project, conversation = "", pathOf }) {
           button(`to ${run.container}`, READY, () => give(run, "other")),
         ),
       ),
-      starts === "up" ? button("to a new session", READY, start, !beside) : null,
+      starts === "up" && !there ? button("to a new session", READY, start, !beside) : null,
       button("copy", "Copy them as a prompt", copy),
       h(
         "button",

@@ -48,7 +48,15 @@ def page(
 
 
 @router.get(TERMINAL_PAGE)
-def terminal(held: ServedDep) -> Response:
+def terminal(request: Request, held: ServedDep) -> Response:
     """The page of a session's terminal, the session named after the # of
-    its address."""
+    its address. Opened on the loopback, it is that of the address the
+    terminals are shown at, which the browser takes what is after the #
+    along to: for a browser that has the token alone, no other is told
+    the address."""
+    access, headers = held.access, request.headers
+    here = access.from_elsewhere(headers.get("host"))
+    known = access.authorised(headers.get("authorization"), headers.get("cookie"))
+    if access.terminals_at and known and not here:
+        return RedirectResponse(access.terminals_at + TERMINAL_PAGE, status_code=303)
     return FileResponse(held.static / TERMINAL)

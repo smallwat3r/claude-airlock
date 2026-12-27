@@ -297,11 +297,14 @@ class Dashboard:
         *,
         starting: bool = False,
         code: Code = NO_CODE,
+        terminals_at: str = "",
     ):
         self.catalogue = catalogue
         self.code = code
         # Whether the user has sessions started from it
         self._starting = starting
+        # The address they are typed into from, see Access of access.py
+        self._terminals_at = terminals_at
         self.conversations = conversations
         self.reaches = reaches
         self.feed: LiveFeed | None = None
@@ -424,6 +427,7 @@ class Dashboard:
             "state_dir": self.catalogue.base.state.top,
             "version": __version__,
             "starts": self.starts.value,
+            "terminals_at": self._terminals_at,
             "code": self.code.shown,
         }
 
@@ -1161,17 +1165,24 @@ def wired(
     *,
     starting: bool = False,
     code: Code = NO_CODE,
+    terminals_at: str = "",
 ) -> Wired:
     """The dashboard of a host's state directory, see Wired: docker
     listed by lister, and each project with a session that runs followed
     by what follower makes, the feed's own without one. starting: whether
     the user has sessions started from it. code: the code of the projects,
-    where the user has it shown."""
+    where the user has it shown. terminals_at: the address the sessions are
+    typed into from, where they are."""
     catalogue = Catalogue(host, lister)
     hub = Hub()
     conversations = Conversations(host)
     made = Dashboard(
-        catalogue, conversations, Reaches(host), starting=starting, code=code
+        catalogue,
+        conversations,
+        Reaches(host),
+        starting=starting,
+        code=code,
+        terminals_at=terminals_at,
     )
     feed = LiveFeed(catalogue, hub, made.payload, follower)
     made.feed = feed

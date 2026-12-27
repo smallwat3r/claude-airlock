@@ -85,7 +85,12 @@ def main(argv: list[str] | None = None) -> int:
     codes = Codes(os.path.join(kept, CODES))
     access = Access(token, args.port, args.url, terminal_key)
     terminals = Terminals(host.state.terminals_dir)
-    dashboard = wired(host, starting=args.start, code=Code(args.code))
+    dashboard = wired(
+        host,
+        starting=args.start,
+        code=Code(args.code),
+        terminals_at=access.terminals_at,
+    )
     app = create_app(dashboard, access, codes=codes, terminals=terminals)
     uvicorn.run(
         app,
