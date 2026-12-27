@@ -957,7 +957,10 @@ svg {
 
 /* Tables */
 
+/* What a table says to a screen reader alone is placed, and would be
+   against the page, past the edge of a table scrolled within its own */
 .table-wrap {
+  position: relative;
   overflow-x: auto;
 }
 
@@ -1210,10 +1213,12 @@ svg {
   min-width: 0;
 }
 
-/* The projects of a place: a few named, the others counted after them,
-   in no more than the width the column is given */
-.cell-projects .cell-line {
-  max-width: var(--size-cell-projects);
+/* The projects of a place, and the places a command reached: a few named,
+   the others counted after them, in no more than the width the column is
+   given */
+.cell-projects .cell-line,
+.cell-reached .cell-line {
+  max-width: var(--size-cell-names);
 }
 
 .cell-more {

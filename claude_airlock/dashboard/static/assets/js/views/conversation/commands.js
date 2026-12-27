@@ -499,6 +499,7 @@ const COMMAND_COLUMNS = [
     id: "reached",
     label: "reached",
     data: true,
+    className: "cell-reached",
     sortable: false,
     cell: (one) => h(PlacesReached, { one }),
   },
