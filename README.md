@@ -29,7 +29,9 @@ recording sidecars, on a Docker network of its own, and reads their
 records and the transcript as the session runs. The egress proxy, the
 Docker socket proxy, the SSH agent and gVisor are opt-in. The dashboard
 runs in a separate container, reads the records read-only and is only
-reachable from the host](docs/img/architecture.excalidraw.png)
+reachable from the host. Also opt-in: a tablet reaches it through your
+own HTTPS proxy, and it can type into sessions, start them and show your
+projects' code](docs/img/architecture.excalidraw.png)
 
 ## What you get
 
