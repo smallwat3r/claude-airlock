@@ -76,11 +76,21 @@ AGENT_MEMORY = (".claude/agent-memory", ".claude/agent-memory-local")
 # The files of instructions, by their name wherever they are. Each can
 # name others to be read with it, see imported_files.
 INSTRUCTION_NAMES = frozenset(("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"))
-# How a file of instructions names another to be read with it: an @ at
-# the start of a word, then its path
-_IMPORT = re.compile(r"(?:^|(?<=\s))@([^\s@]+)")
+# How a file of instructions names another to be read with it: an @, then
+# its path. A path ends at a space, unless a backslash is ahead of it, and
+# at any other backslash. These are the spaces of JavaScript, which Claude
+# Code tells them by.
+_SPACES = r"\t-\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+_WORD = re.compile(rf"(?:[^{_SPACES}\\]|\\ )+")
+# Claude Code looks for it in each piece of text Markdown tells apart, so
+# the @ can follow what Markdown is written with (**@docs/style.md**), and
+# not a letter (me@example.org)
+_IMPORT_AT = re.compile(r"(?<![^\W_])(?<!@)@")
+# The path can end ahead of that too, or of the heading it names
+# (@docs/style.md#tabs). An underscore between two letters is a part of it.
+_IMPORT_END = re.compile(r"[*`<\[\]#]+|(?<![^\W_])_|_(?![^\W_])|\Z")
 # What can follow such a path in a sentence and is no part of it
-_AFTER_IMPORT = ".,;:!?)]}'\"`"
+_AFTER_IMPORT = " .,;:!?)]}'\"`"
 # No more files are followed from one file of instructions than this, and
 # no further from it than Claude Code follows them: both are a session's
 # to write
@@ -721,6 +731,19 @@ def _in_each_project(word: str, projects: Sequence[str]) -> list[str]:
     return found
 
 
+def _names_in(text: str) -> Iterator[str]:
+    """The names of files a text of instructions can be read to import:
+    from each place one can start up to each it can end, with and without
+    what ends a sentence after it."""
+    for word in _WORD.findall(text):
+        for at in _IMPORT_AT.finditer(word):
+            for end in _IMPORT_END.finditer(word, at.end()):
+                name = word[at.end() : end.start()].replace("\\ ", " ")
+                yield from filter(
+                    None, dict.fromkeys((name, name.rstrip(_AFTER_IMPORT)))
+                )
+
+
 class NamedImports:
     """The paths a file of instructions names to be read with it, and those
     the files it names do: each @path in it once, a relative one from where
@@ -776,17 +799,14 @@ class NamedImports:
                     after.append((path, depth + 1))
 
     def _named_by(self, file: str) -> Iterator[str]:
-        """The paths one file names, with and without what ends a sentence
-        after each."""
-        for match in _IMPORT.finditer(self._text(file)):
-            word = match[1]
-            for each in dict.fromkeys((word, word.rstrip(_AFTER_IMPORT))):
-                if not self._look.step():
-                    return
-                path = os.path.join(
-                    os.path.dirname(file), expand_home(each, self._home)
-                )
-                yield os.path.normpath(path)
+        """The paths one file names. The bytes of each are work of the look
+        too: a file can be one word, with a path that starts at every
+        other letter of it."""
+        for name in _names_in(self._text(file)):
+            if not (self._look.step() and self._look.parse(len(name))):
+                return
+            path = os.path.join(os.path.dirname(file), expand_home(name, self._home))
+            yield os.path.normpath(path)
 
     def _text(self, file: str) -> str:
         """What a file says, nothing for one that is not there, is no plain

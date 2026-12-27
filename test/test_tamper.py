@@ -1132,6 +1132,70 @@ class TamperingTest(LauncherTest):
         found = watched.imported_files(str(first), a_look())
         assert found == bounded.Bounded([str(second)])
 
+    # How an import can be written, with the file of the project that Claude
+    # Code 2.1.354 read by it
+    IMPORTS = (
+        ("@docs/a.md", "docs/a.md"),
+        ("See @docs/a.md.", "docs/a.md"),
+        ("@docs/coding\\ standards.md", "docs/coding standards.md"),
+        ("@docs/a.md\\ ", "docs/a.md"),
+        ("@docs/a\\b.md", "docs/a"),
+        ("@docs/@acme/a.md", "docs/@acme/a.md"),
+        ("@docs/a.md#tabs", "docs/a.md"),
+        ("@docs/my_own_notes.md", "docs/my_own_notes.md"),
+        ("@docs/_a_/x.md", "docs/_a_/x.md"),
+        # After what Markdown is written with, and up to it
+        ("**@docs/a.md**", "docs/a.md"),
+        ("**see @docs/a.md**", "docs/a.md"),
+        ("_@docs/a.md_", "docs/a.md"),
+        ("**x**@docs/a.md", "docs/a.md"),
+        ("`x`@docs/a.md", "docs/a.md"),
+        ("[@docs/a.md](https://example.org)", "docs/a.md"),
+        ("x <b>@docs/a.md</b>", "docs/a.md"),
+        ("\\*@docs/a.md", "docs/a.md"),
+        (">@docs/a.md", "docs/a.md"),
+        ("**@docs/b.md**@docs/a.md", "docs/a.md"),
+        # The spaces of JavaScript, which are not those of Python
+        ("x \ufeff@docs/a.md", "docs/a.md"),
+        ("@docs/a.md\u3000then", "docs/a.md"),
+        ("@docs/a\x1cb.md", "docs/a\x1cb.md"),
+        ("@docs/a\x85b.md", "docs/a\x85b.md"),
+    )
+
+    def test_an_import_is_found_as_claude_code_finds_it(
+        self, subtests: pytest.Subtests
+    ):
+        instructions = self.project / "CLAUDE.md"
+        for text, name in self.IMPORTS:
+            with subtests.test(text=text):
+                file = self.project / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.touch()
+                instructions.write_text(f"First.\n\n{text}\n")
+                found = watched.imported_files(str(instructions), a_look())
+                assert found == bounded.Bounded([str(file)])
+                file.unlink()
+
+    def test_what_comes_after_a_letter_is_no_import(self):
+        instructions = self.project / "CLAUDE.md"
+        instructions.write_text("me@example.org, 1@example.org and é@example.org\n")
+        assert list(watched.NamedImports(str(instructions), "/", a_look())) == []
+
+    def test_a_word_as_long_as_the_file_is_looked_through_within_the_work(
+        self, subtests: pytest.Subtests
+    ):
+        # Every other letter starts a path that ends at each later one, or
+        # none does and each is as long as what is left of the file
+        instructions = self.project / "CLAUDE.md"
+        for part in ("*@", "@a*", "-@"):
+            with subtests.test(part=part):
+                instructions.write_text(part * (watched.SETTINGS_BYTES // 4))
+                work = bounded.check_budget()
+                look = bounded.Look(work)
+                tried = len(list(watched.NamedImports(str(instructions), "/", look)))
+                assert work.spent is Spent.BYTES
+                assert tried < 10_000
+
     MEMORY = "changed what Claude remembers of this project"
 
     def test_what_the_agents_of_a_project_remember_is_said_with_it(self):
