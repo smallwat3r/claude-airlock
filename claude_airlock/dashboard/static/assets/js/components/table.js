@@ -135,6 +135,19 @@ function focusedRow(body) {
 }
 
 /**
+ * What a row opens on, a row of its own under it, as wide as what is seen
+ * of the table
+ * @param {{ columns: number, tone?: string | false | null, children?: ComponentChildren }} props
+ */
+export function DetailRow({ columns, tone, children }) {
+  return h(
+    "tr",
+    { class: cx("row-detail", tone), "data-detail": "" },
+    h("td", { colSpan: columns }, h("div", { class: "row-detail__body" }, children)),
+  );
+}
+
+/**
  * @template R
  * @param {TableProps<R>} props
  */
@@ -240,13 +253,7 @@ export function DataTable({
       Fragment,
       { key },
       shownRow,
-      open
-        ? h(
-            "tr",
-            { class: cx("row-detail", tone), "data-detail": "" },
-            h("td", { colSpan: columns.length + 1 }, detail(row)),
-          )
-        : null,
+      open ? h(DetailRow, { columns: columns.length + 1, tone }, detail(row)) : null,
     );
   };
 

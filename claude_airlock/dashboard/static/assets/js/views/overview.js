@@ -14,7 +14,7 @@ import { link } from "../router.js";
 import * as store from "../store.js";
 import { ActivityLog } from "../components/activity.js";
 import { StartButton } from "../components/starting.js";
-import { dataTable, rowClick } from "../components/table.js";
+import { dataTable, DetailRow, rowClick } from "../components/table.js";
 import {
   Empty,
   Meter,
@@ -261,11 +261,7 @@ function RunningTable({ running }) {
               }),
             ),
             open
-              ? h(
-                  "tr",
-                  { class: "row-detail", "data-detail": "" },
-                  h("td", { colSpan: RUNNING_HEAD.length + 1 }, h(RunRowDetail, { run })),
-                )
+              ? h(DetailRow, { columns: RUNNING_HEAD.length + 1 }, h(RunRowDetail, { run }))
               : null,
           );
         }),

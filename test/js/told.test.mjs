@@ -61,7 +61,7 @@ test("then the runs of hooks that did not end as they should, then the errors of
   const hooks = [hook({ ok: 3, blocked: 1 }), hook({ failed: 2 })];
   const counted = { ...NOTHING.counted, api_errors: 1 };
   assert.deepEqual(toldCard({ ...NOTHING, hooks, counted }), {
-    detail: "3 hook runs not ok",
+    detail: "3 hooks not ok",
     tone: "warning",
   });
   assert.deepEqual(toldCard({ ...NOTHING, hooks: [hook({ ok: 4 })], counted }), {

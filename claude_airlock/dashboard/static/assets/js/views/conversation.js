@@ -149,7 +149,7 @@ function FigureStats({ slug, id, trace, embedded }) {
         : {
             label: "span",
             value: fmt.duration(span),
-            detail: fmt.isNumber(figures.first) ? `from ${fmt.when(figures.first)}` : null,
+            detail: fmt.isNumber(figures.first) ? fmt.when(figures.first) : null,
             href: tabLink("timeline"),
             title: "Its timeline",
           },
@@ -889,22 +889,13 @@ function ConversationHeader({ name, slug, id, answer, brief }) {
   useTitle(title);
   return h(PageHeader, {
     crumbs: [
-      ["airlock", link.overview()],
       ["projects", link.projects()],
       [name, link.project(slug)],
       [fmt.shortId(id), null],
     ],
     title,
     status: live ? h(Tag, { tone: "good" }, "live") : null,
-    meta:
-      answer || brief
-        ? h(
-            "span",
-            { class: "head__items" },
-            h("span", { class: "head__path" }, id),
-            last ? h("span", null, "written ", fmt.when(last)) : null,
-          )
-        : h("span", { class: "head__path" }, id),
+    meta: last ? `written ${fmt.when(last)}` : null,
   });
 }
 

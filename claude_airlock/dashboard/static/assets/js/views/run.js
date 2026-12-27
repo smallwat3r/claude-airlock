@@ -285,7 +285,7 @@ function RunHeader({ run }) {
   const figures = run.figures;
   return h(PageHeader, {
     crumbs: [
-      ["airlock", link.overview()],
+      ["sessions", link.runs()],
       [run.project.name, link.project(run.project.slug)],
       [run.container, null],
     ],

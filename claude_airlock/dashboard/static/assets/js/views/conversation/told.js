@@ -48,11 +48,7 @@ export function toldCard(told) {
     return { detail: `planted, in ${fmt.plural(where, "place")}`, tone: "critical" };
   }
   const failed = told.hooks.reduce((sum, hook) => sum + notOk(hook), 0);
-  if (failed)
-    return {
-      detail: `${fmt.count(failed)} hook ${failed === 1 ? "run" : "runs"} not ok`,
-      tone: "warning",
-    };
+  if (failed) return { detail: `${fmt.plural(failed, "hook")} not ok`, tone: "warning" };
   const { counted } = told;
   if (counted.api_errors)
     return { detail: fmt.plural(counted.api_errors, "API error"), tone: "warning" };

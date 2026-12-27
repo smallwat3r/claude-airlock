@@ -279,20 +279,24 @@ function Help() {
       h("h2", { class: "help__title" }, "keys"),
       h("button", { class: "btn btn--sm", type: "button", onClick: close }, "close"),
     ),
-    HELP.map(([title, rows]) =>
-      h(
-        "section",
-        { class: "help__group" },
-        h("h3", { class: "help__head" }, title),
+    h(
+      "div",
+      { class: "help__groups" },
+      HELP.map(([title, rows]) =>
         h(
-          "dl",
-          { class: "help__list" },
-          rows.map(([pressed, said]) =>
-            h(
-              "div",
-              { class: "help__row" },
-              h("dt", null, h(Keys, { keys: pressed })),
-              h("dd", null, said),
+          "section",
+          { class: "help__group" },
+          h("h3", { class: "help__head" }, title),
+          h(
+            "dl",
+            { class: "help__list" },
+            rows.map(([pressed, said]) =>
+              h(
+                "div",
+                { class: "help__row" },
+                h("dt", null, h(Keys, { keys: pressed })),
+                h("dd", null, said),
+              ),
             ),
           ),
         ),

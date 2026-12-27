@@ -191,7 +191,6 @@ export function ProjectHeader({ project, current }) {
   return [
     h(PageHeader, {
       crumbs: [
-        ["airlock", link.overview()],
         ["projects", link.projects()],
         [project.name, null],
       ],

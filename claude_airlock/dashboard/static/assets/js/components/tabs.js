@@ -199,7 +199,11 @@ export function Tabs({ items, label, initial, onSelect }) {
             ref: (/** @type {HTMLButtonElement | null} */ element) => {
               heads.current[at] = element;
             },
-            class: cx("tab", item.opensGroup && at > 0 && "tab--group"),
+            class: cx(
+              "tab",
+              item.opensGroup && at > 0 && "tab--group",
+              item.tone && `tab--${item.tone}`,
+            ),
             role: "tab",
             type: "button",
             id: tabId(at),

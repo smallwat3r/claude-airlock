@@ -128,6 +128,10 @@ export function ShowAll({ all, first, total, onToggle, className }) {
  * @property {() => void} reset Back to the first page of all of them
  */
 
+// How many past the first few are shown with them: a button that shows
+// so few more would take the room they do
+const SPARED = 2;
+
 /**
  * A list of total items shown by its first few at first, then all of
  * them a page at a time (see useHeldPages)
@@ -140,7 +144,7 @@ export function useFirst(total, first, className) {
   const [all, setAll] = useState(false);
   const pages = useHeldPages(total);
   const { list, reset } = pages;
-  if (total <= first) return { list, from: 0, most: total, more: null, reset };
+  if (total <= first + SPARED) return { list, from: 0, most: total, more: null, reset };
   const onToggle = () => {
     setAll(!all);
     reset();
