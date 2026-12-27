@@ -4,16 +4,14 @@ with them (dashboard/trace/sections/commands.py)."""
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import SupportsIndex
+
+from events_harness import a_view, ran
 
 from claude_airlock.dashboard.trace.sections import commands
 from claude_airlock.dashboard.trace.sections.commands import CommandQuery, made_commands
 from claude_airlock.dashboard.trace.sections.git_ops import GitOp, git_op
-from claude_airlock.dashboard.trace.views import made_view
 from claude_airlock.events import Event, Kind, Who
-from claude_airlock.report.session_trace import SessionTrace
-from claude_airlock.report.transcripts.summary import Flagged, session_figures
 
 GIT = "/usr/bin/git"
 GH = "/usr/bin/gh"
@@ -411,17 +409,6 @@ class GhOpTest:
         }
 
 
-def ran(pid: int, ppid: int, *argv: str, when: float = 1.0, **fields: object) -> Event:
-    """A program started, as the record of processes gives it."""
-    values = {
-        "pid": pid,
-        "ppid": ppid,
-        "exe": f"/usr/bin/{argv[0]}",
-        "argv": list(argv),
-    }
-    return Event(when, Who.SANDBOX, Kind.EXEC, [" ".join(argv)], values | fields)
-
-
 def connected(pid: int, name: str, when: float = 2.0, **fields: object) -> Event:
     """A connection held by a process, as the record of the network gives it."""
     values = {
@@ -510,10 +497,7 @@ class CommandsTest:
             connected(12, "pypi.org", when=4.0, bytes_out=10),
             ran(13, 1, "git", "fetch", "origin", when=5.0),
         ]
-        trace = SessionTrace(
-            [], events, session_figures([], "/project"), "", 0, Flagged()
-        )
-        view = made_view(Path("c.jsonl"), trace, 5.0)
+        view = a_view(*events, made=5.0)
 
         def chosen(query: CommandQuery) -> list[int]:
             return [one["pid"] for one in view.commands(query, 0, 100)[1]]
@@ -567,10 +551,7 @@ class CommandsTest:
             ran(11, 1, "echo", "a", "c", when=2.0),
             ran(12, 1, "echo", "a", when=3.0),
         ]
-        trace = SessionTrace(
-            [], events, session_figures([], "/project"), "", 0, Flagged()
-        )
-        view = made_view(Path("c.jsonl"), trace, 4.0)
+        view = a_view(*events, made=4.0)
         _, said = view.commands(CommandQuery(sort="command"), 0, 10)
         assert [one["pid"] for one in said] == [12, 11, 10]
 

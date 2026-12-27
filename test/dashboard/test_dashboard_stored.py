@@ -23,6 +23,7 @@ from dashboard_harness import (
     noted_start,
     recorded_session,
 )
+from events_harness import a_view
 from harness import LauncherTest, wait_until
 from views_harness import (
     CONVERSATION,
@@ -43,16 +44,15 @@ from claude_airlock.dashboard.host import maker
 from claude_airlock.dashboard.trace import views
 from claude_airlock.dashboard.trace.sections.commands import CommandQuery
 from claude_airlock.dashboard.trace.traces import Choice
-from claude_airlock.dashboard.trace.views import TraceView, made_view
+from claude_airlock.dashboard.trace.views import TraceView
 from claude_airlock.events import Event, Kind, Who
 from claude_airlock.recording import api_calls, records
 from claude_airlock.recording.net.capture import capture_files
 from claude_airlock.recording.records import TracedSession
 from claude_airlock.recording.transcripts.copies import copy_path
 from claude_airlock.report import session_trace
-from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.transcripts import entries
-from claude_airlock.report.transcripts.summary import Figures, Flagged, session_figures
+from claude_airlock.report.transcripts.summary import Figures
 from claude_airlock.settings import Host
 from claude_airlock.state import DAY
 
@@ -66,14 +66,6 @@ def a_subagent(case: LauncherTest, path: Path, *calls: dict) -> Path:
     theirs.write_text("".join(json.dumps(entry) + "\n" for entry in entries))
     case.keep_copy(theirs)
     return theirs
-
-
-def a_view(*events: Event) -> TraceView:
-    """The view of a trace whose transcripts gave those events."""
-    trace = SessionTrace(
-        [], list(events), session_figures([], "/project"), "", 0, Flagged()
-    )
-    return made_view(Path("c.jsonl"), trace, 9.0)
 
 
 def ran(pid: int, *argv: str, when: float = 3.0) -> Event:

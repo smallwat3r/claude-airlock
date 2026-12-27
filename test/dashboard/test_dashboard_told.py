@@ -8,18 +8,15 @@ them (see flagged_said)."""
 
 from __future__ import annotations
 
-from pathlib import Path
-
+from events_harness import ESCAPES, a_view
 from transcribed import at, events, system
 
 from claude_airlock.dashboard.trace.sections.told import MOST_TOLD, Told
 from claude_airlock.dashboard.trace.traces import flagged_said
-from claude_airlock.dashboard.trace.views import made_view
 from claude_airlock.events import Event, Kind, Who
 from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.transcripts.summary import Flagged, session_figures
 
-ESCAPES = "\x1b]8;;https://evil.test\x07\x1b[2J\u202e"
 SIGN = {"sign": "ignore previous instructions", "excerpt": "..."}
 
 
@@ -266,7 +263,6 @@ def test_a_view_says_what_its_conversation_was_told_and_what_was_tampered():
         hook(1.0, "blocked"),
         Event(2.0, Who.CLAUDE, Kind.REPLY, ["x"], {"removed": True}),
     ]
-    trace = SessionTrace([], events, session_figures([], "/project"), "", 0, Flagged())
-    summary = made_view(Path("c.jsonl"), trace, 5.0).summary()
+    summary = a_view(*events, made=5.0).summary()
     assert summary["told"]["hooks"][0]["ended"] == {"blocked": 1}
     assert (summary["flagged"]["removed"], summary["flagged"]["put_in"]) == (1, 0)

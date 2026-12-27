@@ -4,19 +4,15 @@ added and removed, and whether the call failed."""
 
 from __future__ import annotations
 
-from pathlib import Path
+from events_harness import ESCAPES, a_view
 
 from claude_airlock.dashboard.trace.sections.changes import (
     MOST_CHANGES,
     MOST_FILES,
     Changes,
 )
-from claude_airlock.dashboard.trace.views import Section, TraceView, made_view
+from claude_airlock.dashboard.trace.views import Section
 from claude_airlock.events import Event, Kind, Stage, Who
-from claude_airlock.report.session_trace import SessionTrace
-from claude_airlock.report.transcripts.summary import Flagged, session_figures
-
-ESCAPES = "\x1b]8;;https://evil.test\x07\x1b[2J\u202e"
 
 
 def prompt(when: float) -> Event:
@@ -141,13 +137,6 @@ def test_files_and_calls_past_the_most_are_counted():
         2,
         MOST_CHANGES + 2,
     )
-
-
-def a_view(*events: Event) -> TraceView:
-    trace = SessionTrace(
-        [], list(events), session_figures([], "/project"), "", 0, Flagged()
-    )
-    return made_view(Path("c.jsonl"), trace, 9.0)
 
 
 def test_a_trace_s_summary_counts_its_changes_which_a_page_asks_for_apart():

@@ -8,6 +8,8 @@ from __future__ import annotations
 import dataclasses
 from collections import Counter
 
+from events_harness import ESCAPES
+
 from claude_airlock.dashboard.data.mix import (
     MOST_MIXED,
     MOST_SAID,
@@ -26,8 +28,6 @@ from claude_airlock.report.transcripts.summary import (
     Flagged,
     session_figures,
 )
-
-ESCAPES = "\x1b]8;;https://evil.test\x07\x1b[2J\u202e"
 
 
 def figures(

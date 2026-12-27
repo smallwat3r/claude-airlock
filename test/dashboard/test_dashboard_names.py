@@ -13,6 +13,7 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+from events_harness import ran
 from harness import LauncherTest
 
 from claude_airlock.dashboard import api
@@ -46,12 +47,6 @@ def unclean(value: object, at: str = "") -> list[str]:
     if isinstance(value, list):
         return [found for inner in value for found in unclean(inner, f"{at}[]")]
     return []
-
-
-def ran(pid: int, ppid: int, *argv: str, **fields: object) -> Event:
-    """A program started, as the record of processes gives it."""
-    values = {"pid": pid, "ppid": ppid, "exe": f"/usr/bin/{argv[0]}", "argv": [*argv]}
-    return Event(1.0, Who.SANDBOX, Kind.EXEC, [" ".join(argv)], values | fields)
 
 
 def connected(pid: int, name: str) -> Event:

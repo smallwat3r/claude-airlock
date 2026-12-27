@@ -7,14 +7,14 @@ from __future__ import annotations
 
 import time
 
+from events_harness import ESCAPES
+
 from claude_airlock.dashboard.trace.sections.troubles import (
     MOST_TROUBLES,
     Troubles,
     cause_of,
 )
 from claude_airlock.events import Event, Kind, Stage, Who, Wrong
-
-ESCAPES = "\x1b]8;;https://evil.test\x07\x1b[2J\u202e"
 
 PYTEST = """Exit code 2
 uv run pytest -q

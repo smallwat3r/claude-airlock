@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from dashboard_harness import sessions_all_along
+from events_harness import a_view, ran
 from fakes import file_size_limit
 
 from claude_airlock.dashboard.trace.sections import commands as commands_section
@@ -23,22 +24,13 @@ from claude_airlock.dashboard.trace.ties import tied
 from claude_airlock.dashboard.trace.views import (
     Section,
     TraceView,
-    made_view,
     unmade_view,
 )
 from claude_airlock.events import Event, Kind, Who, Wrong
-from claude_airlock.report.session_trace import SessionTrace
-from claude_airlock.report.transcripts.summary import Flagged, session_figures
 
 # Commands enough, each saying enough, that a sort of what they say goes
 # past what SQLite holds of it in memory, as those of a long session do
 SPILLED = 1500
-
-
-def ran(pid: int, ppid: int, *argv: str, when: float = 1.0, **fields: object) -> Event:
-    """A program started, as the record of processes gives it."""
-    values = {"pid": pid, "ppid": ppid, "exe": f"/usr/bin/{argv[0]}", "argv": [*argv]}
-    return Event(when, Who.SANDBOX, Kind.EXEC, [" ".join(argv)], values | fields)
 
 
 def test_a_search_looks_through_small_letters_every_python_has_alike():
@@ -67,8 +59,7 @@ def test_a_command_says_how_long_it_ran_and_how_it_ended_where_known():
     assert (served.ran, served.said()["exit"]) == (None, "")
     assert (true.ran, true.code, true.signal) == (None, None, None)
     assert (listed.said()["ran"], listed.said()["exit"]) == (0.5, "")
-    trace = SessionTrace([], events, session_figures([], "/project"), "", 0, Flagged())
-    view = made_view(Path("c.jsonl"), trace, 9.0)
+    view = a_view(*events)
 
     def chosen(query: CommandQuery) -> list[int]:
         return [one["pid"] for one in view.commands(query, 0, 100)[1]]
@@ -103,8 +94,7 @@ def test_a_command_went_wrong_by_how_it_ended_or_else_by_the_call_it_ran_under()
     # Where it is, that says more than the call: a program that ended
     # well under a call that failed did not fail
     assert not dataclasses.replace(true, under={"failed": True}).failed
-    trace = SessionTrace([], events, session_figures([], "/project"), "", 0, Flagged())
-    view = made_view(Path("c.jsonl"), trace, 9.0)
+    view = a_view(*events)
     failed = view.commands(CommandQuery(frozenset({"failed"})), 0, 100)[1]
     assert [one["pid"] for one in failed] == [10, 11]
     others = view.commands(CommandQuery(not_is=frozenset({"failed"})), 0, 100)[1]
@@ -119,8 +109,7 @@ def test_a_page_far_down_a_long_list_is_given_with_no_room_to_write(tmp_path: Pa
         ran(10 + n, 1, "echo", f"{n:05}", "x" * 2000, when=1.0 + n)
         for n in range(SPILLED)
     ]
-    trace = SessionTrace([], events, session_figures([], "/project"), "", 0, Flagged())
-    made = made_view(Path("c.jsonl"), trace, 9.0)
+    made = a_view(*events)
     made.save(tmp_path / "view", {})
     stored = TraceView.opened(tmp_path / "view", Path("c.jsonl"))
     assert stored is not None
@@ -147,8 +136,7 @@ def test_commands_are_chosen_by_the_name_of_their_program():
         ran(12, 1, "Node", "x.js", when=3.0),
         ran(13, 1, "bash", "-c", "true", when=4.0),
     ]
-    trace = SessionTrace([], events, session_figures([], "/project"), "", 0, Flagged())
-    view = made_view(Path("c.jsonl"), trace, 9.0)
+    view = a_view(*events)
 
     def chosen(query: CommandQuery) -> list[int]:
         return [one["pid"] for one in view.commands(query, 0, 100)[1]]
@@ -283,10 +271,7 @@ def test_where_its_own_session_is_not_known_each_command_is_named_by_its_contain
 
 
 def test_a_view_ties_its_own_programs_alone_and_names_the_others():
-    trace = SessionTrace(
-        [], list(BESIDE), session_figures([], "/project"), "", 0, Flagged()
-    )
-    view = made_view(Path("c.jsonl"), trace, 9.0, sessions=KNOWN)
+    view = a_view(*BESIDE, sessions=KNOWN)
     _, listed = view.commands(CommandQuery(), 0, 100)
     assert [one["container"] for one in listed] == ["", "", OTHER, OTHER] * 2
     assert [(one["call"] or {}).get("why") for one in listed][4:] == [
@@ -342,8 +327,7 @@ def test_a_tree_of_commands_is_a_program_and_all_it_started(tmp_path: Path):
         ran(10, 9, "cc", when=4.0),
         ran(11, 7, "rg", "x", when=5.0),
     ]
-    trace = SessionTrace([], events, session_figures([], "/project"), "", 0, Flagged())
-    made = made_view(Path("c.jsonl"), trace, 9.0)
+    made = a_view(*events)
     made.save(tmp_path / "view", {})
     stored = TraceView.opened(tmp_path / "view", Path("c.jsonl"))
     assert stored is not None

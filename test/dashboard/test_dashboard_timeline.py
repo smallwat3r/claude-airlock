@@ -6,19 +6,15 @@ each said and all counted, and what each tool's calls took in all."""
 from __future__ import annotations
 
 from datetime import datetime
-from pathlib import Path
 
 import transcribed
+from events_harness import ESCAPES, a_view
 
 from claude_airlock.dashboard.trace.sections import timeline as timeline_module
 from claude_airlock.dashboard.trace.sections.timeline import SLOWEST, Timeline
-from claude_airlock.dashboard.trace.views import Section, made_view
+from claude_airlock.dashboard.trace.views import Section
 from claude_airlock.events import Event, Kind, Stage, Who, Wrong
-from claude_airlock.report.session_trace import SessionTrace
-from claude_airlock.report.transcripts.summary import Flagged, session_figures
 from claude_airlock.report.transcripts.told import INTERRUPTED
-
-ESCAPES = "\x1b]8;;https://evil.test\x07\x1b[2J\u202e"
 
 
 def call(
@@ -258,8 +254,7 @@ def test_a_view_holds_its_timeline_and_its_summary_what_each_tool_took():
         Event(1.0, Who.USER, Kind.PROMPT, ["go"], {}),
         call(2.0, "1", "Bash", seconds=2.0),
     ]
-    trace = SessionTrace([], events, session_figures([], "/p"), "", 0, Flagged())
-    view = made_view(Path("c.jsonl"), trace, 5.0)
+    view = a_view(*events, made=5.0)
     assert [one["tool"] for one in view.section(Section.TIMELINE)["calls"]] == ["Bash"]
     assert view.summary()["timed"]["tools"][0]["seconds"] == 2.0
 

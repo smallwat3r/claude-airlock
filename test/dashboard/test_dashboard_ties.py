@@ -5,9 +5,8 @@ and as each command says the call it ran under."""
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from dashboard_harness import sessions_all_along
+from events_harness import ESCAPES, a_view
 
 from claude_airlock.dashboard.api import links_of
 from claude_airlock.dashboard.trace.sections.commands import CommandQuery, made_commands
@@ -19,21 +18,9 @@ from claude_airlock.dashboard.trace.ties import (
     tied,
 )
 from claude_airlock.dashboard.trace.traces import Choice
-from claude_airlock.dashboard.trace.views import TraceView, made_view
+from claude_airlock.dashboard.trace.views import TraceView
 from claude_airlock.events import Event, Kind, Stage, Who
 from claude_airlock.report.brief import PREVIEW_WIDTH
-from claude_airlock.report.session_trace import SessionTrace
-from claude_airlock.report.transcripts.summary import Flagged, session_figures
-
-ESCAPES = "\x1b]8;;https://evil.test\x07\x1b[2J\u202e"
-
-
-def a_view(*events: Event) -> TraceView:
-    """The view of a trace whose transcripts and records gave those events."""
-    trace = SessionTrace(
-        [], list(events), session_figures([], "/project"), "", 0, Flagged()
-    )
-    return made_view(Path("c.jsonl"), trace, 9.0)
 
 
 def call(

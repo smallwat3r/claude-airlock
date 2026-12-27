@@ -21,6 +21,7 @@ from typing import NamedTuple
 
 import pytest
 from dashboard_harness import first_copied, noted_start, sessions_all_along
+from events_harness import a_view
 from harness import LauncherTest, prompts_at
 
 from claude_airlock import state
@@ -42,8 +43,6 @@ from claude_airlock.report.records.api_events import call_event
 from claude_airlock.report.records.door_events import use_event
 from claude_airlock.report.records.net_events import name_container, proxy_event
 from claude_airlock.report.records.owners import Sessions
-from claude_airlock.report.session_trace import SessionTrace
-from claude_airlock.report.transcripts.summary import Flagged, session_figures
 
 OWN, OTHER = "claude-proj", "claude-proj-2"
 # The two side by side, the first known for the conversation's own or not
@@ -148,8 +147,7 @@ def view_of(events: list[Event], sessions: Sessions = KNOWN) -> TraceView:
     """The view of a trace of those events, in the order they happened, of
     a conversation of those sessions."""
     events = sorted(events, key=lambda event: event.when)
-    trace = SessionTrace([], events, session_figures([], "/project"), "", 0, Flagged())
-    return views.made_view(Path("c.jsonl"), trace, 9.0, sessions=sessions)
+    return a_view(*events, sessions=sessions)
 
 
 class Beside(NamedTuple):

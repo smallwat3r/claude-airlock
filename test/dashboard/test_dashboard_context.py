@@ -5,11 +5,11 @@ thinned to keep peaks."""
 
 from __future__ import annotations
 
+from events_harness import ESCAPES
+
 from claude_airlock.dashboard.trace.sections.context import MOST_MARKS, Context, thinned
 from claude_airlock.dashboard.trace.sections.turns import Turns
 from claude_airlock.events import Event, Kind, Who
-
-ESCAPES = "\x1b]8;;https://evil.test\x07\x1b[2J\u202e"
 
 
 def step(

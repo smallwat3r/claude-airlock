@@ -4,19 +4,15 @@ changed and reached, and its events chosen by turn:N."""
 
 from __future__ import annotations
 
-from pathlib import Path
+from events_harness import ESCAPES, a_view
 
 from claude_airlock.dashboard.api import NO_TURN, TURN_NUMBER, numbers_of
 from claude_airlock.dashboard.trace.sections.turns import MOST_TURNS, Turns, covered
 from claude_airlock.dashboard.trace.traces import Choice
 from claude_airlock.dashboard.trace.values import SAID_WIDTH
-from claude_airlock.dashboard.trace.views import Section, TraceView, made_view
+from claude_airlock.dashboard.trace.views import Section
 from claude_airlock.events import Event, Kind, Stage, Who
-from claude_airlock.report.session_trace import SessionTrace
-from claude_airlock.report.transcripts.summary import Flagged, session_figures
 from claude_airlock.report.transcripts.told import INTERRUPTED
-
-ESCAPES = "\x1b]8;;https://evil.test\x07\x1b[2J\u202e"
 
 
 def prompt(when: float, text: str, **fields: object) -> Event:
@@ -66,13 +62,6 @@ def turns_of(*events: Event) -> list[dict]:
     for place, event in enumerate(events):
         made.add(place, event)
     return made.said()["turns"]
-
-
-def a_view(*events: Event) -> TraceView:
-    trace = SessionTrace(
-        [], list(events), session_figures([], "/project"), "", 0, Flagged()
-    )
-    return made_view(Path("c.jsonl"), trace, 9.0)
 
 
 # Two turns: the first with a step, two bash calls side by side, a
