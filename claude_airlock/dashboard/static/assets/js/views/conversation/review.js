@@ -9,12 +9,23 @@
 import { h } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, isStale } from "../../api.js";
+import {
+  addComment,
+  commentedOn,
+  comments as allComments,
+  linesNamed,
+  pickedLines,
+  placeOf,
+  rewriteComment,
+  scopeOf,
+} from "../../comments.js";
 import { cx, keep, kept, scrollerOf, viewOf } from "../../dom.js";
 import * as fmt from "../../format.js";
 import { followQuery, turnQuery } from "../../filters.js";
 import { memo, useAnswer, useNearEnd } from "../../hooks.js";
 import { currentTurn, keepTurn } from "../../router.js";
-import { Diff } from "../../components/diff.js";
+import { CommentBar, CommentBox, CommentShown } from "../../components/comments.js";
+import { Diff, hunkKey } from "../../components/diff.js";
 import { FilterInput, useFilter } from "../../components/search.js";
 import { treeRows } from "../../components/tree.js";
 import { choiceOf, FilesMap } from "../../components/treemap.js";
@@ -22,9 +33,11 @@ import { CopyButton, Empty, ErrorState, Loading, Tag } from "../../components/ui
 import { Icon } from "../../icons.js";
 import { EventsLink, PartPending, pathIn } from "../parts.js";
 
-/** @import { RefObject } from "preact" */
+/** @import { ComponentChildren, RefObject } from "preact" */
+/** @import { Comment } from "../../comments.js" */
+/** @import { DiffPicked } from "../../components/diff.js" */
 /** @import { Chosen, MapBox } from "../../components/treemap.js" */
-/** @import { FileChange, ReviewAnswer, ReviewFile, ReviewHunk, ReviewPart, ReviewTurn, TraceRead, WholeReview } from "../../types" */
+/** @import { FileChange, ProjectRef, ReviewAnswer, ReviewFile, ReviewHunk, ReviewPart, ReviewTurn, TraceRead, WholeReview } from "../../types" */
 
 // What became of a file, as git says it in a letter
 const BECAME = Object.freeze({
@@ -209,13 +222,87 @@ export function missingSaid(file) {
   ].filter((line) => line !== null);
 }
 
+/** @type {readonly ReviewPart[]} */
+const NO_PARTS = Object.freeze([]);
+
+/**
+ * The comments on a diff, and the one being written: the lines picked for
+ * it, what picks others, and what shows under each line of each hunk, by
+ * the key of the hunk. lost: the comments on lines the diff has no more.
+ * @param {{ parts: readonly ReviewPart[], path: string, comments: readonly Comment[], scope: string }} asked
+ */
+function useCommenting({ parts, path, comments, scope }) {
+  const [chosen, setChosen] = useState(/** @type {DiffPicked | null} */ (null));
+  // Whether every line of it is picked, for the box to open under them,
+  // and whether something is written in it, for a tap not to move it
+  const [writing, setWriting] = useState(false);
+  const [empty, setEmpty] = useState(true);
+  const onPick = useCallback((/** @type {DiffPicked} */ picked, /** @type {boolean} */ done) => {
+    setChosen(picked);
+    setWriting(done);
+    if (!done) setEmpty(true);
+  }, []);
+  const { under, lost } = useMemo(() => {
+    /** @type {Map<string, Map<number, ComponentChildren[]>>} */
+    const said = new Map();
+    /** @type {ComponentChildren[]} */
+    const without = [];
+    /** @param {string} key @param {number} at @param {ComponentChildren} node */
+    const put = (key, at, node) => {
+      const held = said.get(key) ?? new Map();
+      held.set(at, [...(held.get(at) ?? []), node]);
+      said.set(key, held);
+    };
+    for (const comment of comments) {
+      const node = h(CommentShown, {
+        key: comment.id,
+        comment,
+        onRewrite: (text) => rewriteComment(comment.id, text),
+      });
+      const place = placeOf(parts, comment);
+      if (place) put(hunkKey(place.part, place.hunk), place.at, node);
+      else without.push(node);
+    }
+    if (chosen && writing) {
+      const [part, index] = chosen.hunk.split(".").map(Number);
+      const hunk = parts[part ?? 0]?.hunks[index ?? 0];
+      const last = hunk && pickedLines(hunk.lines, chosen.picked).at(-1);
+      if (hunk && last !== undefined) {
+        const on = commentedOn(hunk, chosen.picked);
+        const leave = () => {
+          setChosen(null);
+          setWriting(false);
+          setEmpty(true);
+        };
+        put(
+          chosen.hunk,
+          last,
+          h(CommentBox, {
+            key: "new",
+            on: linesNamed(on),
+            onWritten: (text) => setEmpty(!text.trim()),
+            onDone: (text) => {
+              addComment({ scope, path, text, ...on });
+              leave();
+            },
+            onLeave: leave,
+          }),
+        );
+      }
+    }
+    return { under: said, lost: without };
+  }, [parts, path, comments, scope, chosen, writing]);
+  return { chosen, more: writing && empty, onPick, under, lost };
+}
+
 /**
  * A file's diff once read, read as it is shown and again as more changed
  * it. madeRef: when the trace it is of was made, stale: what reads the
- * review again, for one of a trace made again since.
- * @param {{ file: ReviewFile, slug: string, id: string, turn: number | null, madeRef: RefObject<number>, split: boolean, calls: boolean, stale: () => void }} props
+ * review again, for one of a trace made again since. comments: those on
+ * it, scope: what new ones are kept by.
+ * @param {{ file: ReviewFile, comments: readonly Comment[], scope: string, slug: string, id: string, turn: number | null, madeRef: RefObject<number>, split: boolean, calls: boolean, stale: () => void }} props
  */
-function FileBody({ file, slug, id, turn, madeRef, split, calls, stale }) {
+function FileBody({ file, comments, scope, slug, id, turn, madeRef, split, calls, stale }) {
   const { place, changes, failed, last } = file;
   const { answer, problem, reload } = useAnswer(
     (signal) => api.reviewed(slug, id, place, { turn, made: madeRef.current }, signal),
@@ -244,6 +331,12 @@ function FileBody({ file, slug, id, turn, madeRef, split, calls, stale }) {
           }),
     [whole, slug, id],
   );
+  const { chosen, more, onPick, under, lost } = useCommenting({
+    parts: parts ?? NO_PARTS,
+    path: file.path,
+    comments,
+    scope,
+  });
   if (!whole) {
     if (problem && !old) return h(ErrorState, { problem, retry: reload });
     const lines = Math.min(ROOM.most, file.added + file.removed + ROOM.around);
@@ -255,8 +348,19 @@ function FileBody({ file, slug, id, turn, madeRef, split, calls, stale }) {
   }
   return [
     calls ? h(CallsList, { file: whole, slug, id }) : null,
+    lost.length ? h("div", { class: "dunder" }, lost) : null,
     whole.parts.length
-      ? h(Diff, { parts: whole.parts, path: file.path, split, noteOf, saidOf })
+      ? h(Diff, {
+          parts: whole.parts,
+          path: file.path,
+          split,
+          noteOf,
+          saidOf,
+          chosen,
+          more,
+          onPick,
+          under,
+        })
       : null,
     missingSaid(whole).map((line) => h("p", { key: line, class: "fdiff__note" }, line)),
   ];
@@ -279,9 +383,9 @@ export function PathSaid({ path }) {
 /**
  * A file of the review: its head, which stays in view over its diff and
  * folds it, then the diff, read once it is near the view
- * @param {{ file: ReviewFile, root: string, slug: string, id: string, turn: number | null, madeRef: RefObject<number>, split: boolean, stale: () => void }} props
+ * @param {{ file: ReviewFile, comments: readonly Comment[], scope: string, root: string, slug: string, id: string, turn: number | null, madeRef: RefObject<number>, split: boolean, stale: () => void }} props
  */
-function FileReviewed({ file, root, slug, id, turn, madeRef, split, stale }) {
+function FileReviewed({ file, comments, scope, root, slug, id, turn, madeRef, split, stale }) {
   const box = useRef(/** @type {HTMLElement | null} */ (null));
   const [near, setNear] = useState(false);
   const [open, setOpen] = useState(true);
@@ -354,7 +458,7 @@ function FileReviewed({ file, root, slug, id, turn, madeRef, split, stale }) {
                 ),
               )
             : near
-              ? h(FileBody, { file, slug, id, turn, madeRef, split, calls, stale })
+              ? h(FileBody, { file, comments, scope, slug, id, turn, madeRef, split, calls, stale })
               : h("div", {
                   class: "fdiff fdiff--reading",
                   style: {
@@ -560,11 +664,40 @@ export function filesShown(files, root, chosen, text) {
   );
 }
 
+/** @type {readonly Comment[]} */
+const NO_COMMENTS = Object.freeze([]);
+
+/**
+ * The comments of a scope, and those on each file of it, by its path: the
+ * same list until one of them changes, for its file alone to be drawn
+ * again
+ * @param {string} scope
+ */
+function useComments(scope) {
+  const every = allComments.value;
+  const last = useRef(/** @type {Map<string, Comment[]>} */ (new Map()));
+  return useMemo(() => {
+    const all = every.filter((one) => one.scope === scope);
+    /** @type {Map<string, Comment[]>} */
+    const byPath = new Map();
+    for (const one of all) byPath.set(one.path, [...(byPath.get(one.path) ?? []), one]);
+    for (const [path, some] of byPath) {
+      const was = last.current.get(path);
+      if (was && JSON.stringify(was) === JSON.stringify(some)) byPath.set(path, was);
+    }
+    last.current = byPath;
+    return { all, of: (/** @type {string} */ path) => byPath.get(path) ?? NO_COMMENTS };
+  }, [every, scope]);
+}
+
 /**
  * What a conversation changed, in the turn its link names or in all of it
- * @param {{ slug: string, id: string, trace: TraceRead, root: string }} props
+ * @param {{ slug: string, id: string, trace: TraceRead, project: ProjectRef }} props
  */
-export function Review({ slug, id, trace, root }) {
+export function Review({ slug, id, trace, project }) {
+  const root = project.path;
+  const scope = scopeOf(slug, id);
+  const { all, of: commentsOn } = useComments(scope);
   const [turn, setTurn] = useState(currentTurn);
   const [split, setSplit] = useState(() => kept(SPLIT_KEY) !== null);
   const [map, setMap] = useState(false);
@@ -632,6 +765,8 @@ export function Review({ slug, id, trace, root }) {
               h(FileReview, {
                 key: `${turn ?? ""} ${file.place}`,
                 file,
+                comments: commentsOn(file.path),
+                scope,
                 root,
                 slug,
                 id,
@@ -644,6 +779,12 @@ export function Review({ slug, id, trace, root }) {
           )
         : h(Empty, { text: answer.files.length ? "no such file" : "no file was changed" }),
     ),
+    h(CommentBar, {
+      comments: all,
+      project,
+      conversation: id,
+      pathOf: (path) => pathIn(path, root),
+    }),
     answer.unlisted
       ? h(
           "p",

@@ -46,14 +46,25 @@ const MOST_LINES = 6;
  */
 export const sends = (event) => event.key === "Enter" && !event.shiftKey && !event.isComposing;
 
+// A command of the session before a text of several lines: /btw and what
+// is asked aside
+const COMMAND = /^\/[a-z][\w:-]* (?=[^]*\n)/;
+
 /**
- * What a text in the box asks of the terminal: pasted whole and entered,
- * or for an empty one Enter, which takes what a question offers
+ * What a text in the box asks of the terminal, one after the other:
+ * pasted whole and entered, or for an empty one Enter, which takes what a
+ * question offers. A command before several lines is typed ahead of them:
+ * Claude Code takes one that is pasted with its lines for a prompt.
  * @param {string} text
- * @returns {TerminalAsked}
+ * @returns {TerminalAsked[]}
  */
-export const promptOf = (text) =>
-  text ? { type: "paste", text, enter: true } : { type: "key", key: "Enter" };
+export function promptOf(text) {
+  if (!text) return [{ type: "key", key: "Enter" }];
+  const [command = ""] = COMMAND.exec(text) ?? [];
+  /** @type {TerminalAsked} */
+  const pasted = { type: "paste", text: text.slice(command.length), enter: true };
+  return command ? [{ type: "keys", text: command }, pasted] : [pasted];
+}
 
 /**
  * For a button pressed to leave the focus where it is, and the tablet its
@@ -99,7 +110,9 @@ export function Composer({ text, onText, ready, ask }) {
   const send = async () => {
     if (!ready || sending) return;
     setSending(true);
-    if (await ask(promptOf(text))) onText("");
+    let sent = true;
+    for (const asked of promptOf(text)) sent = sent && (await ask(asked));
+    if (sent) onText("");
     setSending(false);
   };
   return h(

@@ -7,6 +7,7 @@ import { h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api, isAbort, Locked } from "../api.js";
 import { cx, keep, kept } from "../dom.js";
+import { takeDraft } from "../drafts.js";
 import { Scanner } from "../components/ui.js";
 import { Icon } from "../icons.js";
 import { link, startedIn } from "../router.js";
@@ -81,17 +82,18 @@ function Blank({ state, work }) {
 }
 
 /**
- * The terminal of a session, as it is read from its launcher
- * @param {{ launcher: number, work: TerminalWork }} props
+ * The terminal of a session, as it is read from its launcher. page: its
+ * address, for what another page left to be written to it.
+ * @param {{ launcher: number, work: TerminalWork, page: string }} props
  */
-function LiveTerminal({ launcher, work }) {
+function LiveTerminal({ launcher, work, page }) {
   const box = useRef(/** @type {HTMLDivElement | null} */ (null));
   const screen = useRef(/** @type {Screen | null} */ (null));
   const connection = useRef(/** @type {Connection | null} */ (null));
   const [state, setState] = useState(/** @type {TerminalState} */ ({ name: "connecting" }));
   const [notice, setNotice] = useState("");
   const [fitted, setFitted] = useState(() => kept(UNFITTED_KEY) === null);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(() => takeDraft(page));
   // Its columns and rows, null until it was drawn
   const [size, setSize] = useState(/** @type {[number, number] | null} */ (null));
   // Whether the reader scrolled back from its end
@@ -261,7 +263,8 @@ function RunTerminal({ id }) {
     return () => reading.abort();
   }, [id]);
   const work = run && workOf(run);
-  if (work && run.terminal !== null) return h(LiveTerminal, { launcher: run.terminal, work });
+  if (work && run.terminal !== null)
+    return h(LiveTerminal, { launcher: run.terminal, work, page: link.terminal(id) });
   const state = /** @type {TerminalState} */ (
     why ? { name: "refused", why } : { name: "connecting" }
   );
@@ -309,7 +312,7 @@ function StartedTerminal({ slug, launcher }) {
       clearTimeout(next);
     };
   }, [slug, launcher]);
-  return h(LiveTerminal, { launcher, work });
+  return h(LiveTerminal, { launcher, work, page: link.started(slug, launcher) });
 }
 
 /**

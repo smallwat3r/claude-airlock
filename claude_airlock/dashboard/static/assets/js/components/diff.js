@@ -6,12 +6,15 @@
 // lines alone.
 
 import { h } from "preact";
-import { useMemo } from "preact/hooks";
+import { useMemo, useRef } from "preact/hooks";
+import { pickedLines } from "../comments.js";
 import { cx } from "../dom.js";
+import { unseenShown } from "../format.js";
 import { memo } from "../hooks.js";
 import { changedWords, familyOf, markedPieces, openBefore, piecesOf } from "./code.js";
 
 /** @import { ComponentChildren } from "preact" */
+/** @import { Picked } from "../comments.js" */
 /** @import { Left, Piece, Span } from "./code.js" */
 /** @import { ReviewHunk, ReviewPart } from "../types" */
 
@@ -20,6 +23,7 @@ import { changedWords, familyOf, markedPieces, openBefore, piecesOf } from "./co
  * where it is on the other one alone or not known, its pieces, and where
  * it is in the hunk
  * @typedef {object} DiffRow
+ * @property {number} at
  * @property {"same" | "added" | "removed"} kind
  * @property {number | null} old
  * @property {number | null} now
@@ -96,7 +100,7 @@ function runsOf(lines) {
 export function drawnHunk(hunk, path) {
   const { lines } = hunk;
   const family = familyOf(path);
-  const texts = lines.map((line) => line.slice(1));
+  const texts = lines.map((line) => unseenShown(line.slice(1)));
   const runs = runsOf(lines);
   /** @type {Map<number, Span[]>} */
   const words = new Map();
@@ -139,6 +143,7 @@ export function drawnHunk(hunk, path) {
     if (kind !== "removed") open.now = read.left;
     /** @type {DiffRow} */
     const row = {
+      at,
       kind,
       old: kind === "added" ? null : old,
       now: kind === "removed" ? null : now,
@@ -169,35 +174,32 @@ export function CodePieces({ pieces }) {
   );
 }
 
-/** @param {{ at: number | null }} props */
+/**
+ * The number of a line on a side, which picks it: a number is drawn and
+ * not text, and the lines of a hunk are picked from the keyboard by the
+ * button of its head
+ * @param {{ at: number | null }} props
+ */
 const LineNumber = ({ at }) =>
   h("span", { class: "dline__n", "data-n": at === null ? "" : String(at), "aria-hidden": "true" });
 
 /**
- * A line of a diff in one column
- * @param {{ row: DiffRow }} props
+ * A line of a diff, of one side of it in two columns, nothing where the
+ * other side alone has one. picked: whether it is among those picked.
+ * @param {{ row: DiffRow | null, side?: "old" | "now", picked?: boolean }} props
  */
-function UnifiedLine({ row }) {
-  return h(
-    "div",
-    { class: `dline dline--${row.kind}` },
-    h(LineNumber, { at: row.old }),
-    h(LineNumber, { at: row.now }),
-    h("code", { class: "dline__code" }, h(CodePieces, { pieces: row.pieces }), "\n"),
-  );
-}
-
-/**
- * A line of one side of a diff in two columns, nothing where the other
- * side alone has one
- * @param {{ row: DiffRow | null, side: "old" | "now" }} props
- */
-function SideLine({ row, side }) {
+function Line({ row, side, picked = false }) {
   if (!row) return h("div", { class: "dline dline--none" });
   return h(
     "div",
-    { class: `dline dline--${row.kind}` },
-    h(LineNumber, { at: row[side] }),
+    {
+      class: cx("dline", `dline--${row.kind}`, picked && "dline--picked"),
+      "data-at": String(row.at),
+      "data-side": side,
+    },
+    side
+      ? h(LineNumber, { at: row[side] })
+      : [h(LineNumber, { at: row.old }), h(LineNumber, { at: row.now })],
     h("code", { class: "dline__code" }, h(CodePieces, { pieces: row.pieces }), "\n"),
   );
 }
@@ -224,12 +226,103 @@ export function hunkSaid(hunk) {
 }
 
 /**
- * A hunk: where it is in the file, what is said of it beside that, and
- * its lines
- * @param {{ hunk: ReviewHunk, path: string, split: boolean, children?: ComponentChildren }} props
+ * The line of a hunk an element is of the number of, or of any part of
+ * where any is asked for, and the column it is in
+ * @param {EventTarget | Element | null} target
+ * @param {boolean} [any]
+ * @returns {{ at: number, side: Picked["side"], on: Element } | null}
  */
-function Hunk({ hunk, path, split, children }) {
+function lineAt(target, any = false) {
+  if (!(target instanceof Element) || !(any || target.closest(".dline__n"))) return null;
+  const line = target.closest("[data-at]");
+  if (!(line instanceof HTMLElement)) return null;
+  const { at, side } = line.dataset;
+  return { at: Number(at), side: side === "old" || side === "now" ? side : null, on: line };
+}
+
+/**
+ * What the lines of a hunk are picked with: a press on the number of one,
+ * dragged over others by a mouse, or on another with shift. By a finger,
+ * which scrolls as it is dragged, a tap on one, then on the last of them
+ * while nothing is written yet (more).
+ * @param {Picked | null} picked
+ * @param {boolean} more
+ * @param {(picked: Picked, done: boolean) => void} onPick done: whether
+ *   the last of them is picked too
+ */
+function usePicking(picked, more, onPick) {
+  const from = useRef(/** @type {{ at: number, side: Picked["side"] } | null} */ (null));
+  /** @param {PointerEvent} event @param {boolean} done */
+  const pick = (event, done) => {
+    const start = from.current;
+    const over = lineAt(document.elementFromPoint(event.clientX, event.clientY), true);
+    const box = /** @type {Element} */ (event.currentTarget);
+    if (!start) return;
+    const inside = over && over.side === start.side && box.contains(over.on);
+    onPick(
+      { side: start.side, from: start.at, to: inside ? over.at : (picked?.to ?? start.at) },
+      done,
+    );
+  };
+  return {
+    onPointerDown: (/** @type {PointerEvent} */ event) => {
+      const line = event.button === 0 ? lineAt(event.target) : null;
+      if (!line) return;
+      const goesOn =
+        picked &&
+        picked.side === line.side &&
+        (event.shiftKey || (event.pointerType !== "mouse" && more));
+      if (event.pointerType === "mouse") event.preventDefault();
+      if (goesOn) {
+        onPick({ ...picked, to: line.at }, true);
+        return;
+      }
+      from.current = line;
+      if (event.pointerType === "mouse") {
+        /** @type {Element} */ (event.currentTarget).setPointerCapture(event.pointerId);
+        onPick({ side: line.side, from: line.at, to: line.at }, false);
+      }
+    },
+    onPointerMove: (/** @type {PointerEvent} */ event) => {
+      if (from.current && event.pointerType === "mouse") pick(event, false);
+    },
+    onPointerUp: (/** @type {PointerEvent} */ event) => {
+      if (from.current) pick(event, true);
+      from.current = null;
+    },
+    onPointerCancel: () => {
+      from.current = null;
+    },
+  };
+}
+
+/**
+ * A hunk: where it is in the file, what is said of it beside that, and
+ * its lines. picked: those of them picked, more: whether others can be
+ * added to them, see usePicking. under: what is shown under a line, by
+ * where it is in the hunk.
+ * @param {{ hunk: ReviewHunk, path: string, split: boolean, picked: Picked | null, more: boolean, onPick: (picked: Picked, done: boolean) => void, under: ReadonlyMap<number, ComponentChildren> | undefined, children?: ComponentChildren }} props
+ */
+function Hunk({ hunk, path, split, picked, more, onPick, under, children }) {
   const { rows, sides } = useMemo(() => drawnHunk(hunk, path), [hunk, path]);
+  const taken = useMemo(
+    () => new Set(picked ? pickedLines(hunk.lines, picked) : []),
+    [hunk, picked],
+  );
+  const picking = usePicking(picked, more, onPick);
+  /** @param {(DiffRow | null)[]} drawn */
+  const after = (...drawn) => {
+    const held = new Set(drawn.map((row) => row?.at));
+    return [...held].map((at) => {
+      const said = at === undefined ? undefined : under?.get(at);
+      return said ? h("div", { key: `under-${at}`, class: "dunder" }, said) : null;
+    });
+  };
+  // From its first line changed to its last, for the keyboard
+  const whole = () => {
+    const changed = hunk.lines.flatMap((line, at) => (line.startsWith(" ") ? [] : [at]));
+    onPick({ side: null, from: changed[0] ?? 0, to: changed.at(-1) ?? 0 }, true);
+  };
   return h(
     "div",
     { class: "dhunk" },
@@ -245,23 +338,50 @@ function Hunk({ hunk, path, split, children }) {
         hunkSaid(hunk),
       ),
       children,
+      h(
+        "button",
+        {
+          class: "dhunk__comment",
+          type: "button",
+          title:
+            "Comment on these lines. On some of them alone, press the number of one, or drag over those of several",
+          onClick: whole,
+        },
+        "comment",
+      ),
     ),
     h(
       "div",
-      { class: "dhunk__lines" },
+      { class: "dhunk__lines", ...picking },
       split
-        ? sides.map(([was, is], at) =>
+        ? sides.map(([was, is], at) => [
             h(
               "div",
               { key: at, class: "dpair" },
-              h(SideLine, { row: was, side: "old" }),
-              h(SideLine, { row: is, side: "now" }),
+              h(Line, { row: was, side: "old", picked: isTaken(was, "old") }),
+              h(Line, { row: is, side: "now", picked: isTaken(is, "now") }),
             ),
-          )
-        : rows.map((row, at) => h(UnifiedLine, { key: at, row })),
+            after(was, is),
+          ])
+        : rows.map((row, at) => [h(Line, { key: at, row, picked: taken.has(row.at) }), after(row)]),
     ),
   );
+
+  /**
+   * @param {DiffRow | null} row
+   * @param {"old" | "now"} side
+   */
+  function isTaken(row, side) {
+    return row !== null && taken.has(row.at) && (picked?.side ?? side) === side;
+  }
 }
+
+/**
+ * The key a hunk is known by among those of a diff
+ * @param {number} part
+ * @param {number} hunk
+ */
+export const hunkKey = (part, hunk) => `${part}.${hunk}`;
 
 /**
  * The digits of the longest line number of some parts
@@ -278,20 +398,41 @@ const digitsOf = (parts) =>
   );
 
 /**
+ * The lines picked of a diff: the hunk they are in, by its key
+ * @typedef {{ hunk: string, picked: Picked }} DiffPicked
+ */
+
+/**
  * The diff of a file, a part after another. noteOf: what is said over a
  * part, by its place. saidOf: what is said beside where a hunk is, given
- * the one before it in its part.
- * @param {{ parts: readonly ReviewPart[], path: string, split: boolean, noteOf: (at: number) => ComponentChildren, saidOf: (hunk: ReviewHunk, before: ReviewHunk | undefined) => ComponentChildren }} props
+ * the one before it in its part. chosen: the lines picked, more: whether
+ * a tap adds to them, onPick told of others. under: what is shown under
+ * the lines of each hunk, by its key.
+ * @param {{ parts: readonly ReviewPart[], path: string, split: boolean, noteOf: (at: number) => ComponentChildren, saidOf: (hunk: ReviewHunk, before: ReviewHunk | undefined) => ComponentChildren, chosen: DiffPicked | null, more: boolean, onPick: (chosen: DiffPicked, done: boolean) => void, under: ReadonlyMap<string, ReadonlyMap<number, ComponentChildren>> }} props
  */
-function DiffDrawn({ parts, path, split, noteOf, saidOf }) {
+function DiffDrawn({ parts, path, split, noteOf, saidOf, chosen, more, onPick, under }) {
   return h(
     "div",
     { class: cx("fdiff", split && "fdiff--split"), style: { "--digits": String(digitsOf(parts)) } },
     parts.map((part, at) => [
       noteOf(at),
-      part.hunks.map((hunk, index) =>
-        h(Hunk, { key: `${at}.${index}`, hunk, path, split }, saidOf(hunk, part.hunks[index - 1])),
-      ),
+      part.hunks.map((hunk, index) => {
+        const key = hunkKey(at, index);
+        return h(
+          Hunk,
+          {
+            key,
+            hunk,
+            path,
+            split,
+            picked: chosen?.hunk === key ? chosen.picked : null,
+            more,
+            onPick: (picked, done) => onPick({ hunk: key, picked }, done),
+            under: under.get(key),
+          },
+          saidOf(hunk, part.hunks[index - 1]),
+        );
+      }),
     ]),
   );
 }

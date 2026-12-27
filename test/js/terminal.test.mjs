@@ -111,8 +111,18 @@ test("enter sends what is in the box, not with shift nor at the end of a compose
 });
 
 test("a prompt is pasted and entered, an empty one is enter alone", () => {
-  assert.deepEqual(promptOf("a\nb"), { type: "paste", text: "a\nb", enter: true });
-  assert.deepEqual(promptOf(""), ENTER);
+  assert.deepEqual(promptOf("a\nb"), [{ type: "paste", text: "a\nb", enter: true }]);
+  assert.deepEqual(promptOf(""), [ENTER]);
+});
+
+test("a command before several lines is typed, and what comes after it pasted", () => {
+  assert.deepEqual(promptOf("/btw why\nthis?"), [
+    keys("/btw "),
+    { type: "paste", text: "why\nthis?", enter: true },
+  ]);
+  for (const text of ["/btw why", "/home/me/a.py is\nlong", "a /btw b\nc"]) {
+    assert.deepEqual(promptOf(text), [{ type: "paste", text, enter: true }]);
+  }
 });
 
 test("the characters are as large as lets the whole terminal show, within bounds", () => {

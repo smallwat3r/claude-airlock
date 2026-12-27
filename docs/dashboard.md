@@ -339,6 +339,15 @@ The other tabs:
   limiter and its tests the largest, in green for the lines added, paler
   where lines were removed too](img/dashboard-files.png)
 
+  To ask about lines, click a line's number, or drag over several, and
+  write a comment. The bar at the bottom takes your comments to a
+  session: **ask aside** puts them as a `/btw` question, which leaves
+  what Claude is working on alone, and **to a subagent** has the work
+  done by one. Without a running session they go to a new one, or you
+  can copy them. You see the prompt in the terminal page's box first,
+  to edit and send yourself. Comments stay in your browser until you
+  remove them.
+
 - **net**: every place the session connected to, with its traffic each
   way, failures in red and hosts no session reached before marked new,
   and its DNS lookups. When the egress proxy denied requests, a box

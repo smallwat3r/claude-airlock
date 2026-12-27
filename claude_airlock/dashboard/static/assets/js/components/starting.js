@@ -7,6 +7,7 @@ import { h } from "preact";
 import { useId } from "preact/hooks";
 import { signal } from "@preact/signals";
 import { api, Locked } from "../api.js";
+import { leaveDraft } from "../drafts.js";
 import { goLocked, link } from "../router.js";
 import * as store from "../store.js";
 import { toast } from "./toasts.js";
@@ -19,19 +20,26 @@ const REFUSED_MS = 15_000;
 const asking = signal(false);
 
 /**
- * Start a session in a project and go to its terminal, or say why not
+ * Start a session in a project and go to its terminal, or say why not.
+ * draft: what is to be in the box it is written to from. Whether it was
+ * started.
  * @param {{ slug: string, name: string }} project
+ * @param {string} [draft]
  */
-export async function startSession({ slug, name }) {
-  if (asking.value) return;
+export async function startSession({ slug, name }, draft = "") {
+  if (asking.value) return false;
   asking.value = true;
   toast(`starting a session in ${name}`);
   try {
     const { launcher } = await api.start(slug);
-    location.assign(link.started(slug, launcher));
+    const page = link.started(slug, launcher);
+    if (draft) leaveDraft(page, draft);
+    location.assign(page);
+    return true;
   } catch (problem) {
     if (problem instanceof Locked) goLocked();
     else toast(`not started: ${said(problem)}`, "critical", { ms: REFUSED_MS });
+    return false;
   } finally {
     asking.value = false;
   }

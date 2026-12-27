@@ -218,7 +218,8 @@ runs](docs/img/dashboard-timeline.png)
   ran it, how it ended and where it connected.
 - **Every change.** Each file a session changed as one diff, for the
   whole session or one turn, with the call that made each change and
-  why, and a map of them sized by the lines changed.
+  why, and a map of them sized by the lines changed. Comment on lines
+  to ask a session about them.
 - **Every connection.** Each host reached, with its traffic each way
   and what was refused or denied, and a diagram of which projects
   reached which hosts.

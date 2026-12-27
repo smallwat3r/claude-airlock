@@ -206,15 +206,15 @@ function spentItems(figures, leads = {}) {
 /**
  * What the conversation changed in each file, then the files written outside the project, the
  * files it read and the searches it made, those outside the project
- * first, and the pages it fetched. root: where the project is.
- * @param {{ slug: string, id: string, trace: TraceRead, root: string, opened: Opened }} props
+ * first, and the pages it fetched
+ * @param {{ slug: string, id: string, trace: TraceRead, project: ProjectRef, opened: Opened }} props
  */
-function FilesTab({ slug, id, trace, root, opened }) {
+function FilesTab({ slug, id, trace, project, opened }) {
   const { figures } = trace;
   const { counted } = figures;
   const outside = figures.written_outside;
   return [
-    h(Review, { slug, id, trace, root }),
+    h(Review, { slug, id, trace, project }),
     h(
       "div",
       { class: "boxes boxes--wide files-boxes" },
@@ -775,7 +775,7 @@ function TraceShown({ slug, id, answer, reading, embedded, q, tab }) {
     events: { count: trace.events, keep: true, render: () => timeline },
     commands: { keep: true, render: () => h(CommandsTab, { slug, id, trace, live, tail, opened }) },
     context: { render: () => h(ToldTab, { slug, id, told: trace.told }) },
-    files: { render: () => h(FilesTab, { slug, id, trace, root: project.path, opened }) },
+    files: { render: () => h(FilesTab, { slug, id, trace, project, opened }) },
     network: {
       count: trace.tally.network.connections,
       render: () => h(NetworkTab, { trace, live }),
