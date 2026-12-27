@@ -1,10 +1,13 @@
 // The terminal as the page draws it: xterm.js in the dashboard's colours,
 // its characters as large as the room there is lets the whole of it show.
+// It is there to be read: what is typed goes in the box under it (dock.js),
+// and it answers nothing a program asks its terminal, which tmux did.
 
 import { Terminal } from "@xterm/xterm";
 import { followSwipes } from "./swipe.js";
 
 /** @import { ITheme } from "@xterm/xterm" */
+/** @import { Cursor } from "./prompt.js" */
 
 // The sizes of its characters, in pixels: the one they are measured at,
 // which a terminal made to fill the page is read at too, the largest and
@@ -48,6 +51,8 @@ const SHOW_CURSOR = "\x1b[?47h\x1b[?47l";
 // The contrast a colour is brought to where a program puts it on another
 // than the background
 const CONTRAST = 4.5;
+// What a program sets the colours of its terminal by: the page keeps its own
+const COLOUR_CODES = [4, 10, 11, 12];
 
 /**
  * @param {CSSStyleDeclaration} style
@@ -92,51 +97,34 @@ export const sizeFor = (room, cell) => [
 ];
 
 /**
- * Have the terminal answer nothing by itself: a program asks its terminal
- * what it is or where its cursor stands, and tmux, the one it runs in, has
- * answered. A second answer would be typed into the program.
- * @param {Terminal} terminal
+ * Whether the terminal takes a key: to scroll by a page alone. The others
+ * are the page's, Tab to leave it among them.
+ * @param {Pick<KeyboardEvent, "key" | "shiftKey">} event
  */
-function silence(terminal) {
-  const { parser } = terminal;
-  const taken = () => true;
-  for (const id of [
-    { final: "c" },
-    { prefix: ">", final: "c" },
-    { final: "n" },
-    { prefix: "?", final: "n" },
-    { intermediates: "$", final: "p" },
-    { prefix: "?", intermediates: "$", final: "p" },
-    { final: "t" },
-  ]) {
-    parser.registerCsiHandler(id, taken);
-  }
-  parser.registerDcsHandler({ intermediates: "$", final: "q" }, taken);
-  // The colours, asked for or set: the page keeps its own
-  for (const id of [4, 10, 11, 12]) parser.registerOscHandler(id, taken);
-}
+export const scrollsBy = ({ key, shiftKey }) =>
+  shiftKey && (key === "PageUp" || key === "PageDown");
 
 export class Screen {
   /**
    * @param {HTMLElement} box What it is drawn in
-   * @param {(text: string) => void} typed Told what is typed into it
    * @param {(away: boolean) => void} scrolled Told whether it shows
    * something else than its end
    */
-  constructor(box, typed, scrolled) {
+  constructor(box, scrolled) {
     this.box = box;
     const style = getComputedStyle(document.documentElement);
     this.terminal = new Terminal({
       fontFamily: style.getPropertyValue("--font-mono").trim(),
       fontSize: MEASURED,
       scrollback: SCROLLBACK,
+      disableStdin: true,
       minimumContrastRatio: CONTRAST,
       theme: themeOf(style),
       // A link a session writes leads nowhere, as in the rest of the pages
       linkHandler: { activate: () => {} },
     });
-    silence(this.terminal);
-    this.terminal.onData(typed);
+    for (const code of COLOUR_CODES) this.terminal.parser.registerOscHandler(code, () => true);
+    this.terminal.attachCustomKeyEventHandler(scrollsBy);
     this.terminal.onScroll(() => {
       const { viewportY, baseY } = this.terminal.buffer.active;
       scrolled(viewportY < baseY);
@@ -209,7 +197,25 @@ export class Screen {
     return sizeFor(this.room, this.cell);
   }
 
-  /** Scroll to its end, where a session is read and typed */
+  /**
+   * Where its cursor is, and what the screen shows before it
+   * @returns {Cursor}
+   */
+  cursor() {
+    const shown = this.terminal.buffer.active;
+    const { cursorX: column, cursorY: row } = shown;
+    const lines = Array.from({ length: row + 1 }, (_, at) =>
+      shown.getLine(shown.baseY + at)?.translateToString(true, 0, at === row ? column : undefined),
+    );
+    return { row, column, before: lines.join("\n") };
+  }
+
+  /** Whether a part of its text is selected, to be copied */
+  selected() {
+    return this.terminal.hasSelection();
+  }
+
+  /** Scroll to its end, where a session is read */
   toEnd() {
     this.terminal.scrollToBottom();
   }

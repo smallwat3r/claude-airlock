@@ -97,9 +97,15 @@ and the HTTPS address set up above.
 3. Press `terminal`, on the session's page or in the overview.
 
 Write in the box at the bottom: Enter sends, Shift-Enter starts a new
-line. The buttons above it are the keys a tablet's keyboard lacks. You can
-also tap the terminal to type straight into it, and swipe to scroll back:
-`latest` takes you to the end again.
+line. While the box is empty, Enter, Escape, `ctrl-c` and the arrows go
+to the session, to answer a question or interrupt Claude. The buttons
+above it do the same on a tablet. To pick one of a question's choices,
+send its number. Any longer text is only entered once the session shows
+it, so it never accepts a choice for you: if Claude is asking something,
+the box keeps your text and says so.
+
+The terminal itself is only for reading: select its text to copy it, and
+swipe to scroll back. `latest` takes you to the end again.
 
 The terminal on the host stays open and shows the same thing. While you
 look at the page, the session is as wide and as high as the tablet, on

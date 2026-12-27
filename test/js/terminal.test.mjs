@@ -5,8 +5,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { linesOf, MOST_TYPED, Outbox } from "/assets/js/terminal/connection.js";
-import { promptOf, sends } from "/assets/js/terminal/dock.js";
-import { bytesOf, fontFor, sizeFor } from "/assets/js/terminal/screen.js";
+import { handedOn, sends, writes } from "/assets/js/terminal/dock.js";
+import { givePrompt, isWritten, pastesOf } from "/assets/js/terminal/prompt.js";
+import { bytesOf, fontFor, scrollsBy, sizeFor } from "/assets/js/terminal/screen.js";
 import { followSwipes, glided } from "/assets/js/terminal/swipe.js";
 
 /** @import { TerminalAsked } from "../../claude_airlock/dashboard/static/assets/js/types" */
@@ -110,18 +111,126 @@ test("enter sends what is in the box, not with shift nor at the end of a compose
   assert.equal(sends({ ...enter, key: "a" }), false);
 });
 
-test("a prompt is pasted and entered, an empty one is enter alone", () => {
-  assert.deepEqual(promptOf("a\nb"), [{ type: "paste", text: "a\nb", enter: true }]);
-  assert.deepEqual(promptOf(""), [ENTER]);
+/** A key pressed alone */
+const pressed = (/** @type {string} */ key) => ({
+  key,
+  shiftKey: false,
+  ctrlKey: false,
+  altKey: false,
+  metaKey: false,
+  isComposing: false,
 });
 
-test("a command before several lines is typed, and what comes after it pasted", () => {
-  assert.deepEqual(promptOf("/btw why\nthis?"), [
-    keys("/btw "),
-    { type: "paste", text: "why\nthis?", enter: true },
-  ]);
+test("an empty box hands on the keys that answer a question or stop it, none once it is written in", () => {
+  const interrupt = { ...pressed("c"), ctrlKey: true };
+  assert.equal(handedOn(pressed("Escape"), ""), "Escape");
+  assert.equal(handedOn(pressed("ArrowUp"), ""), "Up");
+  assert.equal(handedOn(interrupt, ""), "C-c");
+  for (const event of [pressed("Escape"), pressed("ArrowUp"), interrupt]) {
+    assert.equal(handedOn(event, "a"), null);
+  }
+  // Tab leaves the box, and the rest is the browser's
+  for (const event of [
+    pressed("Tab"),
+    pressed("c"),
+    pressed("toString"),
+    { ...pressed("v"), ctrlKey: true },
+    { ...pressed("c"), metaKey: true },
+    { ...pressed("ArrowLeft"), altKey: true },
+    { ...pressed("Escape"), isComposing: true },
+  ]) {
+    assert.equal(handedOn(event, ""), null);
+  }
+});
+
+test("over the terminal what writes or pastes goes to the box, and a page up or down scrolls it", () => {
+  assert.equal(writes(pressed("a")), true);
+  assert.equal(writes({ ...pressed("v"), ctrlKey: true }), true);
+  assert.equal(writes({ ...pressed("c"), metaKey: true }), false);
+  for (const key of ["Tab", "Enter", "Shift", "PageUp"]) assert.equal(writes(pressed(key)), false);
+  assert.equal(scrollsBy({ key: "PageUp", shiftKey: true }), true);
+  assert.equal(scrollsBy({ key: "PageUp", shiftKey: false }), false);
+  assert.equal(scrollsBy({ key: "Tab", shiftKey: true }), false);
+});
+
+/** A cursor at the end of what is shown */
+const cursorAfter = (/** @type {string} */ before) => ({
+  row: before.split("\n").length - 1,
+  column: before.length - before.lastIndexOf("\n") - 1,
+  before,
+});
+
+/**
+ * A session, and what it was asked. shows: what its screen has before the
+ * cursor once it was asked something, the same as ever for a question.
+ * @param {(asked: TerminalAsked, before: string) => string} shows
+ */
+function session(shows) {
+  let before = "> ";
+  /** @type {TerminalAsked[]} */
+  const asked = [];
+  return {
+    asked,
+    ask: async (/** @type {TerminalAsked} */ one) => {
+      asked.push(one);
+      before = shows(one, before);
+      return true;
+    },
+    cursor: () => cursorAfter(before),
+    pause: async () => {},
+  };
+}
+/** What a prompt shows of what it is asked */
+const atPrompt = (/** @type {TerminalAsked} */ asked, /** @type {string} */ before) =>
+  "text" in asked ? before + asked.text.replaceAll("\n", "\n  ") : before;
+const atQuestion = (/** @type {TerminalAsked} */ _, /** @type {string} */ before) => before;
+/** @returns {TerminalAsked} */
+const paste = (/** @type {string} */ text) => ({ type: "paste", text });
+
+test("a prompt is pasted, and entered once the session shows it", async () => {
+  const given = session(atPrompt);
+  assert.equal(await givePrompt("fix\nthis", given), "given");
+  assert.deepEqual(given.asked, [paste("fix\nthis"), ENTER]);
+});
+
+test("what a question does not take is not entered: that would accept what it offers", async () => {
+  const given = session(atQuestion);
+  assert.equal(await givePrompt("no", given), "unseen");
+  assert.deepEqual(given.asked, [paste("no")]);
+});
+
+test("a character alone is typed: the choice of a question, or a prompt that is entered", async () => {
+  const question = session(atQuestion);
+  assert.equal(await givePrompt("2", question), "given");
+  assert.deepEqual(question.asked, [keys("2")]);
+  const prompt = session(atPrompt);
+  assert.equal(await givePrompt("y", prompt), "given");
+  assert.deepEqual(prompt.asked, [keys("y"), ENTER]);
+});
+
+test("an empty box is enter alone, and what is not sent is not entered", async () => {
+  const given = session(atPrompt);
+  assert.equal(await givePrompt("", given), "given");
+  assert.deepEqual(given.asked, [ENTER]);
+  assert.equal(await givePrompt("fix", { ...given, ask: async () => false }), "unsent");
+});
+
+test("a text is written where the cursor went to its end, or to what stands for it", () => {
+  const was = cursorAfter("> ");
+  const long = "word ".repeat(9);
+  assert.equal(isWritten(long, was, cursorAfter("> word word word\n  word word")), true);
+  assert.equal(isWritten("a\nb\n", was, cursorAfter("> [Pasted text #1 +2 lines]")), true);
+  assert.equal(isWritten("/a.png", was, cursorAfter("> [Image #2]")), true);
+  assert.equal(isWritten("no", was, cursorAfter("> n")), false);
+  // On the screen already, by a cursor that did not move
+  const menu = cursorAfter("say no\n  ");
+  assert.equal(isWritten("no", menu, menu), false);
+});
+
+test("a command before several lines is pasted ahead of them", () => {
+  assert.deepEqual(pastesOf("/btw why\nthis?"), ["/btw ", "why\nthis?"]);
   for (const text of ["/btw why", "/home/me/a.py is\nlong", "a /btw b\nc"]) {
-    assert.deepEqual(promptOf(text), [{ type: "paste", text, enter: true }]);
+    assert.deepEqual(pastesOf(text), [text]);
   }
 });
 

@@ -45,11 +45,6 @@ MOST_VIEWS = 4
 READ_BYTES = 64 * 1024
 # Seconds a client of tmux is given to end once its input is closed
 LEAVE_SECONDS = 2.0
-# Seconds between a paste of several lines and the Enter after it. Not
-# every program is told where a paste ends: line mode where it reads with
-# editline (see PASTE_GAP of chat/terminal/console.py) goes by how close
-# together it comes, and would take the Enter for one of its line breaks
-ENTER_AFTER = 0.4
 # What a page is told when there is no more to show
 OVER = "the session's window is closed"
 TOO_MANY = f"{MOST_VIEWS} pages show this terminal already, close one"
@@ -262,12 +257,8 @@ class View:
                 self._give(tmux, *control.typing(self._pane, text))
             case wire.Pressed(key):
                 self._give(tmux, control.pressing(self._pane, key))
-            case wire.Pasted(text, entered):
+            case wire.Pasted(text):
                 self._paste(tmux, text)
-                if entered:
-                    if "\n" in text:
-                        time.sleep(ENTER_AFTER)
-                    self._give(tmux, control.pressing(self._pane, wire.Key.ENTER))
             case wire.Fitted(size):
                 self._tmux.fit(self, size)
 

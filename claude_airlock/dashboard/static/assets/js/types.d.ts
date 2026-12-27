@@ -297,7 +297,7 @@ export type TerminalKey =
 export type TerminalAsked =
   | { type: "keys"; text: string }
   | { type: "key"; key: TerminalKey }
-  | { type: "paste"; text: string; enter: boolean }
+  | { type: "paste"; text: string }
   | { type: "fit"; size: [number, number] | null };
 
 /** A line of what it is told: its view first, bytes as base64. */

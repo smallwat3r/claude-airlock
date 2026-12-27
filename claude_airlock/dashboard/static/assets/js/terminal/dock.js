@@ -8,7 +8,7 @@ import { Icon } from "../icons.js";
 import { MOST_TYPED } from "./connection.js";
 import { STATES } from "./head.js";
 
-/** @import { TargetedKeyboardEvent, TargetedPointerEvent } from "preact" */
+/** @import { RefObject, TargetedKeyboardEvent, TargetedPointerEvent } from "preact" */
 /** @import { IconName } from "../icons.js" */
 /** @import { TerminalAsked, TerminalKey, TerminalState, TerminalWork } from "../types" */
 
@@ -35,6 +35,16 @@ const KEYS = [
     { key: "Enter", name: "Enter", word: "enter" },
   ],
 ];
+// The keys an empty box hands on, by their names in a browser: those that
+// answer what a session asks, or stop it. Tab is not one, it leaves the box.
+/** @type {Readonly<Record<string, TerminalKey>>} */
+const HANDED_ON = Object.freeze({
+  Escape: "Escape",
+  ArrowUp: "Up",
+  ArrowDown: "Down",
+  ArrowLeft: "Left",
+  ArrowRight: "Right",
+});
 // The most lines the box shows at once where the browser does not size it
 // by what is in it, see .composer__text
 const MOST_LINES = 6;
@@ -46,25 +56,25 @@ const MOST_LINES = 6;
  */
 export const sends = (event) => event.key === "Enter" && !event.shiftKey && !event.isComposing;
 
-// A command of the session before a text of several lines: /btw and what
-// is asked aside
-const COMMAND = /^\/[a-z][\w:-]* (?=[^]*\n)/;
+/**
+ * The key of the session's that one pressed in the box is, null for one
+ * that is the box's own: any while there is something in it
+ * @param {Pick<KeyboardEvent, "key" | "shiftKey" | "ctrlKey" | "altKey" | "metaKey" | "isComposing">} event
+ * @param {string} text What is in the box
+ * @returns {TerminalKey | null}
+ */
+export function handedOn({ key, shiftKey, ctrlKey, altKey, metaKey, isComposing }, text) {
+  if (text || isComposing || shiftKey || altKey || metaKey) return null;
+  if (ctrlKey) return key === "c" ? "C-c" : null;
+  return Object.hasOwn(HANDED_ON, key) ? HANDED_ON[key] : null;
+}
 
 /**
- * What a text in the box asks of the terminal, one after the other:
- * pasted whole and entered, or for an empty one Enter, which takes what a
- * question offers. A command before several lines is typed ahead of them:
- * Claude Code takes one that is pasted with its lines for a prompt.
- * @param {string} text
- * @returns {TerminalAsked[]}
+ * Whether a key pressed over the terminal writes, or pastes, in the box
+ * @param {Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey">} event
  */
-export function promptOf(text) {
-  if (!text) return [{ type: "key", key: "Enter" }];
-  const [command = ""] = COMMAND.exec(text) ?? [];
-  /** @type {TerminalAsked} */
-  const pasted = { type: "paste", text: text.slice(command.length), enter: true };
-  return command ? [{ type: "keys", text: command }, pasted] : [pasted];
-}
+export const writes = ({ key, ctrlKey, metaKey }) =>
+  ctrlKey || metaKey ? key === "v" : key.length === 1;
 
 /**
  * For a button pressed to leave the focus where it is, and the tablet its
@@ -102,17 +112,18 @@ export function KeyBar({ ready, ask }) {
 }
 
 /**
- * The box a prompt is written in: kept as it is until the session has it
- * @param {{ text: string, onText: (text: string) => void, ready: boolean, ask: (asked: TerminalAsked) => Promise<boolean> }} props
+ * The box a prompt is written in: kept as it is until the session has it.
+ * Empty, it hands on the keys that answer what the session asks. box: where
+ * the page finds it, to write in it. give: gives the session what was
+ * written, and says whether it has it.
+ * @param {{ text: string, onText: (text: string) => void, ready: boolean, ask: (asked: TerminalAsked) => Promise<boolean>, give: (text: string) => Promise<boolean>, box: RefObject<HTMLTextAreaElement | null> }} props
  */
-export function Composer({ text, onText, ready, ask }) {
+export function Composer({ text, onText, ready, ask, give, box }) {
   const [sending, setSending] = useState(false);
   const send = async () => {
     if (!ready || sending) return;
     setSending(true);
-    let sent = true;
-    for (const asked of promptOf(text)) sent = sent && (await ask(asked));
-    if (sent) onText("");
+    if (await give(text)) onText("");
     setSending(false);
   };
   return h(
@@ -124,6 +135,7 @@ export function Composer({ text, onText, ready, ask }) {
       h("span", { class: "composer__prompt", "aria-hidden": "true" }, ">"),
       h("textarea", {
         class: "composer__text",
+        ref: box,
         rows: Math.min(MOST_LINES, text.split("\n").length),
         maxLength: MOST_TYPED,
         value: text,
@@ -134,9 +146,11 @@ export function Composer({ text, onText, ready, ask }) {
         onInput: (/** @type {{ currentTarget: HTMLTextAreaElement }} */ { currentTarget }) =>
           onText(currentTarget.value),
         onKeyDown: (/** @type {TargetedKeyboardEvent<HTMLTextAreaElement>} */ event) => {
-          if (!sends(event)) return;
+          const key = handedOn(event, text);
+          if (!key && !sends(event)) return;
           event.preventDefault();
-          send();
+          if (!key) send();
+          else if (ready) ask({ type: "key", key });
         },
       }),
     ),

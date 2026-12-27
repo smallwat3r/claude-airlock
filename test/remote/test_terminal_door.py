@@ -118,7 +118,6 @@ class FakeDoorTest(LauncherTest):
         fake.chmod(0o755)
         self.log = self.work / "tmux-log"
         monkeypatch.setenv("FAKE_TMUX_LOG", str(self.log))
-        monkeypatch.setattr(door, "ENTER_AFTER", 0.0)
         pane = Pane(str(self.work / "tmux.sock"), "proj", "%0")
         self.door = door.TerminalDoor(self.host, door.Tmux(str(fake), pane))
         self.cleanup.callback(self.door.close)
@@ -167,14 +166,10 @@ class ViewTest(FakeDoorTest):
         ]
 
     @pytest.mark.parametrize("text", ["one", "one\ntwo; #{x}\n"])
-    def test_a_prompt_is_pasted_through_a_buffer_then_entered(
-        self, text: str, monkeypatch: pytest.MonkeyPatch
-    ):
-        waited: list[float] = []
-        monkeypatch.setattr(door, "ENTER_AFTER", 0.25)
-        monkeypatch.setattr(door.time, "sleep", waited.append)
+    def test_a_paste_goes_through_a_buffer_and_waits_to_be_entered(self, text: str):
         page = self.shown()
-        page.ask(Pasted(text, entered=True))
+        page.ask(Pasted(text))
+        page.ask(Pressed(Key.ENTER))
         page.ask(Typed("a"))
         page.until(lambda: page.shown.endswith(b"a"))
         loaded = next(one for one in self.commands() if one[0] == "load-buffer")
@@ -184,15 +179,6 @@ class ViewTest(FakeDoorTest):
             f"copy-mode -q -t '%0' ; paste-buffer -p -d -b {loaded[2]} -t '%0'",
             "copy-mode -q -t '%0' ; send-keys -t '%0' Enter",
         ]
-        # What reads no marks of a paste takes what comes at once for it
-        assert (0.25 in waited) is ("\n" in text)
-
-    def test_a_paste_that_is_not_entered_waits_to_be(self):
-        page = self.shown()
-        page.ask(Pasted("one", entered=False))
-        page.ask(Typed("a"))
-        page.until(lambda: page.shown.endswith(b"a"))
-        assert not [one for one in self.commands() if one[-1].endswith("Enter")]
 
     @pytest.mark.parametrize("happened", ["resize", "pause"])
     def test_it_is_drawn_anew_at_another_size_and_when_it_was_behind(
@@ -387,7 +373,8 @@ class RealTmuxTest(LauncherTest):
         assert page.size == [80, 20]
         page.ask(Typed("h\u00e9 ; #{x} \\ '\r"))
         page.until(lambda: 'got "h\u00e9 ; #{x} \\\\ \'\\n"'.encode() in page.shown)
-        page.ask(Pasted("one\ntwo", entered=True))
+        page.ask(Pasted("one\ntwo"))
+        page.ask(Pressed(Key.ENTER))
         page.until(lambda: b"got 'one\\n'" in page.shown)
         page.until(lambda: b"got 'two\\n'" in page.shown)
 
@@ -402,7 +389,8 @@ class RealTmuxTest(LauncherTest):
         self.page.ask(Pressed(Key.ENTER))
         self.page.until(lambda: b"got 'a\\x02a\\n'" in self.page.shown)
         self.tmux("copy-mode", "-t", "%0")
-        self.page.ask(Pasted("a", entered=True))
+        self.page.ask(Pasted("a"))
+        self.page.ask(Pressed(Key.ENTER))
         self.page.until(lambda: b"got 'a\\n'" in self.page.shown)
         assert not ran.exists()
 

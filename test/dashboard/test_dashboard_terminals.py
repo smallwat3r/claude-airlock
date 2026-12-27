@@ -165,7 +165,7 @@ class ShownTest(TerminalsTest):
         path = f"{SHOWN}/{self.shown().view()}"
         wanted = [
             wire.Typed("é"),
-            wire.Pasted("one\ntwo", entered=True),
+            wire.Pasted("one\ntwo"),
             wire.Fitted(wire.Size(100, 40)),
             wire.Pressed(wire.Key.INTERRUPT),
         ]

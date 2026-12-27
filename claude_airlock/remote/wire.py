@@ -8,8 +8,8 @@ Of a terminal the container asks (see Asked):
   {"type": "keys", "text": TEXT}                  text typed, as a
                                                   terminal sends it
   {"type": "key", "key": KEY}                     a key pressed, see Key
-  {"type": "paste", "text": TEXT, "enter": BOOL}  text pasted, and
-                                                  entered
+  {"type": "paste", "text": TEXT}                 text pasted, to be
+                                                  entered with a key
   {"type": "fit", "size": [COLUMNS, ROWS]}        the window made that
                                                   size, or with null as
                                                   it was
@@ -110,10 +110,9 @@ class Pressed:
 
 @dataclass(frozen=True)
 class Pasted:
-    """Text pasted, and entered when it says so."""
+    """Text pasted, entered with a key of its own."""
 
     text: str
-    entered: bool
 
 
 @dataclass(frozen=True)
@@ -172,8 +171,7 @@ def asked(line: bytes) -> Asked:
         case {"type": "key", "key": str(key)}:
             return Pressed(Key(key))
         case {"type": "paste", "text": text}:
-            pasted = _NOT_PASTED.sub("", _LINE_BREAK.sub("\n", _text(text)))
-            return Pasted(pasted, said.get("enter") is True)
+            return Pasted(_NOT_PASTED.sub("", _LINE_BREAK.sub("\n", _text(text))))
         case {"type": "fit", "size": size}:
             return Fitted(_size(size))
     raise ValueError("nothing the terminal can be asked for")
@@ -190,8 +188,8 @@ def asking(wanted: Asked) -> bytes:
             return _line({"type": "keys", "text": text})
         case Pressed(key):
             return _line({"type": "key", "key": key.value})
-        case Pasted(text, entered):
-            return _line({"type": "paste", "text": text, "enter": entered})
+        case Pasted(text):
+            return _line({"type": "paste", "text": text})
         case Fitted(size):
             return _line({"type": "fit", "size": size})
 

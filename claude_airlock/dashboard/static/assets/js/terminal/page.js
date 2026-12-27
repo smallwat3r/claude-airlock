@@ -1,7 +1,8 @@
 // The page of a running session's terminal: what it shows as it shows it,
 // under a bar that says whose it is (head.js), over the keys and the box to
-// write in (dock.js). That of a session just started from the dashboard is
-// shown from its first line on, before docker has the session.
+// write in (dock.js), the one place it is written to from. That of a
+// session just started from the dashboard is shown from its first line on,
+// before docker has the session.
 
 import { h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -12,13 +13,14 @@ import { Scanner } from "../components/ui.js";
 import { Icon } from "../icons.js";
 import { link, startedIn } from "../router.js";
 import { runName } from "../views/parts.js";
-import { Connection, MOST_TYPED } from "./connection.js";
-import { Composer, KeyBar, keepFocus, Outcome, Told } from "./dock.js";
+import { Connection } from "./connection.js";
+import { Composer, handedOn, KeyBar, keepFocus, Outcome, Told, writes } from "./dock.js";
 import { Head, STATES } from "./head.js";
 import { uncovered } from "./keyboard.js";
+import { givePrompt } from "./prompt.js";
 import { bytesOf, Screen } from "./screen.js";
 
-/** @import { TargetedClipboardEvent } from "preact" */
+/** @import { TargetedKeyboardEvent } from "preact" */
 /** @import { Run, TerminalAsked, TerminalState, TerminalTold, TerminalWork } from "../types" */
 
 // Where a browser keeps that its reader has the session's window left as
@@ -31,6 +33,12 @@ const STILL_MS = 250;
 // times: its image can have to be built first
 const LOOK_MS = 3000;
 const MOST_LOOKS = 600;
+// A reader with a keyboard of their own: on a tablet, the box taking the
+// focus would raise the keyboard over the terminal
+const KEYBOARD = "(hover: hover) and (pointer: fine)";
+// What is said of a text the session does not show, see givePrompt
+const UNSEEN =
+  "not entered: the session does not show it. Clear the box to answer a question, with the number of a choice or the arrows and enter";
 // Why the terminal of a run is not asked for
 const NONE = "this session has no terminal to show: it is over, or runs outside tmux";
 
@@ -90,6 +98,7 @@ function LiveTerminal({ launcher, work, page }) {
   const box = useRef(/** @type {HTMLDivElement | null} */ (null));
   const screen = useRef(/** @type {Screen | null} */ (null));
   const connection = useRef(/** @type {Connection | null} */ (null));
+  const written = useRef(/** @type {HTMLTextAreaElement | null} */ (null));
   const [state, setState] = useState(/** @type {TerminalState} */ ({ name: "connecting" }));
   const [notice, setNotice] = useState("");
   const [fitted, setFitted] = useState(() => kept(UNFITTED_KEY) === null);
@@ -119,6 +128,19 @@ function LiveTerminal({ launcher, work, page }) {
   };
 
   /**
+   * Give the session what was written, and say whether it has it
+   * @param {string} text
+   */
+  const give = async (text) => {
+    const drawn = screen.current;
+    if (!drawn) return false;
+    const pause = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const came = await givePrompt(text, { ask, cursor: () => drawn.cursor(), pause });
+    if (came === "unseen") setNotice(UNSEEN);
+    return came === "given";
+  };
+
+  /**
    * Make the session's window a size, or let it go back to its own. Not
    * said where it was not sent: a page that is not connected holds no
    * size, and asks again once it is.
@@ -128,7 +150,7 @@ function LiveTerminal({ launcher, work, page }) {
 
   useEffect(() => {
     if (!box.current) return undefined;
-    const drawn = new Screen(box.current, (text) => ask({ type: "keys", text }), setAway);
+    const drawn = new Screen(box.current, setAway);
     /** @param {TerminalTold} told */
     const take = async (told) => {
       if ("screen" in told) {
@@ -149,6 +171,10 @@ function LiveTerminal({ launcher, work, page }) {
       drawn.close();
     };
   }, [launcher]);
+
+  useEffect(() => {
+    if (matchMedia(KEYBOARD).matches) written.current?.focus();
+  }, []);
 
   // The room for the terminal, by the box as it is without the tablet's
   // keyboard: that covers it, and does not make it another size
@@ -189,13 +215,21 @@ function LiveTerminal({ launcher, work, page }) {
     keep(UNFITTED_KEY, fitted ? "1" : null);
     setFitted(!fitted);
   };
-  /** @param {TargetedClipboardEvent<HTMLDivElement>} event */
-  const pasted = (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const text = event.clipboardData?.getData("text/plain") ?? "";
-    if (text.length > MOST_TYPED) setNotice("not pasted: the text is too long");
-    else if (text) ask({ type: "paste", text, enter: false });
+  // What is typed over the terminal is written in the box: with the focus
+  // moved to it as the key goes down, it is where the key arrives
+  const write = () => written.current?.focus();
+  /** @param {TargetedKeyboardEvent<HTMLDivElement>} event */
+  const onKeyDown = (event) => {
+    const key = handedOn(event, draft);
+    // Of a part that is selected, ctrl-c is to copy it
+    if (key && !(key === "C-c" && screen.current?.selected())) {
+      event.preventDefault();
+      if (ready) ask({ type: "key", key });
+      write();
+    } else if (writes(event)) write();
+  };
+  const onClick = () => {
+    if (!screen.current?.selected()) write();
   };
 
   return [
@@ -206,7 +240,7 @@ function LiveTerminal({ launcher, work, page }) {
       h(
         "div",
         { class: "tty__room" },
-        h("div", { class: "tty__screen", ref: box, onPasteCapture: pasted }),
+        h("div", { class: "tty__screen", ref: box, onClick, onKeyDownCapture: onKeyDown }),
       ),
       size ? null : h(Blank, { state, work }),
       away
@@ -230,7 +264,9 @@ function LiveTerminal({ launcher, work, page }) {
       notice ? h(Told, { tone: "critical", glyph: "×", text: notice }) : null,
       over ? null : h(KeyBar, { ready, ask }),
       // What was written and not sent stays, for the reader to copy
-      over && !draft ? null : h(Composer, { text: draft, onText: setDraft, ready, ask }),
+      over && !draft
+        ? null
+        : h(Composer, { text: draft, onText: setDraft, ready, ask, give, box: written }),
     ),
   ];
 }

@@ -28,8 +28,7 @@ class AskedTest:
             Typed("ls\r"),
             Typed("\x1b[A\x03 é 界"),
             *(Pressed(key) for key in Key),
-            Pasted("one\n\ttwo", entered=True),
-            Pasted("one", entered=False),
+            Pasted("one\n\ttwo"),
             Fitted(Size(100, 30)),
             Fitted(None),
         ],
@@ -101,8 +100,8 @@ class AskedTest:
         ],
     )
     def test_a_paste_is_text_and_line_breaks_alone(self, text: str, pasted: str):
-        line = json.dumps({"type": "paste", "text": text, "enter": 1}).encode()
-        assert wire.asked(line) == Pasted(pasted, entered=False)
+        line = json.dumps({"type": "paste", "text": text}).encode()
+        assert wire.asked(line) == Pasted(pasted)
 
     @pytest.mark.parametrize(
         ("size", "made"),
