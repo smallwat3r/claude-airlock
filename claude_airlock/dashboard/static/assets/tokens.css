@@ -378,6 +378,18 @@
   --color-limit: #4a4232;
 }
 
+/* For a finger: what is pressed is higher, the text as it is */
+@media (pointer: coarse) {
+  :root {
+    --size-control: 2.125rem;
+    --size-control-sm: 1.875rem;
+    --size-row: 2.125rem;
+    --size-topbar: 2.75rem;
+    --size-target: 1.875rem;
+    --size-statusline: 1.875rem;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --duration-instant: 0ms;

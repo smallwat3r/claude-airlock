@@ -664,6 +664,13 @@ svg {
 }
 
 @media (min-width: 72rem) {
+  /* The table before the log first, whole, then half each */
+  .split {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 4fr);
+  }
+}
+
+@media (min-width: 80rem) {
   .split {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
@@ -1183,9 +1190,32 @@ svg {
   min-width: var(--size-cell-min);
 }
 
+/* On a tablet every column stays in sight, by its meters: they shorten,
+   then leave their figures alone, and the processes to what the row opens
+   on */
+@media (max-width: 80rem) {
+  .table--top .hbar__track {
+    --cells-room: calc(var(--size-bar-width) / 2);
+  }
+
+  .table--top .col-latest {
+    min-width: calc(var(--size-cell-min) / 2);
+  }
+}
+
 @media (max-width: 64rem) {
   .table--top .col-latest {
     display: none;
+  }
+}
+
+@media (max-width: 56rem) {
+  .table--top :is(.hbar__track, .spark, .col-pids) {
+    display: none;
+  }
+
+  .table--top .cpu {
+    margin-left: 0;
   }
 }
 
@@ -4030,10 +4060,17 @@ button.ev__link[aria-pressed="true"] {
   font-size: var(--text-xs);
 }
 
+/* What the sessions do is always in sight, the path at the other end is
+   what gives way */
 .sl__side {
   display: flex;
+  flex: none;
   min-width: 0;
   overflow: hidden;
+}
+
+.sl__side--end {
+  flex: 0 1 auto;
 }
 
 .sl__seg {
@@ -4046,6 +4083,7 @@ button.ev__link[aria-pressed="true"] {
 }
 
 .sl__side--end .sl__seg {
+  flex: none;
   border-right: 0;
   border-left: var(--size-hairline) solid var(--color-border-subtle);
 }
@@ -4094,6 +4132,7 @@ button.ev__link[aria-pressed="true"] {
 
 .sl__side--end .sl__seg--quiet:first-child {
   display: block;
+  flex: 0 1 auto;
   max-width: var(--size-state);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4227,6 +4266,7 @@ button.ev__link[aria-pressed="true"] {
   }
 
   .sl__side {
+    flex: 0 1 auto;
     flex-wrap: wrap;
   }
 
