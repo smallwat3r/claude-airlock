@@ -2077,6 +2077,16 @@ class ImportNamesTest(LauncherTest):
         assert len(self.planned(text).stand_ins) == 98
         assert capsys.readouterr().err == ""
 
+    def test_what_a_link_in_a_project_leads_to_name_has_its_place(self, capsys):
+        # A session follows the link as Claude Code does on the host, and
+        # what another left by a name that is not there would be read
+        docs = self.project / "docs"
+        docs.mkdir()
+        (docs / "notes.md").write_text("@../../.claude/gone.md\n")
+        (self.project / "notes.md").symlink_to("docs/notes.md")
+        assert self.planned(f"@{self.project}/notes.md\n").stand_ins == ["gone.md"]
+        assert capsys.readouterr().err == ""
+
     def test_a_name_with_a_nul_in_it_is_nothing(self, capsys):
         # No file has such a name: none to mount, none a session could
         # have left, and nothing to say

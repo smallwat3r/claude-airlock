@@ -95,7 +95,7 @@ _ESCAPED = re.compile(r"\\([ \[\]])")
 # (file=@notes.txt).
 _IMPORT_AT = re.compile(
     rf"(?:\A|(?<=[{_SPACES}*_`\[\])>])|(?<=\\[!-/:-@\[-`{{-~])|(?<=---))"
-    rf"@(?![{_SPACES}#]|\\(?! |<!--))"
+    rf"@(?![{_SPACES}#\\])"
 )
 # The path can end at each of those marks too, at a picture, and outside
 # of a link at the backslash ahead of a bracket. Ahead of the heading it
@@ -945,7 +945,7 @@ class NamedImports:
             if not self._look.parse(len(path)):
                 return
             yield path
-            if led != path and self._is_file_apart(led, path):
+            if led != path and self._is_apart(led, path):
                 yield led
 
     def _names_of(self, text: str) -> Iterator[str]:
@@ -967,15 +967,16 @@ class NamedImports:
         if not whole:
             self.cut = "a file with more names in it than are tried"
 
-    def _is_file_apart(self, led: str, path: str) -> bool:
-        """Whether a path is a file in a place of its own: not that of the
-        other, which the path of a directory a link leads to can be. By
-        where each is, as two names of one file (a hard link) have what
-        it names looked for in two places."""
+    def _is_apart(self, led: str, path: str) -> bool:
+        """Whether a path is no file yet, or one in a place of its own:
+        not that of the other, which the path of a directory a link leads
+        to can be. By where each is, as two names of one file (a hard
+        link) have what it names looked for in two places. One that is
+        not there is a session's to write, and is given its place."""
         if not (self._look.step() and self._look.parse(len(led))):
             return False
         if not os.path.isfile(led):
-            return False
+            return True
         places = self._place(led), self._place(path)
         return None not in places and places[0] != places[1]
 

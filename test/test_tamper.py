@@ -1157,6 +1157,7 @@ class TamperingTest(LauncherTest):
         ("@docs/coding\\ standards.md", "docs/coding standards.md"),
         ("@docs/a.md\\ ", "docs/a.md"),
         ("@docs/a\\b.md", "docs/a"),
+        ("@docs/a.md\\[x\\] then", "docs/a.md"),
         # Without a space at its end, and with what else is there
         ("@docs/a(1)\\ \\ ", "docs/a(1)"),
         # A bracket in the text of a link, with the backslash it needs
