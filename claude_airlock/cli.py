@@ -783,10 +783,11 @@ def _checked(check: PendingCheck, name: str, ending: Ending) -> Checked:
 def _hold_resumed(handover: Handover | None, checked: Checked) -> None:
     """Start no session the user asked a chat to go on with (/resume)
     once one that could write the launcher's checkout is over, when its
-    check named files of the launcher that changed, or could not be run:
-    the next session is started and sandboxed by them, and its maker of
-    views runs them on the host as it starts (see dashboard/host). Said,
-    with how to go on once they are read."""
+    check named files of the launcher that changed, could not be run or
+    was cut before it got to all of them: the next session is started and
+    sandboxed by them, and its maker of views runs them on the host as it
+    starts (see dashboard/host). Said, with how to go on once they are
+    read."""
     if handover is None or not handover.session or checked is Checked.RAN:
         return
     warn(

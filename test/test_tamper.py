@@ -1889,6 +1889,26 @@ class LauncherItselfTest:
         assert check.report() is tamper.Checked.LAUNCHER_CHANGED
         assert "files of claude-airlock itself have changed" in capsys.readouterr().err
 
+    def test_a_check_cut_by_its_deadline_says_so_whichever_look_it_cut(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        # A file of the launcher that a look did not get to is not known
+        # to be as it was: for a chat that is no check that found nothing
+        own = self.checkout / "claude_airlock" / "cli.py"
+        spent = Budget(
+            0.0, most_bytes=bounded.MOST_PARSED_BYTES, most_steps=bounded.MOST_STEPS
+        )
+        whole = tamper.HostCheck.take([str(self.checkout)], "", [], "")
+        with unittest.mock.patch.object(tamper, "check_budget", return_value=spent):
+            cut = tamper.HostCheck.take([str(self.checkout)], "", [], "")
+            own.write_text("import os\n")
+            assert whole.report() is tamper.Checked.NOT_ALL_MADE
+        assert cut.report() is tamper.Checked.NOT_ALL_MADE
+        said = capsys.readouterr().err
+        assert said.count("is NOT ALL MADE") == 2
+        assert "itself have changed" not in said
+        assert whole.report() is tamper.Checked.LAUNCHER_CHANGED
+
     def test_what_python_would_run_from_the_top_of_the_checkout_is_named(
         self, capsys: pytest.CaptureFixture[str]
     ):

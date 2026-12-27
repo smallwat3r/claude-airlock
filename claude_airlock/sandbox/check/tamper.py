@@ -79,6 +79,9 @@ class Checked(enum.Enum):
     # It could not be run now: what the session left is not known yet
     NOT_RUN = enum.auto()
     RAN = enum.auto()
+    # It ran, and its deadline cut a look of it: what that did not get to
+    # is not known (see report_not_all_made), the launcher's files with it
+    NOT_ALL_MADE = enum.auto()
     # It ran, and named files of the launcher itself that changed, which
     # start and sandbox the next session (see report_build_changes)
     LAUNCHER_CHANGED = enum.auto()
@@ -288,17 +291,17 @@ class HostCheck:
         if self.build is not None:
             build = build_fingerprint(self.watched, self.git_configs, work=work)
             own = report_build_changes(self.build, build, of)
-        report_not_all_made(
-            not_all_looked_at(self.before, self.build or {}),
-            not_all_looked_at(after, build),
-            of,
-        )
+        started = not_all_looked_at(self.before, self.build or {})
+        ended = not_all_looked_at(after, build)
+        report_not_all_made(started, ended, of)
         if self.projects_taken:
             planted = planted_projects(
                 self.projects, self.own_projects, self.claude_dir
             )
             report_projects(planted, of)
-        return Checked.LAUNCHER_CHANGED if own else Checked.RAN
+        if own:
+            return Checked.LAUNCHER_CHANGED
+        return Checked.NOT_ALL_MADE if started or ended else Checked.RAN
 
 
 def _carried(

@@ -360,10 +360,15 @@ class ChatTest(LineModeTest):
 class ResumeHeldTest:
     """A session a chat goes on with is not started once one that could
     write the launcher's checkout is over, when its check named files of
-    the launcher, or could not be run: they start and sandbox it."""
+    the launcher, could not be run or was not all made: they start and
+    sandbox it."""
 
     def test_it_is_said_with_how_to_go_on(self, capsys: pytest.CaptureFixture[str]):
-        for checked in (tamper.Checked.LAUNCHER_CHANGED, tamper.Checked.NOT_RUN):
+        for checked in (
+            tamper.Checked.LAUNCHER_CHANGED,
+            tamper.Checked.NOT_RUN,
+            tamper.Checked.NOT_ALL_MADE,
+        ):
             handover = Handover(SESSION)
             cli._hold_resumed(handover, checked)
             assert handover.session == ""
