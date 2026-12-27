@@ -148,7 +148,12 @@ function runningCells(run) {
       ),
       h("a", { class: "row-link__anchor", href: link.run(run.id) }, run.project.name),
     ],
-    h("span", { class: "cell-name", title: name }, name),
+    h(
+      "span",
+      { class: "cell-line" },
+      h("span", { class: "cell-name", title: name }, name),
+      run.terminal ? h("a", { class: "link", href: link.terminal(run.id) }, "terminal") : null,
+    ),
     h(Length, { run }),
     point
       ? h(Meter, {

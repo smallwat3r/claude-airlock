@@ -216,6 +216,9 @@ class Settings:
     # The address the dashboard is reached at from other machines, that of
     # a proxy the user runs in front of it (tailscale serve), "" for none
     dashboard_url: str = ""
+    # Whether the dashboard shows the terminal of a session in tmux and
+    # types into it, at that address alone, see remote/door.py
+    dashboard_terminal: bool = False
     # None is ~/claude-shared when it exists, "" no shared directory
     shared_dir: str | None = None
     extra_dirs: tuple[str, ...] = ()
@@ -834,6 +837,15 @@ SETTINGS = (
         loosens=None,
     ),
     Setting(
+        "DASHBOARD_TERMINAL",
+        Kind.SWITCH,
+        "1 has the dashboard show the terminal of a session in tmux and type into"
+        " it, at the address of DASHBOARD_URL",
+        # Whoever types there is the user to the session
+        environment=False,
+        loosens=None,
+    ),
+    Setting(
         "SHARED_DIR",
         Kind.NAME,
         "scratch directory shared between sessions, empty for none",
@@ -1032,7 +1044,8 @@ def load_settings(env: Mapping[str, str], config_file: str) -> Settings:
     file its setting does not take, also where the environment wins: it
     is as wrong at the next launch, and what the environment loosens is
     told against it, see loosened. And so does a setting the environment
-    is not to say, see Setting.environment."""
+    is not to say, see Setting.environment, and the terminal of the
+    dashboard without an address of HTTPS to show it at."""
     file_values = _read_config_file(config_file)
     defaults = Settings()
     known = {setting.variable for setting in SETTINGS} | SESSION_SAID
@@ -1063,7 +1076,15 @@ def load_settings(env: Mapping[str, str], config_file: str) -> Settings:
 
     # Each as its kind gives it, which the fields of Settings are typed for
     values = {setting.field: read(setting) for setting in SETTINGS}
-    return dataclasses.replace(defaults, **values)
+    settings = dataclasses.replace(defaults, **values)
+    if settings.dashboard_terminal and not settings.dashboard_url.startswith("https:"):
+        # Over HTTP the key to type with would go to anything else that
+        # answers under the same name
+        raise Fatal(
+            f"{config_file}: {variable('dashboard_terminal')}=1 needs an https"
+            f" address in {variable('dashboard_url')}"
+        )
+    return settings
 
 
 def loosened(env: Mapping[str, str], config_file: str) -> list[str]:

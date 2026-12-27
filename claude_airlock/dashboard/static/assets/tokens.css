@@ -86,6 +86,8 @@
   --size-control: 1.625rem;
   --size-control-sm: 1.5rem;
   --size-input-lg: 2.5rem;
+  /* The least a key of a terminal's bar is wide */
+  --size-key: 3.25rem;
   --size-row: 1.625rem;
   /* The least a control is high, WCAG 2.5.8 */
   --size-target: 1.5rem;

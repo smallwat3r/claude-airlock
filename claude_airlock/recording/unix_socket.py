@@ -1,11 +1,13 @@
 """A Unix socket the launcher waits on for one session, for what it puts
 next to the session to connect to: the door in front of the SSH agent
-(see ssh_agent.py), and the socket gVisor tells what runs to (see
-gvisor.py). The user's alone: no session is given the directory it is in,
-and nothing but the user and root is to connect to it."""
+(see ssh_agent.py), the socket gVisor tells what runs to (see gvisor.py),
+and the one the dashboard has the session's terminal from (see
+remote/door.py). The user's alone: no session is given the directory it
+is in, and nothing but the user and root is to connect to it."""
 
 from __future__ import annotations
 
+import glob
 import hashlib
 import os
 import socket
@@ -18,6 +20,25 @@ from ..files import private_dir
 SOCKET_PATH = 107
 
 
+def _short_name(session: str) -> str:
+    """What a session is called in the path of its socket."""
+    return hashlib.sha256(session.encode()).hexdigest()[:12]
+
+
+def sockets_of(directory: str, session: str) -> list[str]:
+    """The sockets of a session in a directory, the latest made first: a
+    launcher that was killed leaves its own behind."""
+
+    def made(path: str) -> float:
+        try:
+            return os.stat(path).st_mtime
+        except OSError:
+            return 0.0
+
+    found = glob.glob(os.path.join(glob.escape(directory), f"{_short_name(session)}-*"))
+    return sorted(found, key=made, reverse=True)
+
+
 class PrivateSocket:
     """A socket of a kind that waits for connections, in a directory of
     the user's alone and of mode 0600 itself, by a short name of the
@@ -28,8 +49,8 @@ class PrivateSocket:
     def __init__(
         self, directory: str, session: str, kind: socket.SocketKind, backlog: int
     ) -> None:
-        name = hashlib.sha256(session.encode()).hexdigest()[:12]
-        self.path = os.path.join(private_dir(directory), f"{name}-{os.getpid()}.sock")
+        name = f"{_short_name(session)}-{os.getpid()}.sock"
+        self.path = os.path.join(private_dir(directory), name)
         if len(self.path.encode()) > SOCKET_PATH:
             raise OSError(f"the path of its socket is too long: {self.path}")
         with suppress(FileNotFoundError):

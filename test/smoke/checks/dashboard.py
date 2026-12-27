@@ -4,7 +4,8 @@ the loopback and the API to the key alone, nothing is answered under
 another name, the code of the address lets one browser in, once, its
 port is published on the loopback alone, it is confined as it is started
 to be, what it is kept from of the state directory is covered where it
-looks, and its proxy lets it list the containers and nothing else.
+looks, the socket a launcher shows a terminal at is one it reaches, and
+its proxy lets it list the containers and nothing else.
 
 Usage: dashboard.py ADDRESS"""
 
@@ -13,6 +14,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import socket
 import subprocess
 import sys
 from urllib.parse import urlsplit
@@ -25,6 +27,7 @@ from claude_airlock.dashboard.host.sidecar import (
     DASHBOARD_DOCKER,
     TOKEN_FILE,
 )
+from claude_airlock.recording.unix_socket import PrivateSocket
 from claude_airlock.settings import detect_host
 
 address = urlsplit(sys.argv[1])
@@ -105,6 +108,20 @@ for covered in host.state.covered():
     require(
         seen.returncode == 0 and not seen.stdout.strip(),
         f"{covered} is not covered where the dashboard looks: {seen}",
+    )
+
+# Read-only as the state directory is there. On Linux alone: Docker
+# Desktop's machine reaches no socket of the host
+if sys.platform == "linux":
+    CONNECTS = "import socket, sys; socket.socket(socket.AF_UNIX).connect(sys.argv[1])"
+    listening = PrivateSocket(
+        host.state.terminals_dir, "claude-smoke", socket.SOCK_STREAM, 1
+    )
+    reached = inside("python3", "-c", CONNECTS, listening.path)
+    listening.close()
+    require(
+        reached.returncode == 0,
+        f"it does not reach where a launcher shows a terminal: {reached}",
     )
 
 # It has a proxy where the host has a Docker socket to give it

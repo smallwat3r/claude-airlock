@@ -4,7 +4,8 @@ Every session on the machine, for every project, in your browser. Watch
 what Claude does while it works, or go back over a finished
 conversation: what it ran, where it connected, the files it changed and
 how hard its sandbox worked. The dashboard only reads what the launcher
-records. It never starts, stops or changes a session.
+records, unless you also turn on
+[typing into a session](#prompting-a-session-from-the-dashboard).
 
 ![The overview: four running sessions with their uptime, memory, CPU,
 processes, calls, failures, subagents, cost and network, the sessions
@@ -75,6 +76,34 @@ Without Tailscale, forward the port over SSH and open the address
 ```
 ssh -L 29480:127.0.0.1:29480 you@host
 ```
+
+### Prompting a session from the dashboard
+
+The dashboard can show a running session's terminal, live, and type into
+it, so you can prompt Claude, answer its questions or interrupt it from a
+tablet. It is off by default. It needs a Linux host, tmux 3.2 or later,
+and the HTTPS address set up above.
+
+1. Add these to `~/.config/claude-airlock/config`:
+
+   ```
+   CLAUDE_AIRLOCK_TMUX=1
+   CLAUDE_AIRLOCK_DASHBOARD_TERMINAL=1
+   ```
+
+2. Start a session, then sign the tablet in again with a new address
+   from `claude-airlock --dashboard`.
+3. Press `terminal`, on the session's page or in the overview.
+
+Write in the box at the bottom: Enter sends, Shift-Enter starts a new
+line. The buttons above it are the keys a tablet's keyboard lacks. You can
+also tap the terminal to type straight into it, and swipe to scroll back:
+`latest` takes you to the end again.
+
+The terminal on the host stays open and shows the same thing. While you
+look at the page, the session is as wide and as high as the tablet, on
+the host too. It goes back to its own size when you leave the page, lock
+the tablet or press `fit`. The tablet remembers if you turned `fit` off.
 
 ### Without a port
 
@@ -380,6 +409,13 @@ A query is words, which must all match, and keys with values:
   development server of your project, or whatever takes the dashboard's
   port once it stops. Close the dashboard's tabs when no session runs,
   and make a new key if something you do not trust answered there.
+- **Typing into a session**, when you turn it on, takes a second key.
+  Only a browser signed in at the HTTPS address gets it, never one on
+  127.0.0.1. Whoever has it can do what you can in a session's terminal:
+  prompt Claude, run commands in the sandbox, allow a host. They cannot
+  start a session or run anything on the host. Anything else served under
+  the same tailnet name gets the key too, whatever its port, so do not
+  serve what you do not trust there. `--new-key` replaces both keys.
 - **What it reads.** The launcher's records, Claude Code's transcripts,
   the launcher's configuration and the egress proxy's log, all
   read-only. Nothing a session keeps secret, such as the SSH agent or

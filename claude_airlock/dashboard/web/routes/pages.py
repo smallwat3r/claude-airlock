@@ -1,4 +1,5 @@
-"""The page of the dashboard, and the way in."""
+"""The page of the dashboard, the way in, and the page of a session's
+terminal."""
 
 from __future__ import annotations
 
@@ -9,9 +10,11 @@ from fastapi.responses import FileResponse, RedirectResponse, Response
 
 from ...access import CODE_PARAMETER
 from ..dependencies import ServedDep
+from ..terminals import TERMINAL_PAGE
 
-# The first of the pages
+# The first of the pages, and the one of a terminal
 INDEX = "index.html"
+TERMINAL = "terminal.html"
 # The longest code a request may give to get in
 MOST_CODE = 200
 
@@ -27,15 +30,25 @@ def page(
     ] = None,
 ) -> Response:
     """The page, or with a code of one use the way in (see Codes of
-    access.py): the token is set as a cookie, and the address the
-    browser is sent on to holds the code no more. A code taken before,
-    past its time or never made leads to the page that says how to get
-    in."""
+    access.py): the token is set as a cookie, and the key to the
+    terminals where it is given one (see Access.terminal_cookie), and the
+    address the browser is sent on to holds the code no more. A code
+    taken before, past its time or never made leads to the page that says
+    how to get in."""
     if code is None:
         return FileResponse(held.static / INDEX)
     if not held.codes.take(code):
         return RedirectResponse("/#/locked", status_code=303)
     entered = RedirectResponse("/", status_code=303)
-    cookie = held.access.cookie(request.headers.get("host"))
-    entered.headers.append("set-cookie", cookie)
+    named = request.headers.get("host")
+    for cookie in (held.access.cookie(named), held.access.terminal_cookie(named)):
+        if cookie is not None:
+            entered.headers.append("set-cookie", cookie)
     return entered
+
+
+@router.get(TERMINAL_PAGE)
+def terminal(held: ServedDep) -> Response:
+    """The page of a session's terminal, the session named after the # of
+    its address."""
+    return FileResponse(held.static / TERMINAL)

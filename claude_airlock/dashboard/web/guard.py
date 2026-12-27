@@ -7,18 +7,21 @@ the app adds."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ...settings import variable
-from ..access import SECURITY_HEADERS, Access
+from ..access import SECURITY_HEADERS, TERMINAL_PAGE_HEADERS, Access
 from ..api import API
+from .terminals import TERMINAL_PAGE, TERMINALS
 
 type Headers = list[tuple[bytes, bytes]]
 
 
-def _header_pairs(cache: str) -> Headers:
+def _header_pairs(cache: str, headers: Mapping[str, str] = SECURITY_HEADERS) -> Headers:
     """The headers every answer has, with how it may be cached."""
-    named = {**SECURITY_HEADERS, "Cache-Control": cache}
+    named = {**headers, "Cache-Control": cache}
     return [(name.lower().encode(), value.encode()) for name, value in named.items()]
 
 
@@ -30,6 +33,7 @@ def _header_pairs(cache: str) -> Headers:
 OURS = frozenset(name for name, _ in _header_pairs(""))
 OF_API = _header_pairs("no-store")
 OF_PAGES = _header_pairs("no-cache")
+OF_TERMINAL_PAGE = _header_pairs("no-cache", TERMINAL_PAGE_HEADERS)
 # What a request to a name the dashboard does not answer to is told: the
 # user who put a proxy in front of it reads there what is missing
 OTHER_NAME = (
@@ -41,7 +45,8 @@ OTHER_NAME = (
 class Guard:
     """One request made to a name the dashboard does not answer to is
     refused (421), as DNS rebinding makes them, one of a method that is
-    not GET too (405), and the headers of every answer are set."""
+    not GET too (405), but for what types into a terminal (POST), and the
+    headers of every answer are set."""
 
     def __init__(self, app: ASGIApp, access: Access) -> None:
         self.app = app
@@ -53,14 +58,19 @@ class Guard:
             return
         path: str = scope["path"]
         of_api = path == API or path.startswith(API + "/")
-        headers = OF_API if of_api or scope.get("query_string") else OF_PAGES
+        of_page = OF_TERMINAL_PAGE if path == TERMINAL_PAGE else OF_PAGES
+        headers = OF_API if of_api or scope.get("query_string") else of_page
         hosts = [value for name, value in scope["headers"] if name == b"host"]
         named = hosts[0].decode("latin-1") if len(hosts) == 1 else None
         if not self.access.allowed_host(named):
             await _plain(send, headers, 421, OTHER_NAME)
             return
-        if scope["method"] != "GET":
-            await _plain(send, headers, 405, "only GET is answered", (b"allow", b"GET"))
+        typed_into = path.startswith(f"{TERMINALS}/")
+        methods = ("GET", "POST") if typed_into else ("GET",)
+        if scope["method"] not in methods:
+            why = f"only {' and '.join(methods)} is answered"
+            allowed = (b"allow", ", ".join(methods).encode())
+            await _plain(send, headers, 405, why, allowed)
             return
 
         async def secured(message: Message) -> None:

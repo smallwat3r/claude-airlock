@@ -1,0 +1,404 @@
+/* The page of a session's terminal (terminal.html), over the styles of
+   the dashboard's own: its bar at the top, the terminal from edge to edge,
+   and under it the keys and the box to write in, as much of the window as
+   a tablet's keyboard does not cover. The classes are not named after the
+   terminal: xterm.js has one of that name. */
+
+.tty {
+  position: fixed;
+  inset-inline: 0;
+  top: var(--tty-top, 0);
+  display: flex;
+  flex-direction: column;
+  height: var(--tty-height, 100dvh);
+  background: var(--color-surface-bar);
+}
+
+.tty > .topbar {
+  position: static;
+  flex: none;
+  flex-wrap: nowrap;
+  height: var(--size-topbar);
+  padding-block: 0;
+}
+
+/* The bar at the top */
+
+.tty__name {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+}
+
+.tty__name > .crumbs {
+  flex: none;
+  font-size: var(--text-base);
+}
+
+.tty__name > .crumbs::after {
+  content: "/";
+  padding-inline: var(--space-2);
+  color: var(--color-text-tertiary);
+}
+
+/* As high as the bar to a finger, as the button at its end is */
+.tty__name a {
+  padding-block: var(--space-3);
+}
+
+.tty__told > .btn {
+  position: relative;
+}
+
+.tty__told > .btn::after {
+  content: "";
+  position: absolute;
+  inset: calc((var(--size-control) - var(--size-topbar)) / 2);
+}
+
+.tty__title {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-base);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tty__told {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+  font-size: var(--text-sm);
+}
+
+.tty__size {
+  color: var(--color-text-tertiary);
+  font-family: var(--font-mono);
+}
+
+/* The terminal, its first column under the dashboard's name. The scroll
+   bar takes the room at its right. */
+
+.tty__pane {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-3) 0 var(--space-3) var(--space-4);
+  background: var(--color-surface-sunken);
+}
+
+.tty__room {
+  height: 100%;
+}
+
+/* The end of the terminal stays in sight where it is higher than its
+   room, over a keyboard: its foot is where a session is read and typed.
+   As high as whole lines of it, see scale() of screen.js. */
+.tty__screen {
+  display: flex;
+  flex-direction: column-reverse;
+  height: round(down, 100%, var(--tty-row, 1px));
+  overflow: hidden;
+  transition: opacity var(--duration-toast) var(--ease-out);
+  /* A finger scrolls the terminal and not the page, see swipe.js */
+  touch-action: pinch-zoom;
+}
+
+.tty__screen > .xterm {
+  flex: none;
+  margin-bottom: auto;
+}
+
+/* Thinner than what of it a pointer takes hold of */
+.tty__screen > .xterm .xterm-scrollable-element > .scrollbar > .slider {
+  background-clip: padding-box;
+  border-inline: var(--space-1) solid transparent;
+}
+
+/* What is shown may not be what the session shows now */
+.tty__pane--stale .tty__screen {
+  opacity: 0.5;
+}
+
+.tty__blank > * {
+  font-size: var(--text-base);
+}
+
+.tty__blank {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: var(--space-5);
+  background: var(--color-surface-sunken);
+}
+
+.tty__end {
+  position: absolute;
+  right: var(--space-6);
+  bottom: var(--space-4);
+  z-index: var(--layer-pinned);
+  background: var(--color-surface-panel);
+}
+
+/* What is under it, raised from it */
+
+.dock {
+  flex: none;
+  background: var(--color-surface-panel);
+  border-top: var(--size-hairline) solid var(--color-border);
+}
+
+/* What the page has to say, a line over the keys or in place of them */
+.told-line {
+  display: flex;
+  min-width: 0;
+  font-size: var(--text-sm);
+  white-space: normal;
+}
+
+.told-line__text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.told-line > .link {
+  flex: none;
+  margin-left: var(--space-3);
+}
+
+.dock > .told-line {
+  padding: var(--space-3) var(--space-4);
+}
+
+.dock > .told-line:not(:last-child) {
+  border-bottom: var(--size-hairline) solid var(--color-border-subtle);
+}
+
+/* The keys in one line, those of each hand at its side of the tablet */
+.keybar {
+  display: flex;
+  justify-content: space-between;
+  border-bottom: var(--size-hairline) solid var(--color-border-subtle);
+}
+
+.keybar__group {
+  display: flex;
+}
+
+.keybar__key {
+  display: inline-flex;
+  flex: 1 0 auto;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--size-key);
+  height: var(--size-control);
+  padding: 0 var(--space-4);
+  background: transparent;
+  border: 0;
+  border-right: var(--size-hairline) solid var(--color-border-subtle);
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--duration-instant) var(--ease-out), color var(--duration-instant) var(--ease-out);
+  /* Pressed fast, one after the other: no zoom, and no text selected */
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.keybar__group + .keybar__group > .keybar__key {
+  border-right: 0;
+  border-left: var(--size-hairline) solid var(--color-border-subtle);
+}
+
+/* A finger leaves what it pressed hovered over */
+@media (hover: hover) {
+  .keybar__key:hover {
+    background: var(--color-surface-hover);
+    color: var(--color-text-primary);
+  }
+}
+
+.keybar__key:active {
+  background: var(--color-accent-wash);
+  color: var(--color-accent);
+}
+
+.keybar__key:focus-visible {
+  outline-offset: calc(-1 * var(--size-ring));
+}
+
+.keybar__key:disabled {
+  background: transparent;
+  color: var(--color-border-control);
+  cursor: not-allowed;
+}
+
+/* The box to write in, one with its button */
+.composer {
+  display: flex;
+  align-items: flex-end;
+  margin: var(--space-3) var(--space-4);
+  padding: var(--space-1);
+  background: var(--color-surface-sunken);
+  border: var(--size-hairline) solid var(--color-border-control);
+  border-radius: var(--radius-1);
+  transition: border-color var(--duration-instant) var(--ease-out);
+}
+
+.composer:focus-within {
+  border-color: var(--color-focus-ring);
+}
+
+.composer:has(.composer__text:focus-visible) {
+  outline: var(--size-ring) solid var(--color-focus-ring);
+  outline-offset: calc(-1 * var(--size-ring));
+}
+
+.composer__line {
+  --line: calc(var(--text-md) * var(--leading-normal));
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  padding-block: calc((var(--size-control) - var(--line)) / 2);
+  font-family: var(--font-mono);
+  font-size: var(--text-md);
+  line-height: var(--line);
+  cursor: text;
+}
+
+.composer__prompt {
+  padding-inline: var(--space-2);
+  color: var(--color-accent);
+}
+
+/* As high as what is in it, up to a few lines. A browser that does not
+   size it by that goes by its rows. */
+.composer__text {
+  flex: 1;
+  min-width: 0;
+  max-height: calc(8 * var(--line));
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--color-text-primary);
+  font: inherit;
+  line-height: inherit;
+  field-sizing: content;
+  resize: none;
+}
+
+.composer__text:focus-visible {
+  outline: none;
+}
+
+.composer__text::placeholder {
+  color: var(--color-text-tertiary);
+  opacity: 1;
+}
+
+/* Quiet, until there is something to send */
+.composer__send {
+  flex: none;
+  padding-inline: var(--space-5);
+  border-color: transparent;
+  color: var(--color-text-secondary);
+}
+
+.composer__send:disabled {
+  border-color: transparent;
+}
+
+.composer__send--full:not(:disabled) {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-text-on-accent);
+  font-weight: var(--weight-bold);
+}
+
+.composer__send--full:not(:disabled):hover {
+  background: var(--color-accent-hover);
+  border-color: var(--color-accent-hover);
+}
+
+/* For a finger, not a pointer. 16px at the least to write in, or a tablet
+   zooms the page in. */
+@media (pointer: coarse) {
+  .keybar__key {
+    height: var(--size-input-lg);
+    font-size: var(--text-base);
+  }
+
+  .keybar__key > .icon {
+    width: var(--size-icon-toggle);
+    height: var(--size-icon-toggle);
+  }
+
+  .composer__line {
+    --line: calc(max(1rem, 16px) * var(--leading-normal));
+    padding-block: calc((var(--size-input-lg) - var(--line)) / 2);
+    font-size: max(1rem, 16px);
+  }
+
+  .composer__send {
+    height: var(--size-input-lg);
+    font-size: var(--text-base);
+  }
+
+  .tty__end {
+    height: var(--size-input-lg);
+    padding-inline: var(--space-4);
+  }
+}
+
+/* A phone: the keys in two lines, those of a hand each */
+@media (max-width: 40rem) {
+  .topbar {
+    gap: var(--space-3);
+  }
+
+  .keybar {
+    flex-direction: column;
+  }
+
+  .keybar__key {
+    flex-basis: 0;
+    min-width: 0;
+    padding-inline: var(--space-1);
+  }
+
+  .keybar__group + .keybar__group {
+    border-top: var(--size-hairline) solid var(--color-border-subtle);
+  }
+
+  .keybar__group > .keybar__key:last-child {
+    border-right: 0;
+  }
+
+  .keybar__group + .keybar__group > .keybar__key:first-child {
+    border-left: 0;
+  }
+
+  .tty__told {
+    gap: var(--space-3);
+  }
+
+  .tty__size {
+    display: none;
+  }
+
+  /* Its mark says it, and the room goes to the name of the session */
+  .tty__live {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}

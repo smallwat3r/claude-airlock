@@ -291,6 +291,9 @@ function RunHeader({ run }) {
     ],
     title: runName(run),
     status: h(Status, { name: run.status }),
+    actions: run.terminal
+      ? h("a", { class: "btn btn--sm", href: link.terminal(run.id) }, "terminal")
+      : null,
     meta: h(
       "span",
       { class: "head__items" },

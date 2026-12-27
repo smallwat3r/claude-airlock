@@ -7,9 +7,10 @@
 
 import { options } from "preact";
 
-// A link of the dashboard's own: a route of its hash, or a place in the
-// page by its id. A session's text is never made a link.
-const OWN_LINK = /^#(\/|[A-Za-z][\w-]*$)/;
+// A link of the dashboard's own: a route of its hash, a place in the page
+// by its id, or the page of a session's terminal and the way back from it.
+// A session's text is never made a link.
+const OWN_LINK = /^(#(\/|[A-Za-z][\w-]*$)|\/#\/|\/terminal#[\w.~%-]+$)/;
 // The elements that load, run or send something, or that change an
 // attribute once drawn (SVG's animations), none of which the dashboard
 // draws: by their local name, after any prefix

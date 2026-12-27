@@ -34,6 +34,20 @@ export function said(problem) {
 }
 
 /**
+ * The dashboard's name, which leads to its first page
+ * @param {{ href: string }} props
+ */
+export function Brand({ href }) {
+  return h(
+    "a",
+    { class: "brand", href, "aria-label": "airlock, overview" },
+    h("span", { class: "brand__mark", "aria-hidden": "true" }, "["),
+    "airlock",
+    h("span", { class: "brand__mark", "aria-hidden": "true" }, "]"),
+  );
+}
+
+/**
  * A run's status. short: the glyph alone on the screen, its word still
  * read out, for a column that says what the glyphs are. live: a running
  * one pulses.

@@ -21,7 +21,9 @@ key anew first, and the dashboard is started again with it. An address
 holds a code of one use, never the key, see access.py. Where the user
 reaches it from elsewhere, through a proxy of theirs in front of its port
 (CLAUDE_AIRLOCK_DASHBOARD_URL), --dashboard prints an address there too,
-and --url that one alone.
+and --url that one alone. With CLAUDE_AIRLOCK_DASHBOARD_TERMINAL that
+address also lets the browser type into the sessions, by a key of its
+own.
 
   DASHBOARD         the dashboard, on DASHBOARD_WEB, where its port is
                     published on the host's loopback, and on
@@ -38,15 +40,18 @@ what the records say of a path is then where it is. Each of the three
 is asked of the rule for what a session is given of the host, and left
 out when that keeps it back (see Read). And the egress proxy's log,
 read-only, in the proxy's group, which the log is readable to: what the
-filtered sessions ask of the proxy shows as they run. Not what the state
-directory holds that a session's secrets would be reached through: the
-sockets of the SSH agent, of tmux and of gVisor's record (a read-only
-mount keeps none from being connected to), the login of the sandbox,
-what is sent to the model before the launcher takes it, and what the
-sessions remember. Nor what the dashboard has no need of: what the
-launchers claim and hold while they run, what their sidecars are started
-from, the checks of what a session left behind, and what the egress
-filter asks. Each is covered by an empty directory, and each place of
+filtered sessions ask of the proxy shows as they run. The one thing of
+the state directory it can do more with than read is the sockets the
+launchers show the terminals of their sessions at, where the user has
+turned that on: each takes what is typed for its session, and nothing
+for tmux or the host (see remote/door.py). Not what the state directory
+holds that a session's secrets would be reached through: the sockets of
+the SSH agent, of tmux and of gVisor's record (a read-only mount keeps
+none from being connected to), the login of the sandbox, what is sent to
+the model before the launcher takes it, and what the sessions remember.
+Nor what the dashboard has no need of: what the launchers claim and hold
+while they run, what their sidecars are started from, the checks of what
+a session left behind, and what the egress filter asks. Each is covered by an empty directory, and each place of
 the state directory says which it is, where State names it (see Seen of
 state.py): one that said nothing would be given unseen.
 
@@ -197,13 +202,14 @@ DOCKER_PROXY_MEMORY = (
 # What docker restarts a dashboard that failed so many times at the most:
 # one built from a checkout where the package does not run fails at once
 RESTARTS = 5
-# In the dashboard's directory of the state directory: the token, the
-# codes of one use an address is printed with (see made_code of
-# access.py), the file a launcher holds a lock on while it wants the
-# dashboard up, what the last starts and builds said, the empty directory
-# that covers what the dashboard is not given, and the tag of the build
-# that failed last
+# In the dashboard's directory of the state directory: the token, the key
+# to the terminals of the sessions, the codes of one use an address is
+# printed with (see made_code of access.py), the file a launcher holds a
+# lock on while it wants the dashboard up, what the last starts and builds
+# said, the empty directory that covers what the dashboard is not given,
+# and the tag of the build that failed last
 TOKEN_FILE = "token"  # noqa: S105, the name of a file
+TERMINAL_KEY_FILE = "terminal-key"
 CODES = "codes"
 USE_FILE = "in-use"
 LOG = "log"
@@ -238,6 +244,24 @@ IN_SANDBOX = "CLAUDE_AIRLOCK_SANDBOX"
 # that makes the key anew first
 URL = "--url"
 NEW_KEY = "--new-key"
+
+
+@dataclass(frozen=True)
+class Elsewhere:
+    """How the user reaches the dashboard from other machines: the address
+    of the proxy they run in front of it, empty for none, and whether the
+    terminals of the sessions are shown and typed into there."""
+
+    url: str = ""
+    terminal: bool = False
+
+    @classmethod
+    def of(cls, settings: Settings) -> Elsewhere:
+        return cls(settings.dashboard_url, settings.dashboard_terminal)
+
+
+# The dashboard reached on this machine alone
+HERE_ALONE = Elsewhere()
 
 
 def _place(host: Host, name: str) -> str:
@@ -469,11 +493,11 @@ def _make_network(name: str, *options: str) -> None:
         raise Fatal(f"the docker network {name} was not made: {why}")
 
 
-def _token(host: Host, *, anew: bool = False) -> str:
-    """The dashboard's token, made as needed, or anew when told, see
-    made_token. Fatal, by the file's name, when it cannot be kept
-    there."""
-    path = _place(host, TOKEN_FILE)
+def _token(host: Host, name: str = TOKEN_FILE, *, anew: bool = False) -> str:
+    """The dashboard's token, or its key to the terminals, by the name of
+    its file, made as needed, or anew when told, see made_token. Fatal, by
+    the file's name, when it cannot be kept there."""
+    path = _place(host, name)
     try:
         return made_token(path, anew=anew)
     except OSError as problem:
@@ -533,19 +557,24 @@ class Started:
     kept_back: tuple[str, ...] = ()
 
     @classmethod
-    def now(cls, host: Host, image: DashboardImage, url: str = "") -> Started:
-        """As it would be started now, told the address it is reached at
-        from elsewhere, if any, the token made first when there is
-        none."""
+    def now(
+        cls, host: Host, image: DashboardImage, elsewhere: Elsewhere = HERE_ALONE
+    ) -> Started:
+        """As it would be started now, told how it is reached from
+        elsewhere, the token made first when there is none, and the key
+        to the terminals where they are shown."""
         proxied = is_socket(DOCKER_SOCK)
         logged = docker_ok("volume", "inspect", EGRESS_LOG_VOLUME)
         command = (
-            *([f"--url={url}"] if url else []),
+            *([f"--url={elsewhere.url}"] if elsewhere.url else []),
+            *(["--terminal"] if elsewhere.terminal else []),
             *([f"--proxy-log={EGRESS_ACCESS_LOG}"] if logged else []),
         )
         read = Read.of(host)
         options = _options(host, proxied, logged, read.places)
         key = token_mark(_token(host))
+        if elsewhere.terminal:
+            key += token_mark(_token(host, TERMINAL_KEY_FILE))
         return cls(image, proxied, options, command, key, read.kept_back)
 
     @property
@@ -636,7 +665,7 @@ def _brought_up(
     image: DashboardImage,
     say: Callable[[str], None] = warn,
     *,
-    url: str = "",
+    elsewhere: Elsewhere = HERE_ALONE,
 ) -> int | None:
     """Start the dashboard from the image, unless it runs as it would be
     started now, or it is no longer wanted: what started the build may
@@ -648,7 +677,7 @@ def _brought_up(
     with host.state.locked(Lock.DASHBOARD):
         if not _in_use(host):
             return None
-        started = Started.now(host, image, url)
+        started = Started.now(host, image, elsewhere)
         for kept_back in started.kept_back:
             say(kept_back)
         port = started.current()
@@ -727,13 +756,13 @@ def _log(host: Host) -> Iterator[IO[str]]:
         yield log
 
 
-def _bring_up(host: Host, url: str = "") -> None:
+def _bring_up(host: Host, elsewhere: Elsewhere = HERE_ALONE) -> None:
     """Start the dashboard for a session, building its image as needed,
-    told the address it is reached at from elsewhere, if any, with what
-    went wrong written to the log: on a thread of its own, it has no word
-    to say on the session's terminal. Nor has docker, whose commands
-    write their errors to the log too (an image it fetches first, a port
-    taken meanwhile), one that does not end in its time among them."""
+    told how it is reached from elsewhere, with what went wrong written to
+    the log: on a thread of its own, it has no word to say on the session's
+    terminal. Nor has docker, whose commands write their errors to the log
+    too (an image it fetches first, a port taken meanwhile), one that does
+    not end in its time among them."""
     try:
         with _log(host) as log, errors_in(log):
             try:
@@ -741,7 +770,7 @@ def _bring_up(host: Host, url: str = "") -> None:
                 if _have_image(host, image, log, foreground=False):
                     # Written at once, ahead of what docker says after it
                     noted = partial(print, file=log, flush=True)
-                    _brought_up(host, image, noted, url=url)
+                    _brought_up(host, image, noted, elsewhere=elsewhere)
             except Exception as problem:  # noqa: BLE001, kept for --dashboard
                 log.write(f"the dashboard was not started: {problem}\n")
     except OSError:
@@ -795,7 +824,7 @@ def _say_let_go_waits() -> None:
 
 
 @contextmanager
-def _wanted(host: Host, url: str) -> Iterator[None]:
+def _wanted(host: Host, elsewhere: Elsewhere) -> Iterator[None]:
     """The dashboard wanted for as long as the block lasts (see USE_FILE),
     and started in the background, unless it runs, once the block has
     lasted START_AFTER. Nothing where the file cannot be held."""
@@ -806,7 +835,7 @@ def _wanted(host: Host, url: str) -> Iterator[None]:
         return
     # Not waited for: what it does once the session is over is let go
     # of, and a build it started goes on for the next session
-    start = threading.Timer(START_AFTER, _bring_up, (host, url))
+    start = threading.Timer(START_AFTER, _bring_up, (host, elsewhere))
     start.daemon = True
     start.start()
     try:
@@ -826,9 +855,9 @@ def dashboard_held(settings: Settings, host: Host, name: str) -> Iterator[None]:
     wants as it ends: what a --dashboard that was killed left, its proxy
     with the Docker socket, is not left for good where the sessions run
     without it. With always it is left up as the session ends."""
-    runs, url = settings.dashboard, settings.dashboard_url
+    runs, elsewhere = settings.dashboard, Elsewhere.of(settings)
     try:
-        with _wanted(host, url) if runs.started else contextlib.nullcontext():
+        with _wanted(host, elsewhere) if runs.started else contextlib.nullcontext():
             yield
     finally:
         if runs.let_go:
@@ -962,11 +991,12 @@ def dashboard(settings: Settings, host: Host, args: list[str]) -> int:
 
 
 def _new_key(host: Host) -> None:
-    """Make the dashboard's key anew, under the lock of what is done to
-    the dashboard: one that runs is then started again, see Started, by
-    whoever brings it up next."""
+    """Make the dashboard's key anew, and the one to the terminals, under
+    the lock of what is done to the dashboard: one that runs is then
+    started again, see Started, by whoever brings it up next."""
     with host.state.locked(Lock.DASHBOARD):
-        _token(host, anew=True)
+        for name in (TOKEN_FILE, TERMINAL_KEY_FILE):
+            _token(host, name, anew=True)
     said(
         sys.stderr,
         f"{NAME}: the dashboard has a new key: a browser that held the one"
@@ -988,7 +1018,7 @@ def _shown(
     setting leaves it up. Where the user reaches it from elsewhere too,
     holding prints an address for each, and otherwise the one from
     elsewhere alone, which opens on this machine as well."""
-    runs, elsewhere = settings.dashboard, settings.dashboard_url
+    runs, elsewhere = settings.dashboard, Elsewhere.of(settings)
     use = lock_file(_place(host, USE_FILE), shared=True)
     try:
         image = DashboardImage.of_checkout()
@@ -996,7 +1026,7 @@ def _shown(
             raise Fatal("the dashboard's image was not built, docker says why above")
         if anew:
             _new_key(host)
-        port = _brought_up(host, image, url=elsewhere)
+        port = _brought_up(host, image, elsewhere=elsewhere)
         if port is None:
             raise Fatal("the dashboard was not started")
         if not _answering(port):
@@ -1007,14 +1037,17 @@ def _shown(
         here = f"http://{ADDRESS_NAME}:{port}"
         if not holding:
             # Alone on the output, for a script to open
-            said(sys.stdout, f"{_way_in(host, elsewhere or here)}\n")
+            said(sys.stdout, f"{_way_in(host, elsewhere.url or here)}\n")
             said(
                 sys.stderr,
                 f"{NAME}: the dashboard's address lets one browser in, once and"
                 f" within {CODE_SECONDS:.0f} seconds. {_how_long(runs)}\n",
             )
             return
-        there = f"or elsewhere:\n  {_way_in(host, elsewhere)}\n" if elsewhere else ""
+        there = ""
+        if elsewhere.url:
+            typed = ", to type into the sessions too" if elsewhere.terminal else ""
+            there = f"or elsewhere{typed}:\n  {_way_in(host, elsewhere.url)}\n"
         said(
             sys.stderr,
             f"{NAME}: the dashboard of every session on this machine, open in a"

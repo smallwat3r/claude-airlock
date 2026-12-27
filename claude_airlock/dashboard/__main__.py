@@ -14,6 +14,10 @@ nothing refuses another address.
 --url says what address it is reached at from elsewhere, that of a proxy
 the user runs in front of it: it answers to its name too (see access.py).
 
+--terminal has it show the terminals of the sessions in tmux and type
+into them, at that address alone, with the key the launcher keeps for it
+next to the token (see access.py and web/terminals.py).
+
 --proxy-log says where the egress proxy's log is, the volume it is kept
 in mounted read-only (see sidecar.py): what the filtered sessions ask of
 it is read there, as they run and in their traces (see Host.egress_log)."""
@@ -30,8 +34,8 @@ import uvicorn
 from ..settings import detect_host
 from .access import Access, Codes, read_token
 from .api import wired
-from .host.sidecar import CODES, PORT, TOKEN_FILE
-from .web import MOST_CONNECTIONS, Connection, create_app
+from .host.sidecar import CODES, PORT, TERMINAL_KEY_FILE, TOKEN_FILE
+from .web import MOST_CONNECTIONS, Connection, Terminals, create_app
 
 # Where it listens in its container, where docker publishes it from
 EVERYWHERE = "0.0.0.0"  # noqa: S104, in its own network namespace
@@ -50,6 +54,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--url", default="", help="the address it is reached at from elsewhere"
     )
+    parser.add_argument(
+        "--terminal",
+        action="store_true",
+        help="show the sessions' terminals there, to type into",
+    )
     parser.add_argument("--proxy-log", help="where the egress proxy's log is mounted")
     args = parser.parse_args(argv)
     found = detect_host(os.environ)
@@ -57,12 +66,15 @@ def main(argv: list[str] | None = None) -> int:
     kept = host.state.dashboard_dir
     try:
         token = read_token(os.path.join(kept, TOKEN_FILE))
+        terminal = os.path.join(kept, TERMINAL_KEY_FILE)
+        terminal_key = read_token(terminal) if args.terminal else ""
     except (OSError, ValueError) as problem:
         print(f"the dashboard has no token: {problem}", file=sys.stderr)
         return 1
     codes = Codes(os.path.join(kept, CODES))
-    access = Access(token, args.port, args.url)
-    app = create_app(wired(host), access, codes=codes)
+    access = Access(token, args.port, args.url, terminal_key)
+    terminals = Terminals(host.state.terminals_dir)
+    app = create_app(wired(host), access, codes=codes, terminals=terminals)
     uvicorn.run(
         app,
         host=args.listen,

@@ -192,6 +192,9 @@ def recorded_session(
 
 
 GIVEN = "B" * 43
+# The key to the terminals of the sessions, for a check that is told to
+# show them
+TERMINAL_KEY = "K" * 43
 # What every answer says about itself, written out here: read from where
 # the guard takes it, a header dropped there would be held to nothing.
 # But for the hash of the page's import map, which is the page's
@@ -245,6 +248,7 @@ class AppTest(LauncherTest):
         self.wired = wired(self.host)
         kept = Path(private_dir(self.host.state.dashboard_dir))
         (kept / sidecar.TOKEN_FILE).write_text(GIVEN + "\n")
+        (kept / sidecar.TERMINAL_KEY_FILE).write_text(TERMINAL_KEY + "\n")
         # Where a launcher writes the codes of one use down
         self.codes = Path(private_dir(str(kept / sidecar.CODES)))
         # As docker run sets them, see _options of sidecar.py

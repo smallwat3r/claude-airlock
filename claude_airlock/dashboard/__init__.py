@@ -42,4 +42,7 @@ It is published on the host's loopback alone, and answers nothing to a
 request without its token: a session on Docker Desktop reaches the
 host's loopback (host.docker.internal), and a page of another site the
 browser has open can send requests to it. It acts on nothing: it reads
-what the launchers recorded and asks docker which containers run."""
+what the launchers recorded and asks docker which containers run. But for
+the terminals of the sessions, where the user turned them on: what is
+typed there goes to the launcher of the session (see remote/), which
+types it."""

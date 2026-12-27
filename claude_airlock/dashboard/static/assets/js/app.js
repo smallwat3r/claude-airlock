@@ -29,7 +29,7 @@ import { Dialog } from "./components/dialog.js";
 import { Palette } from "./components/search.js";
 import { keyOfTab, pressTab, pressTabAt, showInPanel } from "./components/tabs.js";
 import { Toasts } from "./components/toasts.js";
-import { Keys } from "./components/ui.js";
+import { Brand, Keys } from "./components/ui.js";
 import { Conversation } from "./views/conversation.js";
 import { Boundary, Locked, Missing } from "./views/locked.js";
 import { Network, ProjectNetwork } from "./views/network.js";
@@ -401,13 +401,7 @@ function Topbar({ name }) {
   return h(
     "header",
     { class: "topbar" },
-    h(
-      "a",
-      { class: "brand", href: "#/", "aria-label": "airlock, overview" },
-      h("span", { class: "brand__mark", "aria-hidden": "true" }, "["),
-      "airlock",
-      h("span", { class: "brand__mark", "aria-hidden": "true" }, "]"),
-    ),
+    h(Brand, { href: "#/" }),
     h(
       "nav",
       { class: "nav", "aria-label": "Pages" },

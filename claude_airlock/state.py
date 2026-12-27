@@ -923,6 +923,15 @@ class State:
         return os.path.join(self.top, "tmux")
 
     @property
+    @seen(Seen.READ)
+    def terminals_dir(self) -> str:
+        # Where the launcher of a session in tmux listens for the
+        # dashboard to show its terminal and type into it, with
+        # CLAUDE_AIRLOCK_DASHBOARD_TERMINAL, see remote/door.py. Not the
+        # socket of its tmux, which would run commands on the host
+        return os.path.join(self.top, "terminals")
+
+    @property
     @seen(Seen.COVERED)
     def agent_sockets_dir(self) -> str:
         # Where the sessions' way to the SSH agent listens, see ssh_agent.py

@@ -238,13 +238,104 @@ class AccessTest:
         assert len(directives) == policy.count(";") + 1
         assert "unsafe" not in policy
 
-    def test_the_one_script_of_the_page_runs_by_its_hash(self):
-        page = (Path(access.__file__).parent / "static" / "index.html").read_text()
+    def test_the_page_of_a_terminal_lets_styles_in_besides_and_nothing_else(self):
+        name = "Content-Security-Policy"
+        page, others = access.TERMINAL_PAGE_HEADERS, access.SECURITY_HEADERS
+        assert {**page, name: ""} == {**others, name: ""}
+        loose = " 'unsafe-inline'"
+        assert page[name].count(loose) == 1
+        assert f"style-src 'self'{loose};" in page[name]
+        assert page[name].replace(loose, "") == others[name]
+
+    @pytest.mark.parametrize("name", ["index.html", "terminal.html"])
+    def test_the_one_script_of_a_page_runs_by_its_hash(self, name: str):
+        page = (Path(access.__file__).parent / "static" / name).read_text()
         scripts = re.findall(r"<script([^>]*)>(.*?)</script>", page, re.DOTALL)
         inline = [(attributes, text) for attributes, text in scripts if text]
         assert [attributes for attributes, _ in inline] == [' type="importmap"']
         digest = hashlib.sha256(inline[0][1].encode()).digest()
         assert access.IMPORT_MAP_HASH == f"sha256-{base64.b64encode(digest).decode()}"
+
+
+class TerminalKeyTest:
+    """The key to the sessions' terminals, besides the token."""
+
+    KEY = "K" * 43
+    HOST = "machine.tailnet.ts.net"
+    ACCESS = Access(GIVEN, PORT, ELSEWHERE, KEY)
+
+    def test_its_cookie_is_the_addresss_alone_over_https_and_no_scripts(self):
+        given = self.ACCESS.terminal_cookie(self.HOST)
+        assert given is not None
+        # A browser takes one of this prefix over HTTPS alone, for every
+        # path of this one name, and lets no page of another replace it
+        assert given.split("; ") == [
+            f"__Host-airlock_terminal={self.KEY}",
+            "Path=/",
+            "HttpOnly",
+            "SameSite=Strict",
+            f"Max-Age={access.COOKIE_SECONDS}",
+            "Secure",
+        ]
+        assert self.ACCESS.types(given.partition(";")[0])
+
+    @pytest.mark.parametrize(
+        ("given", "host"),
+        [
+            # The browser sends a cookie of the loopback to every port of it
+            (ACCESS, f"airlock.localhost:{PORT}"),
+            (ACCESS, "127.0.0.1"),
+            (ACCESS, None),
+            (Access(GIVEN, PORT, ELSEWHERE), HOST),
+            (Access(GIVEN, PORT, "http://machine.tailnet.ts.net", KEY), HOST),
+        ],
+    )
+    def test_it_is_given_nowhere_else(self, given: Access, host: str | None):
+        assert given.terminal_cookie(host) is None
+
+    @pytest.mark.parametrize(
+        "cookie",
+        [
+            None,
+            "",
+            "__Host-airlock_terminal=",
+            f"__Host-airlock_terminal={GIVEN}",
+            f"airlock_terminal={KEY}",
+            f"airlock_dashboard_{PORT}={KEY}",
+        ],
+    )
+    def test_nothing_else_is_taken_for_it(self, cookie: str | None):
+        assert not self.ACCESS.types(cookie)
+        # Nor anything where there is no key
+        assert not Access(GIVEN, PORT, ELSEWHERE).types(cookie)
+
+    def test_it_is_not_the_token(self):
+        assert not self.ACCESS.authorised(f"Bearer {self.KEY}", None)
+        cookie = f"airlock_dashboard_{PORT}={self.KEY}"
+        assert not self.ACCESS.authorised(None, cookie)
+
+    @pytest.mark.parametrize(
+        ("url", "origin", "own"),
+        [
+            (ELSEWHERE, ELSEWHERE, True),
+            (ELSEWHERE + ":443", ELSEWHERE, True),
+            (ELSEWHERE + ":8443", ELSEWHERE + ":8443", True),
+            # Every port of a name is the same site to a browser, which
+            # sends the cookie along
+            (ELSEWHERE, ELSEWHERE + ":8443", False),
+            (ELSEWHERE, "http://machine.tailnet.ts.net", False),
+            (ELSEWHERE, "https://other.tailnet.ts.net", False),
+            (ELSEWHERE, "null", False),
+            (ELSEWHERE, "", False),
+            (ELSEWHERE, None, False),
+            ("", "", False),
+            ("", None, False),
+        ],
+    )
+    def test_what_types_is_a_page_of_the_address_itself(
+        self, url: str, origin: str | None, own: bool
+    ):
+        assert Access(GIVEN, PORT, url, self.KEY).from_own_page(origin) is own
 
 
 # What is left in the token's directory besides it: the file a launcher

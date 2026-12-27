@@ -429,6 +429,38 @@ class DashboardUrlTest(LauncherTest):
         assert read.dashboard_url == "https://machine.tailnet.ts.net"
 
 
+class DashboardTerminalTest(LauncherTest):
+    """CLAUDE_AIRLOCK_DASHBOARD_TERMINAL, the sessions typed into from the
+    dashboard: the user's to turn on, in the config file."""
+
+    NAME = "CLAUDE_AIRLOCK_DASHBOARD_TERMINAL"
+    URL = "CLAUDE_AIRLOCK_DASHBOARD_URL"
+
+    def read(self, *lines: str, env: dict[str, str] | None = None) -> settings.Settings:
+        config = self.work / "config"
+        config.write_text("".join(f"{line}\n" for line in lines))
+        return settings.load_settings(env or {}, str(config))
+
+    def test_off_unless_turned_on_with_an_address_of_https(self):
+        assert self.read().dashboard_terminal is False
+        url = f"{self.URL}=https://machine.tailnet.ts.net"
+        assert self.read(url).dashboard_terminal is False
+        assert self.read(url, f"{self.NAME}=1").dashboard_terminal is True
+
+    @pytest.mark.parametrize("url", [None, "", "http://machine"])
+    def test_refused_without_one(self, url: str | None):
+        # What is typed, and the key to it, would go over the network as
+        # they are, or be asked for by nobody
+        lines = [f"{self.NAME}=1", *([] if url is None else [f"{self.URL}={url}"])]
+        with pytest.raises(errors.Fatal, match=f"{self.NAME}.*{self.URL}"):
+            self.read(*lines)
+
+    def test_not_taken_from_the_environment(self):
+        # Which a directory's .envrc sets
+        with pytest.raises(errors.Fatal, match=self.NAME):
+            self.read(env={self.NAME: "1"})
+
+
 class PassedEnvironmentTest(LauncherTest):
     """CLAUDE_AIRLOCK_PASS_ENV, the variables of the host's environment a
     session is passed: names of variables, none of the sandbox's own."""

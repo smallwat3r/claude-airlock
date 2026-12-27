@@ -271,7 +271,31 @@ export interface Run {
   figures: ListedFigures | null;
   /** Null unless the live feed saw it running. */
   live: Live | null;
+  /** Whether its terminal can be shown, see terminal/page.js. */
+  terminal: boolean;
 }
+
+/** The keys the page of a terminal has a button for, as tmux names them. */
+export type TerminalKey =
+  "Escape" | "C-c" | "Tab" | "BTab" | "Enter" | "Up" | "Down" | "Left" | "Right";
+
+/** What the page of a terminal asks of it, see remote/wire.py. */
+export type TerminalAsked =
+  | { type: "keys"; text: string }
+  | { type: "key"; key: TerminalKey }
+  | { type: "paste"; text: string; enter: boolean }
+  | { type: "fit"; size: [number, number] | null };
+
+/** A line of what it is told: its view first, bytes as base64. */
+export type TerminalTold =
+  | { view: string }
+  | { screen: string; size: [number, number] }
+  | { out: string }
+  | { over: string };
+
+/** How the page of a terminal is connected to it. */
+export type TerminalState =
+  { name: "connecting" | "shown" | "lost" } | { name: "over" | "refused"; why: string };
 
 /** A run with each of its conversations, as GET /runs/{id} says it. */
 export interface RunDetail extends Run {

@@ -10,9 +10,14 @@ starts the container (see sidecar.py), imports none of it.
   GET /api/v1/...       the JSON API of api.py, with the token alone
   GET /api/v1/stream    what the running sessions do, as server-sent
                         events (see live.py), with the token alone
+  GET /terminal         the page of a running session's terminal
+  GET, POST /api/v1/terminals/...
+                        that terminal, shown and typed into, with a key
+                        of its own besides the token, see terminals.py
 
 Of a request, before anything else (see Guard): the name it was made to
-(see Access.allowed_host), then its method, GET alone, every route reads.
+(see Access.allowed_host), then its method, GET alone but for what types
+into a terminal, every other route reads.
 Every answer has the headers of SECURITY_HEADERS, one that says what
 failed among them, and none to a request with a query is kept by the
 browser. The static files hold nothing of a session and are
@@ -31,6 +36,8 @@ in.
                     into the query of queries.py it stands for
   problems.py       what each failure is answered with
   responses.py      the JSON answer every route gives
+  terminals.py      the terminals the pages show, as the launchers of
+                    their sessions give them
   routes/           the routes, by what they are of
 
 What a route answers is written by as_json, never by FastAPI's encoder,
@@ -44,5 +51,6 @@ from __future__ import annotations
 
 from .connections import Connection
 from .factory import MOST_CONNECTIONS, create_app
+from .terminals import Terminals
 
-__all__ = ["MOST_CONNECTIONS", "Connection", "create_app"]
+__all__ = ["MOST_CONNECTIONS", "Connection", "Terminals", "create_app"]

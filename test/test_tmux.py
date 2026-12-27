@@ -450,6 +450,23 @@ def test_the_session_the_launcher_runs_in_is_named_by_its_socket(tmp_path: Path)
     assert tmux.held_name(host, {}) == ""
 
 
+def test_the_pane_the_launcher_runs_in_is_what_tmux_calls_it(tmp_path: Path):
+    host = Host(str(tmp_path), str(tmp_path / "p"), "/c", str(tmp_path / "s"))
+    socket_path = os.path.join(host.state.tmux_dir, "proj-2")
+    inside = {"TMUX": f"{socket_path},1,0", "TMUX_PANE": "%12"}
+    assert tmux.own_pane(host, inside) == tmux.Pane(socket_path, "proj-2", "%12")
+    # The user's own tmux, none, and no name of a pane's
+    assert tmux.own_pane(host, {**inside, "TMUX": "/tmp/tmux-1/default,1,0"}) is None
+    assert tmux.own_pane(host, {}) is None
+    for pane in ("", "12", "%", "%1; run-shell id", "%1\n"):
+        assert tmux.own_pane(host, {**inside, "TMUX_PANE": pane}) is None
+
+
+def test_what_runs_tmux_is_not_told_of_the_one_it_is_in():
+    told = {"TMUX": "/s/a,1,0", "TMUX_PANE": "%0", "TERM": "xterm"}
+    assert tmux.outside_tmux(told) == {"TERM": "xterm"}
+
+
 def test_a_tmux_conf_is_read_as_it_is_named():
     # source-file takes its path for a glob pattern
     told = tmux._started("/conf/a[b]*?\\x/tmux.conf", Action.RUN)
@@ -478,5 +495,6 @@ def test_held_until_read_says_nothing_without_a_terminal(
 
 def test_the_sockets_are_in_the_records_no_session_is_given(tmp_path: Path):
     host = Host(str(tmp_path), str(tmp_path / "p"), "/c", str(tmp_path / "s"))
-    socket_path = os.path.join(host.state.tmux_dir, "proj")
-    assert kept_out(socket_path, host) == host.state.top
+    # Tmux's own, and those the dashboard types into a session at
+    for directory in (host.state.tmux_dir, host.state.terminals_dir):
+        assert kept_out(os.path.join(directory, "proj"), host) == host.state.top

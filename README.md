@@ -246,11 +246,14 @@ claude-airlock --dashboard --new-key # a new key, locking out browsers that had 
 - **Where.** On the host's loopback only, at
   `http://airlock.localhost:29480` or the next free port. The address
   `--dashboard` prints lets one browser in, once, within a minute. Your
-  tablet can reach it [over Tailscale](docs/dashboard.md#from-a-tablet-or-another-machine).
+  tablet can reach it [over Tailscale](docs/dashboard.md#from-a-tablet-or-another-machine),
+  and [prompt a running session](docs/dashboard.md#prompting-a-session-from-the-dashboard)
+  from there if you turn that on.
 - **Kept apart from the sessions.** It runs in its own container, on
   networks no session is on, and its key is stored where no session can
-  read it. It only reads, and shows what sessions wrote as text, so a
-  transcript cannot run anything in your browser.
+  read it. It only reads unless you turn on typing into sessions, and
+  shows what they wrote as text, so a transcript cannot run anything in
+  your browser.
 - **Ctrl-K** searches everything, `/` filters the page and `?` lists the
   keys.
 
@@ -280,8 +283,10 @@ project. See [docs/trace.md](docs/trace.md).
 With `CLAUDE_AIRLOCK_TMUX=1` each session runs in its own tmux on the
 host, and `claude-airlock --attach` reaches it from another terminal,
 such as your phone or laptop over SSH. The launcher opens no port: how
-you reach the host is up to you. With [Tailscale](https://tailscale.com)
-on the host and the device:
+you reach the host is up to you. A tablet without SSH can use
+[the dashboard](docs/dashboard.md#prompting-a-session-from-the-dashboard)
+instead. With [Tailscale](https://tailscale.com) on the host and the
+device:
 
 ```
 # On the host
@@ -370,6 +375,7 @@ What is recorded:
 | `CLAUDE_AIRLOCK_KEEP_DAYS=90` | `30` | Days to keep a session's records, from 1 to 36500. See [what is kept](docs/trace.md#what-is-kept) |
 | `CLAUDE_AIRLOCK_DASHBOARD` | `1` | When [the dashboard](#the-dashboard) runs: `1` from the first session to the last, `always` from the first session on, `0` only with `--dashboard` |
 | `CLAUDE_AIRLOCK_DASHBOARD_URL` | none | The address other machines reach the dashboard at, such as `https://machine.tailnet.ts.net`. Only read from the [config file](#the-config-file). See [from a tablet or another machine](docs/dashboard.md#from-a-tablet-or-another-machine) |
+| `CLAUDE_AIRLOCK_DASHBOARD_TERMINAL` | `0` | `1` lets you see and type into a session's terminal from the dashboard, at the address above. Needs `CLAUDE_AIRLOCK_TMUX=1` and a Linux host. Only read from the [config file](#the-config-file). See [prompting a session](docs/dashboard.md#prompting-a-session-from-the-dashboard) |
 
 How Claude Code runs:
 
@@ -475,7 +481,7 @@ make check          # everything CI runs: ruff, shellcheck, mypy, the dashboard'
 make quick          # what of it takes no tests, in under a minute
 make hooks          # have git run make quick before each push
 make test K=trace   # only the tests with "trace" in their name
-make js             # the dashboard's scripts: tsc, prettier, their tests, the vendored Preact
+make js             # the dashboard's scripts: tsc, prettier, their tests, the vendored Preact and xterm.js
 make coverage       # the tests with coverage, report in htmlcov/index.html
 make smoke          # end-to-end test against a real Docker daemon
 make upgrade        # refresh the pins, then rebuild the image
@@ -485,8 +491,8 @@ The unit tests run the launcher against a fake `docker` that records
 every call. `make` runs the tools through [uv](https://docs.astral.sh/uv/)
 at the versions in `uv.lock`. Inside a sandbox it uses
 `~/.cache/claude-airlock-venv`, as the project's `.venv` belongs to the
-host. `make js` needs Node and npm, and after upgrading Preact in
-`package.json`, `make vendor` copies it into the dashboard.
+host. `make js` needs Node and npm, and after upgrading Preact or
+xterm.js in `package.json`, `make vendor` copies them into the dashboard.
 
 Run `make smoke` on the host after changing the launcher, the Dockerfile
 parts or the sidecar configuration. CI runs it too, on Linux, and builds

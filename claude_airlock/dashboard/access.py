@@ -22,6 +22,16 @@ directory of the user's alone (see made_code), and the dashboard, which
 reads that directory and cannot write it, takes it once for the cookie
 and remembers that it did (see Codes).
 
+The terminal of a session (CLAUDE_AIRLOCK_DASHBOARD_TERMINAL) takes a key
+of its own besides the token: whoever has it types to a session as the
+user. The browser sends the token's cookie to whatever answers on the
+loopback, whatever its port, a server of the user's project among them,
+so this key is only given to a browser that comes in at the address from
+elsewhere, over HTTPS, and asked for there alone. What it types has to
+come from a page of that very address too (see from_own_page): to the
+browser every port of a name is the same site, which SameSite lets
+through.
+
 The name a request is made to is checked too: a site whose name the
 attacker has resolve to 127.0.0.1 (DNS rebinding) is then the
 dashboard's origin to the browser, and its scripts read what it
@@ -45,6 +55,9 @@ from urllib.parse import urlsplit
 from ..files import locked, write_whole
 from ..state import LOCKED
 
+# The cookie the key to the terminals is kept in. Its prefix has the
+# browser take it over HTTPS alone, for this one name (RFC 6265bis)
+TERMINAL_COOKIE = "__Host-airlock_terminal"
 # How many random bytes the token is made of: 256 bits, past guessing.
 # What a token is written as, token_urlsafe's letters, and as many of them
 TOKEN_BYTES = 32
@@ -73,10 +86,11 @@ UNDER_LOCALHOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+localh
 # The cookie lasts thirty days: the token outlives the dashboard's
 # container, which comes and goes with the sessions
 COOKIE_SECONDS = 30 * 24 * 3600
-# The one script of the page that is not a file: the import map of
-# index.html, which says where Preact's modules are, by the hash of its
-# text, a script of the same text alone runs
-IMPORT_MAP_HASH = "sha256-49z4pYFsmIwZiK671w57NA2G0a9eMYrAFTYW3tr+W0Y="
+# The one script of the pages that is not a file: the import map, the same
+# in index.html and terminal.html, which says where the modules of Preact
+# and xterm.js are, by the hash of its text, a script of the same text
+# alone runs
+IMPORT_MAP_HASH = "sha256-R1teMg8wfYRqkytgSNwjY2qXfrsYkV+H3ofitXbHSz4="
 
 # What every answer says about itself. Nothing but the dashboard's own
 # files may run or be loaded, nothing may frame it, nothing is sent
@@ -103,6 +117,17 @@ SECURITY_HEADERS: Mapping[str, str] = {
         " clipboard-read=()"
     ),
     "Cache-Control": "no-store",
+}
+
+
+# The page of a session's terminal lets one more thing in: xterm.js, which
+# draws it, makes its colours as style elements of its own. Its scripts
+# are held to the same as every page's
+TERMINAL_PAGE_HEADERS: Mapping[str, str] = {
+    **SECURITY_HEADERS,
+    "Content-Security-Policy": SECURITY_HEADERS["Content-Security-Policy"].replace(
+        "style-src 'self'", "style-src 'self' 'unsafe-inline'"
+    ),
 }
 
 
@@ -243,25 +268,57 @@ class Codes:
             return True
 
 
+def _same(given: str | None, kept: str) -> bool:
+    """Whether what a request gives is a secret of the dashboard's,
+    compared in a time that does not tell how much of it was right. Never
+    of one that is not there."""
+    if not given or not kept:
+        return False
+    return hmac.compare_digest(given.encode(), kept.encode())
+
+
+def _cookies(header: str | None, wanted: str) -> list[str]:
+    """What a Cookie header gives under a name, each pair of that name.
+    The header is split by hand: the browser sends the dashboard every
+    cookie anything on the loopback ever set, whatever its port, and a
+    reader that gives up at the first one it does not take (http.cookies
+    does, at a value with a space or a name with a bracket) would lock the
+    user out for as long as that one lasts. Each, not the first: another
+    application of the host can set one of the same name on a longer
+    path, which the browser then sends first."""
+    pairs = (pair.partition("=") for pair in (header or "").split(";"))
+    return [value.strip() for name, _, value in pairs if name.strip() == wanted]
+
+
+def _site(address: str) -> tuple[str, str | None, int | None] | None:
+    """The scheme, name and port of an address, its scheme's port where it
+    says none, as a browser leaves that out. None for no address."""
+    try:
+        url = urlsplit(address)
+        port = url.port or {"http": 80, "https": 443}.get(url.scheme)
+    except ValueError:
+        return None
+    return (url.scheme, url.hostname, port) if url.hostname else None
+
+
 @dataclass(frozen=True)
 class Access:
     """The token of the dashboard, the port of the host it is reached at,
-    and the address it is reached at from elsewhere, empty for none."""
+    the address it is reached at from elsewhere, empty for none, and the
+    key to the sessions' terminals, empty when they are not shown."""
 
     token: str
     port: int
     url: str = ""
+    terminal_key: str = ""
 
     @property
     def cookie_name(self) -> str:
         return f"{COOKIE_PREFIX}{self.port}"
 
     def matches(self, given: str | None) -> bool:
-        """Whether a token is the dashboard's, compared in a time that does
-        not tell how much of it was right."""
-        if not given:
-            return False
-        return hmac.compare_digest(given.encode(), self.token.encode())
+        """Whether a token is the dashboard's, see _same."""
+        return _same(given, self.token)
 
     def allowed_host(self, header: str | None) -> bool:
         """Whether a request was made to a name of the loopback, see
@@ -274,8 +331,14 @@ class Access:
         return (
             name in LOOPBACK_NAMES
             or UNDER_LOCALHOST.fullmatch(name) is not None
-            or name == urlsplit(self.url).hostname
+            or self.from_elsewhere(header)
         )
+
+    def from_elsewhere(self, header: str | None) -> bool:
+        """Whether a request was made to the name of the address the
+        dashboard is reached at from elsewhere, by its Host header."""
+        name = host_name(header)
+        return name is not None and name == urlsplit(self.url).hostname
 
     def authorised(self, authorization: str | None, cookie: str | None) -> bool:
         """Whether a request has the token, by its Authorization and its
@@ -284,33 +347,43 @@ class Access:
         scheme, _, given = (authorization or "").partition(" ")
         if scheme.lower() == "bearer" and self.matches(given.strip()):
             return True
-        return any(self.matches(given) for given in self._cookie_tokens(cookie))
+        return any(self.matches(given) for given in _cookies(cookie, self.cookie_name))
 
-    def _cookie_tokens(self, header: str | None) -> list[str]:
-        """What a Cookie header gives under the name of the dashboard's
-        cookie, each pair of that name. The header is split by hand: the
-        browser sends the dashboard every cookie anything on the loopback
-        ever set, whatever its port, and a reader that gives up at the
-        first one it does not take (http.cookies does, at a value with a
-        space or a name with a bracket) would lock the user out for as
-        long as that one lasts. Each, not the first: another application
-        of the host can set one of the same name on a longer path, which
-        the browser then sends first."""
-        pairs = (pair.partition("=") for pair in (header or "").split(";"))
-        return [
-            value.strip()
-            for name, _, value in pairs
-            if name.strip() == self.cookie_name
-        ]
+    def types(self, cookie: str | None) -> bool:
+        """Whether a browser has the key to the terminals, by the Cookie
+        header of its request."""
+        given = _cookies(cookie, TERMINAL_COOKIE)
+        return any(_same(one, self.terminal_key) for one in given)
+
+    def from_own_page(self, origin: str | None) -> bool:
+        """Whether a page of the address from elsewhere made a request, by
+        its Origin header, which the browser says of every POST and no
+        page can say otherwise."""
+        own = _site(self.url)
+        return own is not None and origin is not None and _site(origin) == own
 
     def cookie(self, host: str | None) -> str:
         """The Set-Cookie value that gives the browser the token, by the
         Host header of its request: over HTTPS alone (Secure) at the
         address from elsewhere, where that is one of HTTPS. On the
         loopback it is asked for over HTTP."""
-        url = urlsplit(self.url)
-        secure = url.scheme == "https" and host_name(host) == url.hostname
+        secure = self._secure(host)
         return (
             f"{self.cookie_name}={self.token}; Path=/; HttpOnly; SameSite=Strict;"
             f" Max-Age={COOKIE_SECONDS}{'; Secure' if secure else ''}"
         )
+
+    def terminal_cookie(self, host: str | None) -> str | None:
+        """The Set-Cookie value that gives the browser the key to the
+        terminals besides, none where they are not shown, or not at the
+        name it came in at."""
+        if not self.terminal_key or not self._secure(host):
+            return None
+        return (
+            f"{TERMINAL_COOKIE}={self.terminal_key}; Path=/; HttpOnly;"
+            f" SameSite=Strict; Max-Age={COOKIE_SECONDS}; Secure"
+        )
+
+    def _secure(self, host: str | None) -> bool:
+        """Whether a request came over HTTPS, by its Host header."""
+        return self.from_elsewhere(host) and self.url.startswith("https:")

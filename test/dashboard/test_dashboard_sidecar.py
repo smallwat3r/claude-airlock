@@ -25,10 +25,12 @@ from claude_airlock.dashboard.access import (
     TOKEN,
     Access,
     Codes,
+    made_token,
     read_token,
     token_mark,
 )
 from claude_airlock.dashboard.host import sidecar
+from claude_airlock.dashboard.host.sidecar import Elsewhere
 from claude_airlock.errors import Fatal
 from claude_airlock.files import lock_file, private_dir
 from claude_airlock.notice import UserLeft
@@ -334,15 +336,37 @@ class StartTest(DashboardTest):
         self.wanted()
         without = sidecar.Started.now(self.host, IMAGE)
         assert not [arg for arg in without.command if arg.startswith("--url")]
-        sidecar._brought_up(self.host, IMAGE, url=ELSEWHERE)
+        sidecar._brought_up(self.host, IMAGE, elsewhere=Elsewhere(ELSEWHERE))
         run = self.run_of(DASHBOARD)
         assert run[run.index(IMAGE.tag) + 2 :] == [f"--url={ELSEWHERE}"]
         # One started without it, or with another, is started again
         now, other = (
-            sidecar.Started.now(self.host, IMAGE, url)
+            sidecar.Started.now(self.host, IMAGE, Elsewhere(url))
             for url in (ELSEWHERE, "https://other.tailnet.ts.net")
         )
         assert f"--label={SIDECAR_CONFIG_LABEL}={now.config}" in run
+        assert len({without.config, now.config, other.config}) == 3
+        # And has no key to the terminals, which it does not show
+        assert not self.place(sidecar.TERMINAL_KEY_FILE).exists()
+
+    def test_told_to_show_the_terminals_with_a_key_of_their_own(self):
+        self.wanted()
+        shown = Elsewhere(ELSEWHERE, terminal=True)
+        sidecar._brought_up(self.host, IMAGE, elsewhere=shown)
+        run = self.run_of(DASHBOARD)
+        assert run[run.index(IMAGE.tag) + 2 :] == [f"--url={ELSEWHERE}", "--terminal"]
+        kept = self.place(sidecar.TERMINAL_KEY_FILE)
+        assert stat.S_IMODE(kept.stat().st_mode) == 0o600
+        key = read_token(str(kept))
+        assert key != self.token()
+        # In no argument of the container, which docker inspect shows
+        assert key not in str(run)
+        # One started without them, or with another key, is started again
+        now = sidecar.Started.now(self.host, IMAGE, shown)
+        without = sidecar.Started.now(self.host, IMAGE, Elsewhere(ELSEWHERE))
+        assert f"--label={SIDECAR_CONFIG_LABEL}={now.config}" in run
+        kept.unlink()
+        other = sidecar.Started.now(self.host, IMAGE, shown)
         assert len({without.config, now.config, other.config}) == 3
 
     def test_confined(self):
@@ -825,12 +849,12 @@ class HeldTest(DashboardTest):
 
     def test_wanted_while_held_and_let_go_after(self, monkeypatch: pytest.MonkeyPatch):
         self.left_behind(monkeypatch)
-        brought: queue.Queue[tuple[Host, str]] = queue.Queue()
+        brought: queue.Queue[tuple[Host, Elsewhere]] = queue.Queue()
         monkeypatch.setattr(sidecar, "_bring_up", lambda *given: brought.put(given))
         monkeypatch.setattr(sidecar, "START_AFTER", 0.0)
         reached = Settings(dashboard_url=ELSEWHERE)
         with sidecar.dashboard_held(reached, self.host, "claude-p"):
-            assert brought.get(timeout=10) == (self.host, ELSEWHERE)
+            assert brought.get(timeout=10) == (self.host, Elsewhere(ELSEWHERE))
             assert sidecar._in_use(self.host)
             assert not [call for call in self.calls() if is_removal(call)]
         assert [call for call in self.calls() if is_removal(call)] == REMOVED
@@ -1161,6 +1185,18 @@ class CommandTest(DashboardTest):
         assert codes.take(self.way_in(said, port))
         assert codes.take(self.code_at(ELSEWHERE, said))
         assert "Each address lets one browser in, once and within" in said
+        assert "type into the sessions" not in said
+
+    def test_an_address_that_lets_a_browser_type_is_printed_as_one(
+        self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ):
+        self.images_env(monkeypatch, IMAGE.tag)
+        shown = Settings(dashboard_url=ELSEWHERE, dashboard_terminal=True)
+        assert sidecar.dashboard(shown, self.host, []) == 0
+        assert self.run_of(DASHBOARD)[-1] == "--terminal"
+        said = capfd.readouterr().err
+        assert "or elsewhere, to type into the sessions too:" in said
+        assert read_token(str(self.place(sidecar.TERMINAL_KEY_FILE))) not in said
 
     def test_url_prints_the_address_from_elsewhere_alone(
         self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
@@ -1239,6 +1275,7 @@ class CommandTest(DashboardTest):
         self.images_env(monkeypatch, IMAGE.tag)
         self.runs_as_started(monkeypatch, 29483)
         before = self.token()
+        typed = made_token(str(self.place(sidecar.TERMINAL_KEY_FILE)))
         self.wanted()
         assert sidecar.dashboard(Settings(), self.host, ["--new-key"]) == 0
         after = self.token()
@@ -1255,6 +1292,8 @@ class CommandTest(DashboardTest):
         assert Codes(str(self.place(sidecar.CODES))).take(code)
         assert before not in out + said
         assert after not in out + said
+        # The key to the terminals with it: what was signed in types no more
+        assert read_token(str(self.place(sidecar.TERMINAL_KEY_FILE))) != typed
         # Held up as --dashboard holds it, and left to the session after
         assert not [call for call in calls if call[:2] == ["network", "rm"]]
 

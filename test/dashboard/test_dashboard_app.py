@@ -65,6 +65,7 @@ class PageTest(AppTest):
             "preact/hooks",
             "@preact/signals",
             "@preact/signals-core",
+            "@xterm/xterm",
         }
         for path in imports.values():
             answer = self.ask(path)
@@ -695,6 +696,24 @@ class MainTest(LauncherTest):
         assert dashboard_main.main([*told, "--proxy-log=/var/log/squid/a.log"]) == 0
         ((_, options),) = self.ran
         assert (options["host"], options["port"]) == ("127.0.0.1", 8001)
+
+    def test_the_terminals_take_their_key_where_they_are_shown(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        token = made_token(self.kept(sidecar.TOKEN_FILE))
+        told = ["--port=29481", "--url=https://machine", "--terminal"]
+        assert dashboard_main.main(told) == 1
+        assert self.ran == []
+        assert sidecar.TERMINAL_KEY_FILE in capsys.readouterr().err
+        key = made_token(self.kept(sidecar.TERMINAL_KEY_FILE))
+        assert dashboard_main.main(told) == 0
+        # One there and not asked for is not taken
+        assert dashboard_main.main(told[:2]) == 0
+        shown, without = (app for app, _ in self.ran)
+        assert isinstance(shown, guard.Guard)
+        assert isinstance(without, guard.Guard)
+        assert shown.access == Access(token, 29481, "https://machine", key)
+        assert without.access == Access(token, 29481, "https://machine")
 
     @pytest.mark.parametrize("kept", [None, b"", b"short\n", b"\xff" * 43])
     def test_without_a_token_it_serves_nothing(

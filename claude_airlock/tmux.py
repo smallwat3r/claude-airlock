@@ -50,6 +50,9 @@ from .settings import NAME, Host, Settings, variable
 # What tmux tells what runs in one of its windows: the socket, the pid of
 # the server and the number of the session, then the pane
 TMUX_VARIABLES = ("TMUX", "TMUX_PANE")
+# What tmux calls a pane, by which a command names it wherever the user
+# moves it to
+PANE = re.compile(r"%[0-9]+")
 # The actions that run a session, which is what runs in tmux
 SESSIONS = frozenset((Action.RUN, Action.SHELL, Action.LINE_MODE))
 # What tmux reads after QUIET, in the launcher's config directory, and
@@ -181,6 +184,35 @@ def held_name(host: Host, env: Mapping[str, str]) -> str:
     return os.path.basename(server[0])
 
 
+@dataclass(frozen=True)
+class Pane:
+    """The pane of a tmux of the launcher's that the launcher runs in: the
+    socket of its server, the name of its session, and what tmux calls
+    it. Named so, and not as the session's pane: a pane the user opens
+    next to it runs a shell of the host."""
+
+    socket: str
+    session: str
+    id: str
+
+
+def own_pane(host: Host, env: Mapping[str, str]) -> Pane | None:
+    """The pane the launcher runs in, in a tmux of the launcher's. None
+    outside one, as in held_name."""
+    name, server = held_name(host, env), _server_of(env)
+    pane = env.get("TMUX_PANE", "")
+    if not name or server is None or not PANE.fullmatch(pane):
+        return None
+    return Pane(server[0], name, pane)
+
+
+def outside_tmux(env: Mapping[str, str]) -> dict[str, str]:
+    """An environment without what tmux tells what runs in it: tmux
+    refuses to start or attach in a tmux of its own (nested), and a
+    server it starts would pass it on."""
+    return {name: value for name, value in env.items() if name not in TMUX_VARIABLES}
+
+
 def _tmux(why: str) -> str:
     """Where tmux is, Fatal when it is not on PATH. why says what it is
     run for."""
@@ -254,12 +286,9 @@ def _session_name(host: Host, env: Mapping[str, str]) -> str:
 
 
 def _become(tmux: str, args: Sequence[str]) -> NoReturn:
-    """Become tmux, given args, in the launcher's environment but for
-    what tmux tells what runs in it: tmux refuses to start in a tmux of
-    its own (nested), and the server it starts would pass it on."""
-    environment = {
-        name: value for name, value in os.environ.items() if name not in TMUX_VARIABLES
-    }
+    """Become tmux, given args, in the launcher's environment as
+    outside_tmux has it."""
+    environment = outside_tmux(os.environ)
     for stream in (sys.stdout, sys.stderr):
         with suppress(OSError):
             stream.flush()

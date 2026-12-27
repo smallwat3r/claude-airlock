@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-visual">
+    <meta name="referrer" content="no-referrer">
+    <meta name="color-scheme" content="dark light">
+    <title>terminal - airlock</title>
+    <link rel="preload" href="/assets/fonts/dejavu-sans/DejaVuSans.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="/assets/fonts/dejavu-sans/DejaVuSans-Bold.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/assets/tokens.css">
+    <link rel="stylesheet" href="/assets/app.css">
+    <link rel="stylesheet" href="/assets/vendor/@xterm/xterm/css/xterm.css">
+    <link rel="stylesheet" href="/assets/terminal.css">
+    <script type="importmap">
+      {
+        "imports": {
+          "preact": "/assets/vendor/preact/dist/preact.mjs",
+          "preact/hooks": "/assets/vendor/preact/hooks/dist/hooks.mjs",
+          "@preact/signals": "/assets/vendor/@preact/signals/dist/signals.module.js",
+          "@preact/signals-core": "/assets/vendor/@preact/signals-core/dist/signals-core.module.js",
+          "@xterm/xterm": "/assets/vendor/@xterm/xterm/lib/xterm.mjs"
+        }
+      }
+    </script>
+    <script src="/assets/js/theme.js"></script>
+    <script type="module" src="/assets/js/terminal/main.js"></script>
+  </head>
+  <body>
+    <noscript><p class="noscript">The dashboard needs JavaScript.</p></noscript>
+    <div class="tty" id="terminal"></div>
+  </body>
+</html>

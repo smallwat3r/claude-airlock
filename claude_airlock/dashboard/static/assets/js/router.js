@@ -144,6 +144,9 @@ export const link = {
   runs: (q) => withQuery("/runs", q),
   /** @param {string} id */
   run: (id) => `#/runs/${encodeURIComponent(id)}`,
+  // A page of its own, see terminal/page.js
+  /** @param {string} id Of the run */
+  terminal: (id) => `/terminal#${encodeURIComponent(id)}`,
   /** @param {string} [q] */
   projects: (q) => withQuery("/projects", q),
   /**

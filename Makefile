@@ -35,9 +35,10 @@ DASHBOARD_JS := claude_airlock/dashboard/static/assets/js
 # Their tests, run by node alone: page.mjs stands in for the page that
 # loads them
 JS_TESTS := test/js
-# Preact as the browser loads it: each file as it is in node_modules, at
-# the same path under VENDOR (see the import map of index.html), with its
-# source map and its licence
+# Preact, and xterm.js for the terminals, as the browser loads them: each
+# file as it is in node_modules, at the same path under VENDOR (see the
+# import map of index.html), with its source map and its licence. Not the
+# source map of xterm.js, five times as large as the script
 VENDOR := claude_airlock/dashboard/static/assets/vendor
 VENDORED := preact/LICENSE \
 	preact/dist/preact.mjs preact/dist/preact.mjs.map \
@@ -46,7 +47,9 @@ VENDORED := preact/LICENSE \
 	@preact/signals/dist/signals.module.js @preact/signals/dist/signals.module.js.map \
 	@preact/signals-core/LICENSE \
 	@preact/signals-core/dist/signals-core.module.js \
-	@preact/signals-core/dist/signals-core.module.js.map
+	@preact/signals-core/dist/signals-core.module.js.map \
+	@xterm/xterm/LICENSE \
+	@xterm/xterm/lib/xterm.mjs @xterm/xterm/css/xterm.css
 
 .DEFAULT_GOAL := help
 
@@ -89,7 +92,7 @@ node_modules: package.json package-lock.json
 	@touch $@
 
 .PHONY: js
-js: node_modules ## The dashboard's scripts: tsc, prettier, their tests, and its copy of Preact against node_modules
+js: node_modules ## The dashboard's scripts: tsc, prettier, their tests, and its copies of Preact and xterm.js against node_modules
 	$(NPX) tsc --project .
 	$(NPX) prettier --check $(DASHBOARD_JS) $(JS_TESTS) package.json tsconfig.json .prettierrc.json
 	node --import ./$(JS_TESTS)/page.mjs --test $(JS_TESTS)/*.test.mjs
@@ -98,10 +101,10 @@ js: node_modules ## The dashboard's scripts: tsc, prettier, their tests, and its
 			|| { echo "$(VENDOR)/$$file is not the one of node_modules: make vendor"; exit 1; }; \
 	done
 
-# After a version of Preact changed in package.json (npm install
+# After a version of one changed in package.json (npm install
 # preact@VERSION), its files in the package are made those of node_modules
 .PHONY: vendor
-vendor: node_modules ## Copy Preact from node_modules into the dashboard
+vendor: node_modules ## Copy Preact and xterm.js from node_modules into the dashboard
 	rm -rf $(VENDOR)
 	@for file in $(VENDORED); do \
 		mkdir -p "$(VENDOR)/$$(dirname "$$file")" && cp "node_modules/$$file" "$(VENDOR)/$$file" || exit 1; \

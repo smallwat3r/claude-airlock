@@ -75,6 +75,7 @@ from pathlib import Path
 from .. import __version__
 from ..recording.started import Start
 from ..recording.transcripts.copies import last_written
+from ..recording.unix_socket import sockets_of
 from ..report.follow import Follower
 from ..report.session_list import SessionRow
 from ..sandbox.net.networks import EGRESS_PROXY
@@ -308,6 +309,7 @@ class Dashboard:
             "written": run.many,
             "figures": facts.figures,
             "live": seen.said() if seen is not None else None,
+            "terminal": run.running and self._has_terminal(run),
         }
         if whole:
             said["all_conversations"] = [
@@ -322,6 +324,12 @@ class Dashboard:
             noted = run.written is not None
             said["left_out"] = 0 if noted else self.conversations.listed(host).left_out
         return said
+
+    def _has_terminal(self, run: Run) -> bool:
+        """Whether the launcher of a run shows its terminal, see
+        remote/door.py."""
+        listened = self.catalogue.base.state.terminals_dir
+        return bool(sockets_of(listened, run.container))
 
     def runs_said(self, snapshot: Snapshot, live: Mapping[str, RunLive]) -> list[dict]:
         """The running runs and the latest RECENT_RUNS others."""

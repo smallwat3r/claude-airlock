@@ -42,6 +42,7 @@ from .recording.ssh_agent import (
 )
 from .recording.started import Start, note_end, note_start
 from .recording.transcripts.copier import transcripts_copied
+from .remote.door import terminal_door
 from .report.digest import digest_budget, report_session
 from .report.follow import follow
 from .report.trace import trace
@@ -400,6 +401,7 @@ def session(plan: Plan) -> int:
             # and Ctrl-C is no longer held then
             with (
                 dashboard_held(settings, host, name),
+                terminal_door(settings, host, name, os.environ),
                 session_network(settings, host, name) as reach,
             ):
                 status = named_session(plan, name, ending, runtime, reach)
