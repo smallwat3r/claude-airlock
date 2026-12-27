@@ -1135,7 +1135,7 @@ class TamperingTest(LauncherTest):
         first.write_text("@second.md and @gone.md, and @second.md again\n")
         second.write_text("@~/deep.md\n")
         home = str(self.home)
-        named = list(watched.NamedImports(str(first), home, a_look()))
+        named = list(watched.NamedImports([str(first)], home, a_look()))
         deep = str(self.home / "deep.md")
         # With what ends the sentence as a part of the name too
         gone = str(self.project / "gone.md")
@@ -1160,12 +1160,14 @@ class TamperingTest(LauncherTest):
         ("@docs/@acme/a.md", "docs/@acme/a.md"),
         ("@docs/a.md#tabs", "docs/a.md"),
         ("@docs/my_own_notes.md", "docs/my_own_notes.md"),
-        ("@docs/_a_/x.md", "docs/_a_/x.md"),
         # After what Markdown is written with, and up to it
         ("**@docs/a.md**", "docs/a.md"),
         ("**see @docs/a.md**", "docs/a.md"),
         ("_@docs/a.md_", "docs/a.md"),
         ("**x**@docs/a.md", "docs/a.md"),
+        ("*x*@docs/a.md", "docs/a.md"),
+        ("[x](https://example.org)@docs/a.md", "docs/a.md"),
+        ("@docs/a.md![x](https://example.org)", "docs/a.md"),
         ("`x`@docs/a.md", "docs/a.md"),
         ("[@docs/a.md](https://example.org)", "docs/a.md"),
         ("x <b>@docs/a.md</b>", "docs/a.md"),
@@ -1196,22 +1198,90 @@ class TamperingTest(LauncherTest):
     def test_what_comes_after_a_letter_is_no_import(self):
         instructions = self.project / "CLAUDE.md"
         instructions.write_text("me@example.org, 1@example.org and é@example.org\n")
-        assert list(watched.NamedImports(str(instructions), "/", a_look())) == []
+        assert list(watched.NamedImports([str(instructions)], "/", a_look())) == []
 
-    def test_a_word_as_long_as_the_file_is_looked_through_within_the_work(
+    # Of every other letter a start of a path, or every one an end
+    MANY_NAMES = ("*@", "_@", "*@a", "@a*", "@_")
+
+    def test_a_file_that_spells_more_names_than_are_tried_is_said(
         self, subtests: pytest.Subtests
     ):
-        # Every other letter starts a path that ends at each later one, or
-        # none does and each is as long as what is left of the file
+        # Each start with each end after it: a kilobyte of those was the
+        # work of the whole check, and a megabyte some hours of it
+        instructions, rules = self.project / "CLAUDE.md", self.project / "rules.md"
+        rules.write_text("@tabs.md\n")
+        (self.project / "tabs.md").touch()
+        for part in self.MANY_NAMES:
+            for size in (1000, watched.SETTINGS_BYTES - 100):
+                with subtests.test(part=part, size=size):
+                    word = part * (size // len(part))
+                    instructions.write_text(f"@rules.md\n{word}\n")
+                    work = bounded.check_budget()
+                    look = bounded.Look(work)
+                    found = watched.imported_files(str(instructions), look)
+                    assert found == bounded.Bounded(
+                        [str(rules), str(self.project / "tabs.md")],
+                        f"{instructions}: imports a file with more names in it than"
+                        " are tried, the rest",
+                    )
+                    assert work.spent is None
+                    assert work.bytes_left() == (
+                        bounded.MOST_PARSED_BYTES
+                        - instructions.stat().st_size
+                        - rules.stat().st_size
+                    )
+
+    def test_instructions_that_only_import_are_all_followed(self):
+        # The most names for their length files as these spell, each path
+        # with the marks around it that can end it
+        docs = self.project / "docs"
+        docs.mkdir()
         instructions = self.project / "CLAUDE.md"
-        for part in ("*@", "@a*", "-@"):
-            with subtests.test(part=part):
-                instructions.write_text(part * (watched.SETTINGS_BYTES // 4))
-                work = bounded.check_budget()
-                look = bounded.Look(work)
-                tried = len(list(watched.NamedImports(str(instructions), "/", look)))
-                assert work.spent is Spent.BYTES
-                assert tried < 10_000
+        lines = ("**@docs/{}.md**", "_@docs/{}.md_", "[@docs/{}.md](x_y_).")
+        names = [f"n{number}" for number in range(watched.MOST_IMPORTED)]
+        for name in names:
+            (docs / f"{name}.md").touch()
+        for line in lines:
+            instructions.write_text("\n".join(line.format(name) for name in names))
+            found = watched.imported_files(str(instructions), a_look())
+            assert found == bounded.Bounded([str(docs / f"{n}.md") for n in names])
+
+    def test_what_comes_after_a_mark_that_is_not_of_markdown_is_no_import(self):
+        instructions = self.project / "CLAUDE.md"
+        instructions.write_text(
+            'https://example.org/@ann/post.md, file=@notes.md, "@lib/x.md",'
+            " (@notes.md) and \\@notes.md\n"
+        )
+        assert list(watched.NamedImports([str(instructions)], "/", a_look())) == []
+
+    def test_what_the_rules_of_a_project_name_is_read_once(self):
+        rules, docs = self.project / ".claude" / "rules", self.project / "docs"
+        for directory in (rules, docs):
+            directory.mkdir(parents=True)
+        for number in range(3):
+            (docs / f"n{number}.md").touch()
+            every = " ".join(f"@../../docs/n{n}.md" for n in range(number + 1))
+            (rules / f"r{number}.md").write_text(every)
+        named = [str(docs / f"n{number}.md") for number in range(3)]
+
+        def taken() -> dict[str, str]:
+            return watched.host_exec_fingerprint(
+                [str(self.project)], work=bounded.check_budget()
+            )
+
+        opened = unittest.mock.Mock(wraps=watched.read_plain)
+        with unittest.mock.patch.object(watched, "read_plain", opened):
+            fingerprint = taken()
+        assert set(named) <= fingerprint.keys()
+        assert bounded.left_out(fingerprint) == []
+        read = [call.args[0] for call in opened.call_args_list]
+        assert [read.count(path) for path in named] == [1, 1, 1]
+        # And no more than so many of all of them together
+        with unittest.mock.patch.object(watched, "MOST_IMPORTED_OF_TREE", 2):
+            fingerprint = taken()
+        assert [path in fingerprint for path in named] == [True, True, False]
+        rest = f"{rules}: imports more than 2 files, the rest"
+        assert bounded.left_out(fingerprint) == [rest]
 
     MEMORY = "changed what Claude remembers of this project"
 

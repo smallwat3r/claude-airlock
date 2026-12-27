@@ -84,13 +84,21 @@ INSTRUCTION_TREE = "rules"
 # Code tells them by.
 _SPACES = r"\t-\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
 _WORD = re.compile(rf"(?:[^{_SPACES}\\]|\\ )+")
-# Claude Code looks for it in each piece of text Markdown tells apart, so
-# the @ can follow what Markdown is written with (**@docs/style.md**), and
-# not a letter (me@example.org)
-_IMPORT_AT = re.compile(r"(?<![^\W_])(?<!@)@")
-# The path can end ahead of that too, or of the heading it names
-# (@docs/style.md#tabs). An underscore between two letters is a part of it.
-_IMPORT_END = re.compile(r"[*`<\[\]#]+|(?<![^\W_])_|_(?![^\W_])|\Z")
+# Claude Code looks for it in each piece of text Markdown tells apart, at
+# its start and after a space. So the @ can follow what Markdown is written
+# with (**@docs/style.md**) and any mark a backslash is ahead of, and no
+# other: not that of a link (https://example.org/@ann/post) nor of a
+# command (file=@notes.txt)
+_IMPORT_AT = re.compile(rf"(?:\A|(?<=[{_SPACES}*_\[\])>])|(?<=\\[!-/:-@\[-`{{-~]))@")
+# Or a span of code (`tabs`@docs/style.md). A backtick can open one as
+# well, and in it is no import (`@docs/style.md`).
+_IMPORT_AT_OR_CODE = re.compile(rf"{_IMPORT_AT.pattern}|(?<=`)@")
+# The path can end ahead of that too. An underscore between two letters is
+# a part of it.
+_IMPORT_END = re.compile(r"[*`<\[\]]+|(?<![^\W_])_|_(?![^\W_])|\Z")
+# What comes ahead of the heading a path names (@docs/style.md#tabs), and
+# is never a part of it
+_HEADING = "#"
 # What can follow such a path in a sentence and is no part of it
 _AFTER_IMPORT = " .,;:!?)]}'\"`"
 # No more files are followed from one file of instructions than this, and
@@ -98,6 +106,16 @@ _AFTER_IMPORT = " .,;:!?)]}'\"`"
 # to write
 MOST_IMPORTED = 100
 IMPORT_DEPTH = 5
+# Nor from all the files of a tree of them together
+MOST_IMPORTED_OF_TREE = 1000
+# The paths one file is read to name come to no more characters than so
+# many for each of its own, and a few for the shortest, each path counted
+# as a few more than it has: a word can start a path at every other letter
+# and end it at every later one, and a kilobyte of those would be the work
+# of the whole check.
+NAMED_FOR_EACH = 8
+NAMED_AT_LEAST = 1024
+NAME_COST = 12
 # The same of ~/.claude is CONFIG_FILES and CONFIG_TREES of settings.py.
 # Most of it is mounted read-only and cannot differ, unless
 # CLAUDE_AIRLOCK_RW_CONFIG=1 leaves it writable.
@@ -733,54 +751,65 @@ def _in_each_project(word: str, projects: Sequence[str]) -> list[str]:
     return found
 
 
-def _names_in(text: str) -> Iterator[str]:
+def _names_in(text: str, starts: re.Pattern[str]) -> Iterator[str]:
     """The names of files a text of instructions can be read to import:
-    from each place one can start up to each it can end, with and without
-    what ends a sentence after it."""
-    for word in _WORD.findall(text):
-        for at in _IMPORT_AT.finditer(word):
-            for end in _IMPORT_END.finditer(word, at.end()):
-                name = word[at.end() : end.start()].replace("\\ ", " ")
+    from each place one can start (starts) up to each it can end, with and
+    without what ends a sentence after it."""
+    for word in _WORD.finditer(text):
+        for at in starts.finditer(text, *word.span()):
+            heading = text.find(_HEADING, at.end(), word.end())
+            most = word.end() if heading < 0 else heading
+            for end in _IMPORT_END.finditer(text, at.end(), most):
+                name = text[at.end() : end.start()].replace("\\ ", " ")
                 yield from filter(
                     None, dict.fromkeys((name, name.rstrip(_AFTER_IMPORT)))
                 )
 
 
 class NamedImports:
-    """The paths a file of instructions names to be read with it, and those
-    the files it names do: each @path in it once, a relative one from where
-    the file that names it is and ~ as home, with whether it is a file, and
-    the file that names it, the first read that does. Taken by the word,
-    which also takes what only looks like one and misses nothing Claude
-    Code would read.
+    """The paths some files of instructions name to be read with them, and
+    those the files they name do: each @path in one once, a relative one
+    from where the file that names it is and ~ as home, with whether it is
+    a file, and the file that names it, the first read that does. Taken by
+    the word, which also takes what only looks like one and misses nothing
+    Claude Code would read. But for one right after a backtick when it is
+    not to be taken for one (after_code): Claude Code reads it after a span
+    of code, and not as the first of one, which is the usual one.
 
-    As far from it as IMPORT_DEPTH, and no more than MOST_IMPORTED of them
-    files. The nearest first, for what one file names not to push out what
-    is named next to it, and what writes says a session can write after all
+    As far from them as IMPORT_DEPTH, and no more than most of them files.
+    The nearest first, for what one file names not to push out what is
+    named next to it, and what writes says a session can write after all
     it cannot: a session that names a hundred files in one of its own does
     not have what the user's own name left out. Each file read is that
     many bytes to parse of the work of the look, and each path tried a step
-    of it (see Look): no more once that is spent, which the look says. What
+    of it (see Look): no more once that is spent, which the look says. Nor
+    more of one file than its length allows, see NAMED_FOR_EACH, whatever
+    it is made of: what comes after it is looked at all the same. What
     else is left out, cut says once they were gone through."""
 
     def __init__(
         self,
-        instructions: str,
+        instructions: Sequence[str],
         home: str,
         look: Look,
         writes: Callable[[str], object] = lambda _path: False,
+        *,
+        most: int | None = None,
+        after_code: bool = True,
     ) -> None:
         self._instructions = instructions
         self._home = home
         self._look = look
         self._writes = writes
-        # What it imports that not all of was followed, none while it was
+        self._most = MOST_IMPORTED if most is None else most
+        self._starts = _IMPORT_AT_OR_CODE if after_code else _IMPORT_AT
+        # What is imported that not all of was followed, none while it was
         self.cut = ""
 
     def __iter__(self) -> Iterator[tuple[str, bool, str]]:
-        named = {self._instructions}
+        named = set(self._instructions)
         files = 0
-        own = deque([(self._instructions, 0)])
+        own = deque((file, 0) for file in self._instructions)
         written: deque[tuple[str, int]] = deque()
         while waiting := own or written:
             file, depth = waiting.popleft()
@@ -789,8 +818,8 @@ class NamedImports:
                     continue
                 named.add(path)
                 is_file = os.path.isfile(path)
-                if is_file and files == MOST_IMPORTED:
-                    self.cut = f"more than {MOST_IMPORTED} files"
+                if is_file and files == self._most:
+                    self.cut = f"more than {self._most} files"
                     return
                 yield path, is_file, file
                 if not is_file:
@@ -801,11 +830,16 @@ class NamedImports:
                     after.append((path, depth + 1))
 
     def _named_by(self, file: str) -> Iterator[str]:
-        """The paths one file names. The bytes of each are work of the look
-        too: a file can be one word, with a path that starts at every
-        other letter of it."""
-        for name in _names_in(self._text(file)):
-            if not (self._look.step() and self._look.parse(len(name))):
+        """The paths one file names, no more of them than its length
+        allows, see NAMED_FOR_EACH."""
+        text = self._text(file)
+        left = NAMED_FOR_EACH * len(text) + NAMED_AT_LEAST
+        for name in _names_in(text, self._starts):
+            left -= len(name) + NAME_COST
+            if left < 0:
+                self.cut = "a file with more names in it than are tried"
+                return
+            if not self._look.step():
                 return
             path = os.path.join(os.path.dirname(file), expand_home(name, self._home))
             yield os.path.normpath(path)
@@ -823,12 +857,19 @@ class NamedImports:
         return content.decode("utf-8", "replace")
 
 
-def imported_files(instructions: str, look: Look) -> Bounded:
+def imported_files(
+    instructions: str, look: Look, of_tree: Sequence[str] | None = None
+) -> Bounded:
     """The files a file of instructions has Claude read with it, theirs
-    too, see NamedImports, and that there are more than are followed.
-    Changing one of those changes what Claude is told, with the CLAUDE.md
-    as it was."""
-    imports = NamedImports(instructions, os.path.expanduser("~"), look)
+    too, see NamedImports, and that there are more than are followed. Or
+    those the files of a tree of them (of_tree) do, all as one: rules can
+    name the same files, each of which is to be read once. Changing one of
+    those changes what Claude is told, with the CLAUDE.md as it was."""
+    home = os.path.expanduser("~")
+    if of_tree is None:
+        imports = NamedImports([instructions], home, look)
+    else:
+        imports = NamedImports(of_tree, home, look, most=MOST_IMPORTED_OF_TREE)
     files = [path for path, is_file, _ in imports if is_file]
     said = f"{instructions}{SAID_OF}imports {imports.cut}{LEFT_OUT}"
     return Bounded(files, said if imports.cut else "")
@@ -863,9 +904,9 @@ def claude_files(
     _noted_in, which is not looked into at all: a link there is the
     session's to point at a directory of another tree."""
     watched = [os.path.join(root, name) for name in files]
-    instructions = [
-        file for file in watched if os.path.basename(file) in INSTRUCTION_NAMES
-    ]
+    for file in tuple(watched):
+        if os.path.basename(file) in INSTRUCTION_NAMES:
+            watched += imported_files(file, look).into(fingerprint)
     for name in trees:
         tree = os.path.join(root, name)
         noted = _noted_in(tree)
@@ -875,12 +916,11 @@ def claude_files(
         files_of_tree = found.into(fingerprint)
         watched += files_of_tree
         if os.path.basename(name) == INSTRUCTION_TREE:
-            instructions += [file for file in files_of_tree if file.endswith(".md")]
+            rules = [file for file in files_of_tree if file.endswith(".md")]
+            watched += imported_files(tree, look, rules).into(fingerprint)
     for name in command_files:
         settings = os.path.join(root, name)
         watched += _named_files(settings, root, projects or (root,), look)
-    for file in instructions:
-        watched += imported_files(file, look).into(fingerprint)
     return watched
 
 

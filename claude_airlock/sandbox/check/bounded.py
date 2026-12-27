@@ -396,10 +396,10 @@ def hash_files(paths: list[str], fingerprint: dict[str, str], look: Look) -> Non
     number of files of any size is a session's to make, and the check
     must end. The paths are in the same order at the start and the end
     of a session, so the same files are read both times unless one of
-    them changed. As many as were found within the work of the look, and
+    them changed, each once however often it is among them. As many as were found within the work of the look, and
     none once its deadline is past, see Look.in_time."""
     left = MOST_HASHED_BYTES
-    for path in paths:
+    for path in dict.fromkeys(paths):
         if not look.in_time():
             return
         if not (os.path.isfile(path) or os.path.islink(path)):

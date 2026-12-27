@@ -1992,6 +1992,22 @@ class ImportNamesTest(LauncherTest):
         instructions = self.home / ".claude" / "CLAUDE.md"
         assert capsys.readouterr().err == self.passed_over(f"{instructions} imports")
 
+    def test_what_only_looks_like_an_import_gives_a_session_nothing(self, capsys):
+        # Neither the user's file, nor an empty one in its place, nor a
+        # word of what a session does not have
+        claude = self.home / ".claude"
+        (claude / "notes.md").write_text("For me alone.\n")
+        (self.home / ".zshrc").touch()
+        text = (
+            "Import with `@~/.claude/notes.md`, never `@~/.zshrc`.\n"
+            "curl -F file=@~/.zshrc, me@~/.claude/gone.md\n"
+            "https://example.org/@~/.claude/gone.md\n"
+        )
+        assert self.planned(text) == Imports([], [], set())
+        assert capsys.readouterr().err == ""
+        # As it is written to be one
+        assert self.planned("**@~/.claude/notes.md**").of_the_host == ["notes.md"]
+
     def test_a_file_of_the_users_under_such_a_name_is_said_the_same_way(self, capsys):
         # Once, and not as a file a session does not have as well
         name = "/".join(("d" * (LONGEST // 2), "e" * (LONGEST // 2), "x.md"))
