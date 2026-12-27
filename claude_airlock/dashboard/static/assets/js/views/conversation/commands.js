@@ -3,11 +3,11 @@
 // one choosing it and what it started (tree:N), and lists them a page at
 // a time under how many times each program ran, a click on one choosing
 // its commands, filtered by a query (is:git is:flagged program:node
-// tree:N and words of the command line or its directory): each with its command
-// line, why the call it ran under was made and how that ended, the
-// directory it started in, the program that started it, where it
-// connected, and of git and gh what calls for a look. A row opens on all
-// it holds, the output of its call among it. A command of another
+// tree:N and words of the command line or its directory): each with its
+// command line, of git and gh what calls for a look, why the call it ran
+// under was made and how that ended, how long it ran and where it
+// connected. A row opens on all it holds, the output of its call, its
+// directory and what started it among it. A command of another
 // session of the project, which the trace holds too, is tagged with its
 // container, as the lines of a trace are.
 
@@ -204,29 +204,6 @@ function CommandFlags({ one }) {
  * @param {NonNullable<Command["git"]>} git
  */
 const gitDoes = (git) => (git.tool === "gh" ? `gh ${git.op}`.trim() : git.op || git.tool);
-
-/**
- * What a command is of git or gh: what it does, a mark where it reaches a
- * remote, and its flags. Nothing of another program.
- * @param {{ one: Command }} props
- */
-function GitCell({ one }) {
-  const git = one.git;
-  if (!git) return null;
-  const does = gitDoes(git);
-  const remote = git.remote || "its remote";
-  return h(
-    "span",
-    { class: "cell-line" },
-    h(
-      "span",
-      { class: "cell-name", title: git.reaches ? `${does}, reaches ${remote}` : does },
-      does,
-    ),
-    git.reaches ? h(Tag, { title: `reaches ${remote}` }, "remote") : null,
-    h(CommandFlags, { one }),
-  );
-}
 
 /**
  * Where a command and what it started connected: the first few named,
@@ -442,70 +419,29 @@ function CommandDetail({ one, slug, id, made, stale }) {
   });
 }
 
-/** @type {Column<Command>[]} */
-const COMMAND_COLUMNS = [
-  { id: "when", label: "when", data: true, cell: (one) => fmt.time(one.t) },
-  {
-    id: "command",
-    label: "command",
-    text: true,
-    data: true,
-    className: "cell-title",
-    cell: (one) => {
-      const line = lineOf(one);
-      const tag = containerTag(one);
-      const title = one.exe && one.exe !== one.argv[0] ? `${one.exe}\n${line}` : line;
-      return h(
-        "span",
-        { class: "cell-name", title: `${tag}${title}` },
-        tag ? h("span", { class: "text-quiet" }, tag) : null,
-        line,
-      );
-    },
-  },
-  {
-    id: "flags",
-    label: "git",
-    data: true,
-    sortable: false,
-    cell: (one) => h(GitCell, { one }),
-  },
-  {
-    id: "cwd",
-    label: "dir",
-    text: true,
-    data: true,
-    className: "cell-path",
-    cell: (one) => h("span", { class: "cell-name", title: one.cwd }, one.cwd || fmt.NONE),
-  },
-  {
-    id: "parent",
-    label: "from",
-    data: true,
-    sortable: false,
-    cell: (one) => h("span", { class: "text-quiet" }, one.parent || fmt.NONE),
-  },
-  {
-    id: "reached",
-    label: "reached",
-    data: true,
-    className: "cell-reached",
-    sortable: false,
-    cell: (one) => h(PlacesReached, { one }),
-  },
-  {
-    id: "sent",
-    label: "sent",
-    numeric: true,
-    cell: (one) => (one.reached.length ? fmt.bytes(one.bytes_out) : fmt.NONE),
-  },
-  {
-    id: "ran",
-    label: "ran",
-    numeric: true,
-    cell: (one) => h(CommandRan, { one }),
-  },
-];
+/**
+ * A command's line, tagged where it reaches a remote and with its flags
+ * @param {{ one: Command }} props
+ */
+function CommandLine({ one }) {
+  const line = lineOf(one);
+  const tag = containerTag(one);
+  const title = one.exe && one.exe !== one.argv[0] ? `${one.exe}\n${line}` : line;
+  return h(
+    "span",
+    { class: "cell-line" },
+    h(
+      "span",
+      { class: "cell-name", title: `${tag}${title}` },
+      tag ? h("span", { class: "text-quiet" }, tag) : null,
+      line,
+    ),
+    one.git?.reaches
+      ? h(Tag, { title: `reaches ${one.git.remote || "its remote"}` }, "remote")
+      : null,
+    h(CommandFlags, { one }),
+  );
+}
 
 /**
  * The columns of the commands: why the call each ran under was made, as
@@ -516,7 +452,15 @@ const COMMAND_COLUMNS = [
  * @returns {Column<Command>[]}
  */
 const commandColumns = (slug, id) => [
-  ...COMMAND_COLUMNS.slice(0, 2),
+  { id: "when", label: "when", data: true, cell: (one) => fmt.time(one.t) },
+  {
+    id: "command",
+    label: "command",
+    text: true,
+    data: true,
+    className: "cell-title",
+    cell: (one) => h(CommandLine, { one }),
+  },
   {
     id: "why",
     label: "why",
@@ -536,13 +480,25 @@ const commandColumns = (slug, id) => [
     cell: (one) => h(CommandOutcome, { one, slug, id }),
   },
   {
-    id: "took",
-    label: "took",
+    id: "ran",
+    label: "ran",
     numeric: true,
-    sortable: false,
-    cell: (one) => (fmt.isNumber(one.call?.seconds) ? fmt.gap(one.call.seconds) : fmt.NONE),
+    cell: (one) => h(CommandRan, { one }),
   },
-  ...COMMAND_COLUMNS.slice(2),
+  {
+    id: "reached",
+    label: "reached",
+    data: true,
+    className: "cell-reached",
+    sortable: false,
+    cell: (one) => h(PlacesReached, { one }),
+  },
+  {
+    id: "sent",
+    label: "sent",
+    numeric: true,
+    cell: (one) => (one.reached.length ? fmt.bytes(one.bytes_out) : fmt.NONE),
+  },
 ];
 
 /**

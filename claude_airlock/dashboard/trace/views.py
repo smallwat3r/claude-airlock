@@ -164,7 +164,7 @@ SAVING_SUFFIX = ".making"
 # What adds an event, a file changed and a command to a view
 EVENT_ADDED = "INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 REVIEWED_ADDED = "INSERT INTO reviewed VALUES (?, ?)"
-COMMAND_ADDED = "INSERT INTO commands VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+COMMAND_ADDED = "INSERT INTO commands VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 
 SCHEMA = """
 CREATE TABLE about (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
@@ -186,7 +186,6 @@ CREATE TABLE commands (
     t REAL,
     name BLOB NOT NULL,
     argv BLOB NOT NULL,
-    cwd BLOB,
     sent INTEGER,
     ran REAL,
     git INTEGER NOT NULL,
@@ -215,7 +214,6 @@ _COMMAND_IS: dict[str, str] = {
 _COMMAND_ORDERS: dict[str, tuple[str, ...]] = {
     CommandSort.WHEN: ("t",),
     CommandSort.COMMAND: ("name", "argv"),
-    CommandSort.CWD: ("cwd",),
     CommandSort.SENT: ("sent",),
     CommandSort.RAN: ("ran",),
 }
@@ -329,9 +327,8 @@ def _event_row(
 def _command_row(place: int, command: Command, line: str) -> tuple[object, ...]:
     """A command as its row holds it: its kinds of flag each between
     commas, for a query to find one by its name, its name in the small
-    letters of the dashboard's Python (see known_lower), what is none (a
-    directory that was not recorded, nothing sent) as none, and the
-    places of it and of the programs that started it, see
+    letters of the dashboard's Python (see known_lower), nothing sent as
+    none, and the places of it and of the programs that started it, see
     Commands.lines."""
     flags = "".join(f",{flagged.flag}" for flagged in command.flags)
     return (
@@ -341,7 +338,6 @@ def _command_row(place: int, command: Command, line: str) -> tuple[object, ...]:
         # In the order of the arguments, one by one: no argument holds a
         # NUL, which comes before any character
         _held("\0".join(command.argv)),
-        _held(command.cwd) if command.cwd else None,
         command.sent or None,
         command.ran,
         command.git_kind.value,

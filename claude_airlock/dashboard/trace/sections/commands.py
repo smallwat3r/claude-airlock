@@ -353,12 +353,11 @@ class CommandIs(enum.StrEnum):
 
 class CommandSort(enum.StrEnum):
     """What a list of commands can be put in order by: when each ran, its
-    name and then its arguments, the directory it started in, what it and
-    what it started sent, and how long it ran."""
+    name and then its arguments, what it and what it started sent, and how
+    long it ran."""
 
     WHEN = "when"
     COMMAND = "command"
-    CWD = "cwd"
     SENT = "sent"
     RAN = "ran"
 
