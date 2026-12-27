@@ -129,7 +129,6 @@ test("every part that shows an event whole asks for it so, none by the API alone
   }
   assert.deepEqual(asking, {
     "components/events.js": "api.event useWholeEvent",
-    "views/conversation/changes.js": "useWholeEvent",
     "views/conversation/commands.js": "useWholeEvent",
   });
 });

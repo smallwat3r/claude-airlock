@@ -460,13 +460,17 @@ class ReviewRoutesTest(ServedTest):
             2,
         )
         assert (said["added"], said["removed"], said["unlisted"]) == (1, 1, 0)
+        assert said["turns"] == [{"n": 1, "prompt": "rename it"}]
         whole = self.said(f"{self.review}/0?made={said['made']!r}")["file"]
         ((hunk,),) = [part["hunks"] for part in whole["parts"]]
         assert (hunk["old"], hunk["new"]) == (7, 7)
         assert hunk["lines"] == [" a", "-b", "+d"]
 
     def test_a_turn_or_a_file_that_is_not_there_is_none(self):
-        assert self.said(f"{self.review}?turn=2")["files"] == []
+        other = self.said(f"{self.review}?turn=2")
+        assert other["files"] == []
+        # The turns there are to choose are those of all of it
+        assert [turn["n"] for turn in other["turns"]] == [1]
         for asked, status in (("/0?turn=2", 404), ("/1", 404), ("?turn=0", 400)):
             answer = self.with_token(f"/api/v1{self.review}{asked}")
             assert answer.status == status, asked

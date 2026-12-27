@@ -33,6 +33,7 @@ import {
   Failed,
   AgentCount,
   FailedCount,
+  pathIn,
   ProjectNav,
   RUN_COLUMNS,
   RUN_KEYS,
@@ -253,20 +254,6 @@ function SumBox({ title, items, all, empty }) {
 }
 
 /**
- * A path as a project's page says it: from the project where it is in
- * it, whole in its title
- * @param {string} path
- * @param {string} root
- * @returns {Pick<RankedItem, "name" | "title">}
- */
-export function pathIn(path, root) {
-  const within = root && path.startsWith(`${root.replace(/\/+$/, "")}/`);
-  return within
-    ? { name: path.slice(root.replace(/\/+$/, "").length + 1), title: path }
-    : { name: path };
-}
-
-/**
  * What the conversations of a project did, summed as --trace stats sums
  * them: the calls of each tool, the files written, those outside the
  * project first and marked, the files read outside it and the hosts
@@ -311,7 +298,8 @@ function ProjectStatsPanel({ slug, root, reloads }) {
         h(SumBox, {
           title: "files written",
           items: answer.written.map(({ name, count, outside }) => ({
-            ...pathIn(name, root),
+            name: pathIn(name, root),
+            title: name,
             value: count,
             wrong: outside
               ? { gravity: /** @type {const} */ ("warning"), tag: "outside" }

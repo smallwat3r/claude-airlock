@@ -187,6 +187,13 @@ const HELP = [
     ],
   ],
   [
+    "the files changed",
+    [
+      [["j", "k"], "the next or previous file"],
+      [["o"], "fold the file, or open it again"],
+    ],
+  ],
+  [
     "the timeline, focused",
     [
       [["←", "→"], "the call or connection before or after"],
@@ -659,8 +666,8 @@ function keysOf(main) {
         leader = at;
       },
       "/": () => {
-        const filter = main.querySelector("[data-filter]");
-        if (filter instanceof HTMLInputElement && isShown(filter)) {
+        const filter = Array.from(main.querySelectorAll("[data-filter]")).find(isShown);
+        if (filter instanceof HTMLInputElement) {
           filter.focus();
           filter.select();
         } else open("palette");

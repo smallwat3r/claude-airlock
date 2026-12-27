@@ -964,12 +964,14 @@ class Dashboard:
         wait: float | None = None,
     ) -> dict:
         """The files a conversation changed, or one turn of it, each with
-        what all the changes of it come to, see TraceView.review."""
+        what all the changes of it come to, see TraceView.review, and the
+        turns that changed any."""
         view, _ = self._trace(slug, conversation, wait)
         files = view.review(turn)
         return {
             "made": view.made,
             "files": files,
+            "turns": view.turns_reviewed(),
             "added": sum(file["added"] for file in files),
             "removed": sum(file["removed"] for file in files),
             "unlisted": view.section(Section.CHANGES)["unlisted"],

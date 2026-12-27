@@ -3,7 +3,7 @@
 // route is a function of its own, its answer typed as the server makes it
 // (see types.d.ts).
 
-/** @import { ActivityItem, ChangesAnswer, CommandsPage, ConversationBrief, ConversationRecords, ConversationsPage, EventAnswer, EventsPage, IndexAnswer, Meta, Note, OverviewAnswer, PlacesPage, ProcessesAnswer, ProjectAnswer, ProjectsAnswer, ProjectStats, RunAnswer, RunRecords, RunsPage, RunsPayload, StartAnswer, TimelineAnswer, TraceAnswer, TroublesAnswer, TurnsAnswer } from "./types" */
+/** @import { ActivityItem, CommandsPage, ConversationBrief, ConversationRecords, ConversationsPage, EventAnswer, EventsPage, IndexAnswer, Meta, Note, OverviewAnswer, PlacesPage, ProcessesAnswer, ProjectAnswer, ProjectsAnswer, ProjectStats, ReviewAnswer, ReviewedAnswer, RunAnswer, RunRecords, RunsPage, RunsPayload, StartAnswer, TimelineAnswer, TraceAnswer, TroublesAnswer, TurnsAnswer } from "./types" */
 
 const API = "/api/v1";
 // How long the stream waits to open again once closed for good, as when
@@ -346,12 +346,29 @@ export const api = {
   timeline: (slug, id, signal) =>
     /** @type {Promise<TimelineAnswer>} */ (get(`${conversationPath(slug, id)}/timeline`, signal)),
   /**
+   * The files a conversation changed, or that a turn of it did
    * @param {string} slug
    * @param {string} id
+   * @param {number | null} turn
    * @param {AbortSignal} [signal]
    */
-  changes: (slug, id, signal) =>
-    /** @type {Promise<ChangesAnswer>} */ (get(`${conversationPath(slug, id)}/changes`, signal)),
+  review: (slug, id, turn, signal) =>
+    /** @type {Promise<ReviewAnswer>} */ (
+      get(`${conversationPath(slug, id)}/review${query({ turn })}`, signal)
+    ),
+  /**
+   * What was changed in one of them, by its place, refused as stale as an
+   * event is
+   * @param {string} slug
+   * @param {string} id
+   * @param {number} place
+   * @param {{ turn: number | null, made: number }} asked
+   * @param {AbortSignal} [signal]
+   */
+  reviewed: (slug, id, place, asked, signal) =>
+    /** @type {Promise<ReviewedAnswer>} */ (
+      get(`${conversationPath(slug, id)}/review/${place}${query(asked)}`, signal)
+    ),
   /**
    * @param {string} slug
    * @param {string} id

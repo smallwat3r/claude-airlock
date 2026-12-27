@@ -32,7 +32,7 @@ import {
 } from "../components/ui.js";
 import { AccessChecks } from "./conversation/access.js";
 import { AgentsSection } from "./conversation/agents.js";
-import { ChangesTable } from "./conversation/changes.js";
+import { Review } from "./conversation/review.js";
 import { CommandsTab } from "./conversation/commands.js";
 import {
   loneRunOf,
@@ -204,18 +204,17 @@ function spentItems(figures, leads = {}) {
 }
 
 /**
- * The files the conversation changed, each opening on the calls that did
- * and what they changed, then those written outside the project, the
+ * What the conversation changed in each file, then the files written outside the project, the
  * files it read and the searches it made, those outside the project
- * first, and the pages it fetched
- * @param {{ slug: string, id: string, trace: TraceRead, opened: Opened }} props
+ * first, and the pages it fetched. root: where the project is.
+ * @param {{ slug: string, id: string, trace: TraceRead, root: string, opened: Opened }} props
  */
-function FilesTab({ slug, id, trace, opened }) {
+function FilesTab({ slug, id, trace, root, opened }) {
   const { figures } = trace;
   const { counted } = figures;
   const outside = figures.written_outside;
   return [
-    h(ChangesTable, { slug, id, trace }),
+    h(Review, { slug, id, trace, root }),
     h(
       "div",
       { class: "boxes boxes--wide files-boxes" },
@@ -776,7 +775,7 @@ function TraceShown({ slug, id, answer, reading, embedded, q, tab }) {
     events: { count: trace.events, keep: true, render: () => timeline },
     commands: { keep: true, render: () => h(CommandsTab, { slug, id, trace, live, tail, opened }) },
     context: { render: () => h(ToldTab, { slug, id, told: trace.told }) },
-    files: { render: () => h(FilesTab, { slug, id, trace, opened }) },
+    files: { render: () => h(FilesTab, { slug, id, trace, root: project.path, opened }) },
     network: {
       count: trace.tally.network.connections,
       render: () => h(NetworkTab, { trace, live }),

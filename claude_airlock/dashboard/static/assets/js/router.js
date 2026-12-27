@@ -52,6 +52,9 @@ const MOST_KEPT = { q: MOST_QUERY, tab: MOST_TAB };
 // A page of a list, as a link says it
 const PAGE_SAID = /^[1-9][0-9]{0,5}$/;
 
+// A turn, by its number
+const TURN_SAID = /^[1-9][0-9]{0,8}$/;
+
 /** @param {string} part */
 function decoded(part) {
   try {
@@ -183,6 +186,14 @@ export const link = {
    * @param {string} [q]
    */
   events: (slug, id, q) => withQuery(conversationPath(slug, id), q, "events"),
+  /**
+   * A conversation's page open on the files it changed, or on those a
+   * turn of it did
+   * @param {string} slug
+   * @param {string} id
+   * @param {number} turn
+   */
+  changes: (slug, id, turn) => `#${conversationPath(slug, id)}?tab=files&turn=${turn}`,
   locked: () => "#/locked",
 };
 
@@ -245,6 +256,12 @@ export function currentTab() {
   return resolve(location.hash, visits).tab;
 }
 
+// The turn whose changes the link names, none for those of all of them
+export function currentTurn() {
+  const said = new URLSearchParams(parts(location.hash)[1]).get("turn") ?? "";
+  return TURN_SAID.test(said) ? Number(said) : null;
+}
+
 // The page of a list its link says, by the name the list keeps it under:
 // the first where it says none
 /** @param {string} key */
@@ -296,6 +313,13 @@ export const pushQuery = (q) => keep({ q }, true);
  * @param {string} tab
  */
 export const keepTab = (tab) => keep({ tab });
+
+/**
+ * The turn whose changes are shown kept in its link, see keep: none for
+ * those of all of them
+ * @param {number | null} turn
+ */
+export const keepTurn = (turn) => keep({ turn: turn === null ? "" : String(turn) });
 
 /**
  * The page of a list shown kept in its link under the name the list

@@ -578,6 +578,7 @@ class ReviewedFile:
             "changes": len(self.changes),
             "failed": sum(one["failed"] is True for one in self.changes.values()),
             "last": max(one["t"] for one in self.changes.values()),
+            "turns": sorted({one["turn"] for one in self.changes.values()}),
         }
 
     def listed(self) -> dict:
@@ -805,6 +806,16 @@ class TraceView:
                     self._reviews.clear()
                 self._reviews[turn] = found
         return found
+
+    def turns_reviewed(self) -> list[dict]:
+        """The turns that changed a file, each by its number and prompt."""
+        changed = {turn for file in self.review() for turn in file["turns"]}
+        turns = self.section(Section.TURNS)["turns"]
+        return [
+            {"n": turn["n"], "prompt": turn["prompt"]}
+            for turn in turns
+            if turn["n"] in changed
+        ]
 
     def reviewed(self, place: int, turn: int | None = None) -> dict | None:
         """The diff of a file it changed, by its place among them, see

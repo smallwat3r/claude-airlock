@@ -134,6 +134,9 @@
   --size-kind: 2.75rem;
   --size-project: 7rem;
   --size-json: 24rem;
+  /* The files changed beside their diffs, and the row of a diff */
+  --size-tree: 17rem;
+  --size-diff-row: 1.125rem;
   --size-help: 38rem;
   --size-help-term: 11rem;
   --size-state: 22rem;
@@ -253,6 +256,19 @@
   --color-grid: #1f242b;
   --color-axis: #3a414b;
   --color-limit: #a8b0ba;
+
+  /* A diff: the lines added and removed, and in each the words that
+     changed, opaque, every text and colour of code at 4.5:1 on them */
+  --color-diff-added: #11231b;
+  --color-diff-added-word: #1c4a33;
+  --color-diff-removed: #2a161a;
+  --color-diff-removed-word: #5c232c;
+  /* Code, by what its pieces are */
+  --color-code-comment: #8a929d;
+  --color-code-string: #d9c48f;
+  --color-code-number: #f0a58a;
+  --color-code-keyword: #c9a6f3;
+  --color-code-name: #7fc4f5;
 }
 
 /* Light, as the system asks, unless the toggle says dark */
@@ -316,6 +332,15 @@
     --color-grid: #ecd9b3;
     --color-axis: #cdc8b1;
     --color-limit: #4a4232;
+    --color-diff-added: #e2eac2;
+    --color-diff-added-word: #bcd99a;
+    --color-diff-removed: #f9d9c0;
+    --color-diff-removed-word: #f5bda8;
+    --color-code-comment: #5e5442;
+    --color-code-string: #65500a;
+    --color-code-number: #8a3000;
+    --color-code-keyword: #6b2f9c;
+    --color-code-name: #104e8b;
   }
 }
 
@@ -378,6 +403,15 @@
   --color-grid: #ecd9b3;
   --color-axis: #cdc8b1;
   --color-limit: #4a4232;
+  --color-diff-added: #e2eac2;
+  --color-diff-added-word: #bcd99a;
+  --color-diff-removed: #f9d9c0;
+  --color-diff-removed-word: #f5bda8;
+  --color-code-comment: #5e5442;
+  --color-code-string: #65500a;
+  --color-code-number: #8a3000;
+  --color-code-keyword: #6b2f9c;
+  --color-code-name: #104e8b;
 }
 
 /* For a finger: what is pressed is higher, the text as it is */

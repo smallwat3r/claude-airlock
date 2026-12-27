@@ -162,6 +162,17 @@ export function healthMissing(run) {
 }
 
 /**
+ * A path from the project where it is in it, whole where it is not. root:
+ * where the project is.
+ * @param {string} path
+ * @param {string} root
+ */
+export function pathIn(path, root) {
+  const top = root.replace(/\/+$/, "");
+  return root && path.startsWith(`${top}/`) ? path.slice(top.length + 1) : path;
+}
+
+/**
  * A text as a POSIX shell reads it whole, for the commands to copy
  * @param {string} text
  */

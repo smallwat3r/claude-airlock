@@ -19,23 +19,24 @@ import {
 } from "/assets/js/components/treemap.js";
 import { drawing, found, hasClass } from "./drawing.mjs";
 
-/** @import { ChangedFile } from "/assets/js/types" */
+/** @import { ReviewFile } from "/assets/js/types" */
 
 /**
  * A file changed, by calls that added and removed so many lines
  * @param {string} path
- * @param {Partial<ChangedFile>} [more]
- * @returns {ChangedFile}
+ * @param {Partial<ReviewFile>} [more]
+ * @returns {ReviewFile}
  */
 const fileOf = (path, more = {}) => ({
+  place: 0,
   path,
   outside: false,
-  changes: [],
-  more: 1,
+  became: "modified",
+  changes: 1,
+  turns: [1],
   added: 10,
   removed: 0,
   failed: 0,
-  first: 1_765_000_000,
   last: 1_765_000_100,
   ...more,
 });

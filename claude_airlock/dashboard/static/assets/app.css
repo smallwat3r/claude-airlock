@@ -49,16 +49,22 @@ td.num,
 .allow__list,
 .box__count,
 .brand,
-.change__lines,
-.change__time,
+.became,
+.call-said,
 .chart__tick,
 .cmd__prompt,
 .cmd__text,
 .code-block,
 .command-line,
 .cpu,
-.diff,
+.dhunk__at,
 .ev__gap,
+.fdiff,
+.lines-changed,
+.path-said,
+.review-calls__time,
+.stat-bar,
+.tree,
 .ev__json,
 .ev__lines,
 .ev__link,
@@ -85,7 +91,6 @@ td.num,
 .treemap__lines,
 .treemap__name,
 .treemap__tip-path,
-.treemap-chosen__what,
 .latest,
 .legend-item,
 .length,
@@ -1996,18 +2001,15 @@ button.ev__link[aria-pressed="true"] {
 
 /* The lines of an edit's diff: what it added, what it removed, and the
    head of each hunk, quieter */
-.ev__line--added,
-.diff__line--added {
+.ev__line--added {
   color: var(--color-good);
 }
 
-.ev__line--removed,
-.diff__line--removed {
+.ev__line--removed {
   color: var(--color-critical);
 }
 
-.ev__line--hunk,
-.diff__line--hunk {
+.ev__line--hunk {
   color: var(--color-text-tertiary);
 }
 
@@ -4791,51 +4793,482 @@ button.ev__link[aria-pressed="true"] {
   text-align: left;
 }
 
-/* The calls that changed a file, each a line that opens on what it
-   changed: the diff of an edit, what a write put in the file */
-.changes {
+/* What a conversation changed: over it what is shown, then the files as a
+   tree beside their diffs. The tree and the head of each diff stay in view
+   as the diffs scroll, under what is at the top of what scrolls them */
+.review {
+  --review-top: calc(var(--inset-top) - var(--space-2));
+
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.review__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
+.review__sum {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+}
+
+.review__acts {
+  display: inline-flex;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+/* Two columns take a wide screen */
+.review__split {
+  display: none;
+}
+
+.review__main {
   display: grid;
-  gap: var(--space-1);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3) var(--space-5);
+  align-items: start;
+}
+
+.review__side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.review__side > .filter {
+  flex: none;
+}
+
+.review__files {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.select {
+  max-width: 100%;
+  min-width: 0;
+  height: var(--size-control-sm);
+  padding: 0 var(--space-2);
+  background: var(--color-surface-sunken);
+  border: var(--size-hairline) solid var(--color-border-control);
+  border-radius: var(--radius-1);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.select:hover {
+  border-color: var(--color-accent);
+}
+
+.tree {
+  max-height: var(--size-json);
+  overflow-y: auto;
+  font-size: var(--text-sm);
+  scrollbar-width: thin;
+}
+
+.tree__list {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-/* A list item, for the marker that says it opens */
-.change__head {
-  display: list-item;
+.tree__title {
+  margin: var(--space-3) 0 var(--space-1);
+  padding-inline: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--color-warning);
+}
+
+.tree__dir,
+.tree__file {
+  padding: var(--space-0) var(--space-2) var(--space-0) calc(var(--space-2) + var(--depth, 0) * var(--space-4));
+  line-height: var(--leading-row);
+}
+
+.tree__dir {
+  overflow: hidden;
+  color: var(--color-text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree__file {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  width: 100%;
+  min-height: var(--size-target);
+  background: transparent;
+  border: 0;
+  color: var(--color-text-secondary);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
   cursor: pointer;
 }
 
-.change__head > * + * {
-  margin-left: var(--space-3);
+.tree__file:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-text-primary);
 }
 
-.change__time,
-.change__lines {
-  font-size: var(--text-sm);
+.tree__file:focus-visible {
+  outline-offset: calc(-1 * var(--size-ring));
 }
 
-.change__time {
+.tree__file--now {
+  background: var(--color-surface-cursor);
+  box-shadow: inset var(--size-indicator) 0 0 var(--color-accent);
+  color: var(--color-text-primary);
+}
+
+.tree__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree .lines-changed {
+  font-size: var(--text-xs);
+}
+
+.became {
+  flex: none;
+  font-weight: var(--weight-bold);
+}
+
+.became--added {
+  color: var(--color-good);
+}
+
+.became--modified {
+  color: var(--color-warning);
+}
+
+.became--deleted {
+  color: var(--color-critical);
+}
+
+.became--gone {
   color: var(--color-text-tertiary);
 }
 
-.change__head > .change__why {
-  display: block;
-  margin-left: 0;
-  padding-left: var(--space-5);
+.lines-changed {
+  display: inline-flex;
+  gap: var(--space-2);
+  white-space: nowrap;
 }
 
-.diff {
-  max-height: var(--size-json);
-  margin: var(--space-1) 0 var(--space-2) var(--space-5);
+.stat-bar {
+  min-width: 5ch;
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+}
+
+/* A file of it: its head in view over its diff as this scrolls */
+.freview {
+  min-width: 0;
+  background: var(--color-surface-panel);
+  border: var(--size-hairline) solid var(--color-border);
+  border-radius: var(--radius-1);
+  scroll-margin-top: var(--review-top);
+}
+
+.freview__head {
+  position: sticky;
+  top: var(--review-top);
+  z-index: var(--layer-pinned);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-height: calc(var(--size-control) + var(--space-3));
   padding: var(--space-1) var(--space-2);
-  overflow: auto;
+  background: var(--color-surface-panel);
+  border-bottom: var(--size-hairline) solid var(--color-border-subtle);
   font-size: var(--text-sm);
-  line-height: var(--leading-row);
+}
+
+.freview__name {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+  min-height: var(--size-target);
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--color-text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.freview__name[aria-expanded="true"] .chevron {
+  transform: rotate(90deg);
+}
+
+.freview__end {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-left: auto;
+}
+
+.path-said {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.path-said__dir {
+  color: var(--color-text-tertiary);
+}
+
+.review-calls {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: var(--size-hairline) solid var(--color-border-subtle);
+  font-size: var(--text-xs);
+  list-style: none;
+}
+
+.review-calls > li {
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+}
+
+.review-calls__time {
+  color: var(--color-text-tertiary);
+}
+
+.review-calls .lines-changed {
+  margin-left: auto;
+}
+
+.call-said {
+  display: inline-flex;
+  gap: var(--space-3);
+  align-items: baseline;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+/* Why Claude made it, in its words, as far as the line has room */
+.call-said__why {
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-family: var(--font-sans);
+  text-overflow: ellipsis;
+}
+
+.fdiff {
+  font-size: var(--text-sm);
+  line-height: var(--size-diff-row);
+}
+
+.fdiff--reading {
+  min-height: calc(var(--lines) * var(--size-diff-row));
+}
+
+.fdiff--reading > .loading {
+  padding: var(--space-2) var(--space-3);
+}
+
+.fdiff__note {
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-text-tertiary);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+}
+
+.dhunk__head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+  padding: var(--space-1) var(--space-3);
+  background: var(--color-surface-sunken);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+}
+
+/* Not laid out before it is near the view: a review has thousands of
+   lines */
+.dhunk__lines {
+  content-visibility: auto;
+  contain-intrinsic-height: auto var(--size-json);
+}
+
+.dline {
+  display: grid;
+  grid-template-columns: repeat(2, calc(var(--digits) * 1ch + var(--space-4))) minmax(0, 1fr);
+  min-height: var(--size-diff-row);
+}
+
+.dline__n {
+  padding-right: var(--space-2);
+  color: var(--color-text-tertiary);
+  text-align: right;
+  user-select: none;
+}
+
+/* The number and the sign, drawn and not text, for a copy to be of the
+   lines alone */
+.dline__n::before {
+  content: attr(data-n);
+}
+
+.dline__code {
+  position: relative;
+  min-width: 0;
+  padding-inline: 2ch var(--space-2);
+  color: var(--color-text-primary);
+  font-family: inherit;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  border-left: var(--size-indicator) solid var(--color-border-subtle);
+  tab-size: 4;
+}
+
+.dline__code::before {
+  position: absolute;
+  left: 0;
+  width: 2ch;
+  text-align: center;
+}
+
+.dline--added {
+  background: var(--color-diff-added);
+}
+
+.dline--added .dline__code::before {
+  content: "+";
+  color: var(--color-good);
+}
+
+.dline--added .code--changed {
+  background: var(--color-diff-added-word);
+}
+
+.dline--removed {
+  background: var(--color-diff-removed);
+}
+
+.dline--removed .dline__code::before {
+  content: "-";
+  color: var(--color-critical);
+}
+
+.dline--removed .code--changed {
+  background: var(--color-diff-removed-word);
+}
+
+.dline--none {
+  background: var(--color-surface-sunken);
+}
+
+.dpair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.dpair > .dline {
+  grid-template-columns: calc(var(--digits) * 1ch + var(--space-4)) minmax(0, 1fr);
+}
+
+.dpair > .dline--none {
+  display: block;
+}
+
+.dpair > .dline + .dline {
+  border-left: var(--size-hairline) solid var(--color-border);
+}
+
+/* The colours of code, by what a piece of it is (see code.js) */
+.code--comment {
+  color: var(--color-code-comment);
+}
+
+.code--comment.code--changed {
+  color: var(--color-text-secondary);
+}
+
+.code--string {
+  color: var(--color-code-string);
+}
+
+.code--number {
+  color: var(--color-code-number);
+}
+
+.code--keyword {
+  color: var(--color-code-keyword);
+}
+
+.code--name {
+  color: var(--color-code-name);
+}
+
+@media (min-width: 56rem) {
+  .review__main {
+    grid-template-columns: var(--size-tree) minmax(0, 1fr);
+  }
+
+  .review__side {
+    position: sticky;
+    top: var(--review-top);
+    max-height: calc(100dvh - var(--review-top) - var(--size-statusline) - var(--space-3));
+  }
+
+  .review__side > .tree {
+    flex: 1;
+    max-height: none;
+    min-height: 0;
+  }
+
+  .review__split {
+    display: inline-flex;
+  }
+}
+
+/* A narrow screen, where the bar at the top goes as the page scrolls */
+@media (max-width: 48rem) {
+  .review {
+    --review-top: 0px;
+  }
+
+  .stat-bar {
+    display: none;
+  }
+}
+
+/* Where the panel of the tabs scrolls within, its own top */
+@media (min-width: 56rem) and (min-height: 36rem) {
+  .review {
+    --review-top: 0px;
+  }
+
+  .review__side {
+    max-height: calc(100dvh - var(--inset-top) - var(--page-end) - 2 * var(--size-statusline) - var(--space-8) - var(--size-control));
+  }
 }
 
 .files-boxes {
@@ -5025,23 +5458,6 @@ button.ev__link[aria-pressed="true"] {
 
 .treemap-swatch--failed {
   border-left: var(--size-indicator) solid var(--color-critical);
-}
-
-/* The box chosen on the map whose files the list shows alone */
-.treemap-chosen {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-width: 0;
-  margin-bottom: var(--space-2);
-  font-size: var(--text-sm);
-}
-
-.treemap-chosen__what {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* The outcome of a call that failed, a link to it in red as what went

@@ -392,3 +392,11 @@ export function agentTint(link) {
   if (!found) return null;
   return `agent-tint--${((Math.max(1, Number(found[1])) - 1) % AGENT_TINTS) + 1}`;
 }
+
+/**
+ * The lines added and removed, as a diff's stat says them, those removed
+ * where there are any
+ * @param {{ added: number, removed: number }} counts
+ */
+export const linesSaid = ({ added, removed }) =>
+  removed ? `+${count(added)} -${count(removed)}` : `+${count(added)}`;

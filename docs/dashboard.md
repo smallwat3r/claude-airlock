@@ -325,11 +325,15 @@ The other tabs:
   added, with any signs of planted instructions in a red box at the
   top. Also the hooks that ran, the switches of model or permission
   mode, errors of the API, and what Claude wrote to its memory.
-- **files**: a map of the files changed, by directory, each as large as
-  the lines changed in it: green for lines added, red for lines
-  removed, amber stripes outside the project. Below it, each file with
-  its edits and their diffs, then the files Claude read and searched,
-  and the pages it fetched.
+- **files**: what the conversation changed, to read through. The files
+  are a tree on the left, and each has one diff of all that was done to
+  it, whichever calls did it, commands included. Each change says which
+  call made it and why. Pick a turn to see its changes alone, or two
+  columns to see each file beside what it became. The **map** draws the
+  files by directory, each as large as the lines changed in it: green
+  for lines added, red for lines removed, amber stripes outside the
+  project. Below are the files Claude read and searched, and the pages
+  it fetched.
 
   ![A map of the 14 files a conversation changed, by directory: the rate
   limiter and its tests the largest, in green for the lines added, paler

@@ -1304,26 +1304,77 @@ export interface FileChange {
   removed: number;
   /** null while its result has not come. */
   failed: boolean | null;
+  /** Whether a subagent made it. */
+  agent: boolean;
 }
 
-/** A file a conversation changed, with the calls that did, the first MOST_CHANGES, more the others. */
-export interface ChangedFile {
+/** A file a conversation changed, or that a turn of it did, with what all its changes come to. */
+export interface ReviewFile {
+  /** Its place among those the conversation changed, which its diff is asked for by. */
+  place: number;
   path: string;
   /** Whether it is outside the project. */
   outside: boolean;
-  changes: FileChange[];
-  more: number;
+  /** gone: made, then removed. */
+  became: "added" | "modified" | "deleted" | "gone";
   added: number;
   removed: number;
+  /** How many calls changed it, and how many of them failed. */
+  changes: number;
   failed: number;
-  first: number | null;
   last: number;
+  /** The turns that changed it, 0 for changes of none. */
+  turns: number[];
 }
 
-/** GET .../changes: the files a conversation changed, in the order they were first changed, the first MOST_FILES. */
-export interface ChangesAnswer extends Omit<ChangesCounted, "files"> {
+/** A turn that changed a file, with the first line of its prompt. */
+export interface ReviewTurn {
+  n: number;
+  prompt: string;
+}
+
+/** GET .../review: the files a conversation changed, in the order they were first changed, or those one turn did, and every turn that changed any. */
+export interface ReviewAnswer {
   made: number;
-  files: ChangedFile[];
+  files: ReviewFile[];
+  turns: ReviewTurn[];
+  added: number;
+  removed: number;
+  /** The calls on files past those it lists. */
+  unlisted: number;
+}
+
+/** Lines of a file next to each other with what changed among them. */
+export interface ReviewHunk {
+  /** The first of them in the file as it was and as it became, null where the calls did not say. */
+  old: number | null;
+  new: number | null;
+  /** Each after a space, a + or a -, as a diff has them. */
+  lines: string[];
+  /** The calls it is of, by their keys in calls. */
+  by: number[];
+}
+
+/** Changes that go on from each other: a new part starts where something else changed the file. */
+export interface ReviewPart {
+  /** Whether the file was written whole over what it held, which is not known. */
+  rewritten: boolean;
+  hunks: ReviewHunk[];
+}
+
+/** What was changed in a file, whole. */
+export interface WholeReview extends ReviewFile {
+  parts: ReviewPart[];
+  calls: Record<string, FileChange>;
+  /** How many calls changed it without saying what, and how many are left out for the size of it. */
+  unseen: number;
+  left_out: number;
+}
+
+/** GET .../review/N */
+export interface ReviewedAnswer {
+  made: number;
+  file: WholeReview;
 }
 
 /** What went wrong, the events alike once. */

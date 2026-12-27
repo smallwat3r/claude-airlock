@@ -180,11 +180,16 @@ export function rowTarget(row) {
 
 /**
  * Focus a row by its link or button (see rowTarget) and bring it into
- * view as block says. Whether it has one to focus.
+ * view as block says, by default to the top where the row asks for it
+ * (data-row-block), as one longer than the view does. Whether it has one
+ * to focus.
  * @param {Element} row
  * @param {ScrollLogicalPosition} [block]
  */
-export function focusRow(row, block = "nearest") {
+export function focusRow(
+  row,
+  block = row.getAttribute("data-row-block") === "start" ? "start" : "nearest",
+) {
   const target = rowTarget(row);
   if (!(target instanceof HTMLElement)) return false;
   target.focus({ preventScroll: true });

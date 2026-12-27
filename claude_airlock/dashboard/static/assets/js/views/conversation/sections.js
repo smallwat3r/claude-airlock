@@ -11,7 +11,6 @@ import * as fmt from "../../format.js";
 import { useHeldAtTop } from "../../hooks.js";
 import { showInPanel } from "../../components/tabs.js";
 import { Panel } from "../../components/ui.js";
-import { linesSaid } from "./changes.js";
 import { filteredRun, loneRunOf, programsLive } from "./live.js";
 import { ranked } from "../parts.js";
 import { toldCard } from "./told.js";
@@ -281,7 +280,7 @@ export function tabCards(trace, live, health = trace.tally.health.points) {
       : {
           count: written,
           detail: trace.changes.changes
-            ? `${linesSaid(trace.changes)} lines`
+            ? `${fmt.linesSaid(trace.changes)} lines`
             : (read ?? fetched ?? "none written"),
         },
     // What ended for want of memory first, whether or not its readings

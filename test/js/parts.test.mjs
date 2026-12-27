@@ -12,6 +12,7 @@ import { toldAt } from "/assets/js/clock.js";
 import { wrongRow } from "/assets/js/components/table.js";
 import {
   eventsTitle,
+  pathIn,
   placeGravity,
   ranked,
   runAsk,
@@ -223,4 +224,15 @@ test("of what was done, how many went wrong is said with its number alone in red
   assert.equal(number.props.children, "1,234");
   assert.equal(how, " failed");
   assert.equal(wrongAmong(0, "wrong"), null);
+});
+
+test("a path in the project is said from it", () => {
+  assert.equal(pathIn("/home/me/api/app/main.py", "/home/me/api"), "app/main.py");
+  assert.equal(pathIn("/home/me/api/app/main.py", "/home/me/api/"), "app/main.py");
+});
+
+test("a path outside it, or next to it under a longer name, is said whole", () => {
+  assert.equal(pathIn("/etc/hosts", "/home/me/api"), "/etc/hosts");
+  assert.equal(pathIn("/home/me/api-old/x.py", "/home/me/api"), "/home/me/api-old/x.py");
+  assert.equal(pathIn("/x.py", ""), "/x.py");
 });

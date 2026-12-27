@@ -16,7 +16,7 @@ import * as fmt from "../format.js";
 import { useWidth } from "../hooks.js";
 import { Tooltip } from "./chart.js";
 
-/** @import { ChangedFile } from "../types" */
+/** @import { ReviewFile } from "../types" */
 
 /**
  * What the files of a box come to: how many they are, the calls that
@@ -39,7 +39,7 @@ import { Tooltip } from "./chart.js";
  * @typedef {object} Branch
  * @property {string} name
  * @property {string} path
- * @property {ChangedFile | null} file
+ * @property {ReviewFile | null} file
  * @property {Branch[]} children
  * @property {number} weight
  * @property {Tally} tally
@@ -63,7 +63,7 @@ import { Tooltip } from "./chart.js";
  * @property {string} name
  * @property {string} path
  * @property {Tally} tally
- * @property {ChangedFile | null} file
+ * @property {ReviewFile | null} file
  * @property {readonly string[]} paths
  * @property {boolean} outside
  * @property {boolean} top
@@ -73,7 +73,7 @@ import { Tooltip } from "./chart.js";
  * A box chosen, whose files the list shows alone: its key, what it is
  * said as, and whether a file is among those it holds, a file changed
  * since under a directory chosen too
- * @typedef {{ key: string, said: string, has: (file: ChangedFile) => boolean }} Chosen
+ * @typedef {{ key: string, said: string, has: (file: ReviewFile) => boolean }} Chosen
  */
 
 // What the boxes are drawn within, in pixels: the head of a directory
@@ -154,7 +154,7 @@ const summed = (one, other) => ({
 /**
  * A file as the map holds it, weighed by the lines changed in it, floor
  * the least
- * @param {ChangedFile} file
+ * @param {ReviewFile} file
  * @param {string} name
  * @param {number} floor
  * @returns {Branch}
@@ -169,7 +169,7 @@ function fileBranch(file, name, floor) {
     weight: Math.max(lines, floor) || 1,
     tally: {
       files: 1,
-      calls: file.changes.length + file.more,
+      calls: file.changes,
       added: file.added,
       removed: file.removed,
       failed: file.failed,
@@ -220,7 +220,7 @@ function settled(branch, top) {
 /**
  * Some files as a tree of their directories, from the one they all are
  * in, each weighed with floor the least
- * @param {readonly ChangedFile[]} files
+ * @param {readonly ReviewFile[]} files
  * @param {number} floor
  */
 function branchOf(files, floor) {
@@ -255,7 +255,7 @@ function branchOf(files, floor) {
  * it from theirs, side by side, these weighed as OUTSIDE_LEAST of all at
  * least, none of no file. Each file weighed by the lines changed in it,
  * with a floor, see FLOOR_PARTS.
- * @param {readonly ChangedFile[]} files
+ * @param {readonly ReviewFile[]} files
  * @returns {Branch | null}
  */
 export function fileTree(files) {
@@ -531,13 +531,6 @@ export function boxSaid(box) {
 }
 
 /**
- * The lines changed, as a diff's stat says them
- * @param {Tally} tally
- */
-const linesOf = ({ added, removed }) =>
-  removed ? `+${fmt.count(added)} -${fmt.count(removed)}` : `+${fmt.count(added)}`;
-
-/**
  * What the box of a directory too small for what it holds is named: the
  * outside of the project as that, another by its name and a slash
  * @param {MapBox} box
@@ -569,7 +562,7 @@ function BoxLabel({ box }) {
         ? h(
             "span",
             { class: "treemap__lines" },
-            linesOf(tally),
+            fmt.linesSaid(tally),
             tally.failed ? ` ${fmt.count(tally.failed)} failed` : null,
           )
         : null,
@@ -605,9 +598,9 @@ function BoxTip({ box }) {
       h(
         "span",
         null,
-        h("span", { class: "diff__line--added" }, `+${fmt.count(tally.added)}`),
+        h("span", { class: "text-good" }, `+${fmt.count(tally.added)}`),
         tally.removed
-          ? [" ", h("span", { class: "diff__line--removed" }, `-${fmt.count(tally.removed)}`)]
+          ? [" ", h("span", { class: "text-critical" }, `-${fmt.count(tally.removed)}`)]
           : null,
       ),
     ),
@@ -649,7 +642,7 @@ function MapLegend() {
  * sized by the lines changed in it. chosen: the key of the box whose files
  * the list shows alone, none for all; onChoose told of a box chosen by a
  * click or Enter, and of none by Escape or a click on it again.
- * @param {{ files: readonly ChangedFile[], chosen: string | null, onChoose: (box: MapBox | null) => void }} props
+ * @param {{ files: readonly ReviewFile[], chosen: string | null, onChoose: (box: MapBox | null) => void }} props
  */
 export function FilesMap({ files, chosen, onChoose }) {
   const body = useRef(/** @type {HTMLDivElement | null} */ (null));
@@ -713,7 +706,7 @@ export function FilesMap({ files, chosen, onChoose }) {
   };
 
   const all = tree?.tally ?? noTally();
-  const title = `files changed, ${linesOf(all)} in ${fmt.plural(all.files, "file")}`;
+  const title = `files changed, ${fmt.linesSaid(all)} in ${fmt.plural(all.files, "file")}`;
   const above = pointed !== null && pointed.y > height * ABOVE_AT;
   return h(
     "figure",

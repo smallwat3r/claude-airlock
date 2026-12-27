@@ -273,7 +273,16 @@ function TurnDetail({ turn, slug, id, live }) {
           ]
         : null,
       tokens.context ? ["context", `at most ${fmt.tokens(tokens.context)}`] : null,
-      turn.files.length ? ["changed", namesSaid(turn.files, turn.more_files)] : null,
+      turn.files.length
+        ? [
+            "changed",
+            h(
+              "a",
+              { class: "link", href: link.changes(slug, id, turn.n), title: "What it changed" },
+              namesSaid(turn.files, turn.more_files),
+            ),
+          ]
+        : null,
       turn.connections
         ? [
             "reached",

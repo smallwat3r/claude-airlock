@@ -216,9 +216,9 @@ runs](docs/img/dashboard-timeline.png)
 - **Every command.** The programs the sandbox ran as a tree over time,
   each under the one that started it, with its command line, why Claude
   ran it, how it ended and where it connected.
-- **Every file.** A map of the files changed, sized by the lines
-  changed, then the diff of each edit, and what Claude read and
-  searched.
+- **Every change.** Each file a session changed as one diff, for the
+  whole session or one turn, with the call that made each change and
+  why, and a map of them sized by the lines changed.
 - **Every connection.** Each host reached, with its traffic each way
   and what was refused or denied, and a diagram of which projects
   reached which hosts.
