@@ -191,9 +191,7 @@ class DefaultSessionTest(LauncherTest):
         # any file of the home, which reads as a valid git config
         dotfiles = self.home / "dotfiles"
         dotfiles.mkdir()
-        credentials = self.home / ".aws" / "credentials"
-        credentials.parent.mkdir()
-        credentials.write_text("[default]\n\taws_secret_access_key = k\n")
+        credentials = self.credentials_made()
         (dotfiles / "gitconfig").write_text(f"[include]\n\tpath = {credentials}\n")
         os.symlink(dotfiles / "gitconfig", self.home / ".gitconfig")
         mounted = f"--volume={credentials}:{credentials}:ro,z"
@@ -213,9 +211,7 @@ class DefaultSessionTest(LauncherTest):
     def test_what_a_config_of_more_than_one_name_includes_is_not_mounted(self):
         # The other name in dotfiles a session is given, for all the
         # launcher knows, where it writes the config in place
-        credentials = self.home / ".aws" / "credentials"
-        credentials.parent.mkdir()
-        credentials.write_text("[default]\n\taws_secret_access_key = k\n")
+        credentials = self.credentials_made()
         kept = self.project / "gitconfig"
         kept.write_text(f"[include]\n\tpath = {credentials}\n")
         (self.home / ".gitconfig").hardlink_to(kept)
@@ -230,6 +226,13 @@ class DefaultSessionTest(LauncherTest):
             " others are cannot be told"
         ) in launched.stderr
 
+    def credentials_made(self) -> Path:
+        """Credentials of the user's, which read as a valid git config."""
+        credentials = self.home / ".aws" / "credentials"
+        credentials.parent.mkdir()
+        credentials.write_text("[default]\n\taws_secret_access_key = k\n")
+        return credentials
+
     def credentials_included_under_another_name(self, own: Path) -> None:
         """A git config (own) that is a second name of a file in dotfiles,
         and what a session given the dotfiles does with it: it has the
@@ -238,9 +241,7 @@ class DefaultSessionTest(LauncherTest):
         what it includes is not mounted for that."""
         dotfiles = self.home / "dotfiles"
         dotfiles.mkdir()
-        credentials = self.home / ".aws" / "credentials"
-        credentials.parent.mkdir()
-        credentials.write_text("[default]\n\taws_secret_access_key = k\n")
+        credentials = self.credentials_made()
         kept = dotfiles / "gitconfig"
         kept.write_text("")
         own.hardlink_to(kept)
@@ -324,9 +325,7 @@ class DefaultSessionTest(LauncherTest):
         key = self.home / ".ssh" / "id_ed25519"
         key.parent.mkdir()
         key.write_text("[a]\n\tb = c\n")
-        credentials = self.home / ".aws" / "credentials"
-        credentials.parent.mkdir()
-        credentials.write_text("[default]\n\taws_secret_access_key = k\n")
+        credentials = self.credentials_made()
         git = self.home / ".config" / "git"
         git.mkdir(parents=True)
         work = self.home / "work.gitconfig"

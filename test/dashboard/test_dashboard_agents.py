@@ -22,14 +22,6 @@ from claude_airlock.report.transcripts.summary import subagents_counted
 SESSION = "5e1b7a20-0000-4000-8000-000000000000"
 
 
-def started(tool_id: str, agent_id: str, second: int) -> dict:
-    """The result of a call that started a subagent, which names it."""
-    noted = {"agentId": agent_id, "status": "async_launched", "isAsync": True}
-    return transcribed.result(
-        tool_id, f"agentId: {agent_id}", second, toolUseResult=noted
-    )
-
-
 def of_agent(agent_id: str, *entries: dict) -> list[dict]:
     """Entries of a subagent's transcript, as Claude Code marks them."""
     return [{**entry, "isSidechain": True, "agentId": agent_id} for entry in entries]
@@ -60,8 +52,8 @@ class SubagentsTest(LauncherTest):
                 transcribed.call(
                     "t2", "Agent", 1, description="write tests", prompt="y"
                 ),
-                started("t1", "bbb", 2),
-                started("t2", "aaa", 2),
+                transcribed.agent_started("t1", "bbb", 2),
+                transcribed.agent_started("t2", "aaa", 2),
             ],
         )
         self.subagent(
@@ -121,7 +113,7 @@ class SubagentsTest(LauncherTest):
             [
                 prompt("review it", 0),
                 transcribed.call("t1", "Agent", 1, description="review", prompt="x"),
-                started("t1", "bbb", 2),
+                transcribed.agent_started("t1", "bbb", 2),
             ],
         )
         # In a subagent's transcript, Claude Code notes nothing with the

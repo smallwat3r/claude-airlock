@@ -7,6 +7,7 @@ from __future__ import annotations
 import re
 
 from chat_harness import written
+from fakes import Clock
 
 from claude_airlock.chat import glimpse as glimpsing
 from claude_airlock.chat import reply as replying
@@ -14,16 +15,6 @@ from claude_airlock.chat.terminal import console
 from claude_airlock.chat.terminal.page import Page
 from claude_airlock.report.layout import PLAIN, Layout
 from claude_airlock.settings import ThinkingShown
-
-
-class Clock:
-    """What stands for time.monotonic, moved on by the test."""
-
-    def __init__(self) -> None:
-        self.now = 1000.0
-
-    def __call__(self) -> float:
-        return self.now
 
 
 def terminal(columns: int = 61) -> tuple[console.Console, Page]:

@@ -2,17 +2,9 @@
 
 from __future__ import annotations
 
+from fakes import Clock
+
 from claude_airlock.budget import Budget, Spent
-
-
-class Clock:
-    """A clock the checks move by hand."""
-
-    def __init__(self) -> None:
-        self.now = 100.0
-
-    def __call__(self) -> float:
-        return self.now
 
 
 class BudgetTest:

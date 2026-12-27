@@ -8,7 +8,6 @@ transcript a plain --trace picks for the latest session."""
 
 from __future__ import annotations
 
-import itertools
 import math
 import os
 import time
@@ -98,15 +97,8 @@ def test_a_container_s_name_is_not_a_session():
     assert not Sessions(known.ran).another(stray)
 
 
+@pytest.mark.usefixtures("ticking")
 class OwnersTest(LauncherTest):
-    @pytest.fixture(autouse=True)
-    def ticking(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Each note a second after the one before: two noted in one
-        moment are of sessions that ran together, as far as the record
-        tells, and a check notes them faster than its clock ticks."""
-        ticks = itertools.count(state.stamp_now())
-        monkeypatch.setattr(state, "stamp_now", lambda: next(ticks))
-
     def transcript(self, session: str, copied: bool = True) -> tuple[Path, str]:
         """A transcript of the project, and where it is below the directory
         of projects, as a launcher notes it. copied: with the copy a

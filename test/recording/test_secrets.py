@@ -14,6 +14,7 @@ from unittest import mock
 
 import pytest
 from harness import LauncherTest
+from processes_harness import noted
 
 from claude_airlock import settings
 from claude_airlock.events import Kind, Wrong
@@ -33,13 +34,6 @@ def session_secrets(**about: object) -> procwatch.Secrets:
     host = settings.Host("/home/me", PROJECT, "/home/me/.config", "/s")
     rules = settings.Settings(**about)  # type: ignore[arg-type]
     return secrets.session_secrets(rules, host, [PROJECT, "/mnt/lib"])
-
-
-def noted(*lines: dict) -> processes.ProcessRecord:
-    record = processes.ProcessRecord()
-    for line in lines:
-        record.take(json.dumps(line))
-    return record
 
 
 class SecretsTest:

@@ -9,8 +9,6 @@ import pytest
 from harness import LauncherTest, Result
 from packets import answer, sample_capture, tcp
 
-from claude_airlock.recording import records
-
 
 class ConnectedTest:
     """Connections of a capture, told of as a trace tells them."""
@@ -51,16 +49,3 @@ class CapturedTest(LauncherTest):
             FAKE_CAPTURE=str(self.capture_file),
             **env,
         )
-
-    def until(self, at: float) -> float:
-        """The time a transcript from self.now runs to for its trace to
-        take the latest session captured: at, or that session's end as its
-        record has it where that is later. A trace takes the sessions its
-        transcript's span meets, and on a slow machine a launch starts some
-        seconds past self.now, which its capture is written from."""
-        ends = [
-            session.end
-            for session in records.read_traced_sessions(self.host)
-            if session.end is not None
-        ]
-        return max(at, *ends[-1:])

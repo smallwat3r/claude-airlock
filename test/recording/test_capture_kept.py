@@ -274,7 +274,7 @@ class CaptureRecordTest(CapturedTest):
         reached.parent.mkdir(parents=True, exist_ok=True)
         reached.write_text(json.dumps({"tcp usual.test 443": 1}))
         self.captured(CLAUDE_AIRLOCK_NET_FILTER="1", FAKE_IP="172.20.0.5")
-        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
+        self.write_prompts(self.now, self.now + 10)
         events = map(json.loads, self.launch("--trace", "--json").stdout.splitlines())
         new = [
             (event.get("asked"), event["port"]) for event in events if "new" in event
@@ -292,14 +292,14 @@ class CaptureRecordTest(CapturedTest):
         noted = [json.loads(line) for line in lines.read_text().splitlines()]
         assert [line.get("new") for line in noted] == [None, unittest.mock.ANY]
         lines.write_text(json.dumps(noted[0]) + "\n")
-        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
+        self.write_prompts(self.now, self.now + 10)
         assert "NEW" not in self.launch("--trace").stdout
 
 
 class CaptureTraceTest(CapturedTest):
     def trace(self, *args: str) -> str:
         self.captured()
-        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
+        self.write_prompts(self.now, self.now + 10)
         result = self.launch("--trace", *args)
         assert result.status == 0, result.stderr
         return result.stdout
@@ -375,7 +375,7 @@ class CaptureTraceTest(CapturedTest):
         ]
         self.capture_file.write_bytes(pcap_file(packets))
         self.captured()
-        first, last = prompts_at(self.now, self.until(self.now + 10))
+        first, last = prompts_at(self.now, self.until_recorded(self.now + 10))
         stamp = datetime.fromtimestamp
         ran: dict[str, object] = {"type": "tool_use", "id": "t1", "name": "Bash"}
         ran["input"] = {"command": "curl plain.test/a"}

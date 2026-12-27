@@ -1,7 +1,7 @@
 """What stands for the machine a session runs on, for the checks of
 more than one module: the cgroup and the processes a watcher reads of a
-session, what docker info says of the runtimes there are, and a disk
-that fills."""
+session, what docker info says of the runtimes there are, a disk that
+fills, and a clock."""
 
 from __future__ import annotations
 
@@ -16,6 +16,16 @@ from claude_airlock.recording import procwatch
 from claude_airlock.sandbox import runtime
 
 GIB = 2**30
+
+
+class Clock:
+    """What stands for time.monotonic, moved on by the check."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
 
 
 class FakeSession:

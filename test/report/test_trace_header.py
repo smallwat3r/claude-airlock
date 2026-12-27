@@ -147,14 +147,6 @@ class NumbersTest(LauncherTest):
             "\n".join(map(json.dumps, lines)) + "\n"
         )
 
-    @staticmethod
-    def started(tool_id: str, agent_id: str, second: int) -> dict:
-        """The result of a call that started a subagent, which names it."""
-        noted = {"agentId": agent_id, "status": "async_launched", "isAsync": True}
-        return transcribed.result(
-            tool_id, f"agentId: {agent_id}", second, toolUseResult=noted
-        )
-
     def test_calls_and_subagents_are_numbered_as_following_numbers_them(self):
         own = self.write_transcript(
             self.SESSION,
@@ -162,8 +154,8 @@ class NumbersTest(LauncherTest):
                 prompt("look around", 0),
                 transcribed.call("t1", "Agent", 1, description="first", prompt="x"),
                 transcribed.call("t2", "Agent", 1, description="second", prompt="y"),
-                self.started("t1", "bbb", 2),
-                self.started("t2", "aaa", 2),
+                transcribed.agent_started("t1", "bbb", 2),
+                transcribed.agent_started("t2", "aaa", 2),
                 transcribed.call("t3", "Bash", 9, command="make"),
                 transcribed.result("t3", "ok", 10),
             ],

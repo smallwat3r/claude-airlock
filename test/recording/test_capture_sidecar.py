@@ -346,7 +346,7 @@ class CaptureSessionTest(CapturedTest):
         assert (main.parent / (main.name + ".dns")).read_bytes() == dns.read_bytes()
         flows = main.parent / (main.name + ".flows")
         assert len(flows.read_bytes()) == 24
-        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
+        self.write_prompts(self.now, self.now + 10)
         assert "lookup a.test" in self.launch("--trace", "--verbose").stdout
 
     def test_parts_whose_capture_was_let_go_of_are_let_go_of(self):
@@ -365,7 +365,7 @@ class CaptureSessionTest(CapturedTest):
             json.loads, (self.state / "net-sessions.jsonl").read_text().splitlines()
         )
         assert session["stopped"] == "dns (status 137)"
-        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
+        self.write_prompts(self.now, self.now + 10)
         stdout = self.launch("--trace").stdout
         assert "INCOMPLETE, a recorder ended before the session did" in stdout
         assert "dns (status 137)" in stdout
@@ -393,7 +393,7 @@ class CaptureSessionTest(CapturedTest):
         (session,) = records.read_traced_sessions(self.host)
         assert session.dropped == 13
         # Said in a trace of the session, and when it ends
-        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
+        self.write_prompts(self.now, self.now + 10)
         said = "its capture is INCOMPLETE, 13 packets came faster than they were taken"
         assert f"#   {said}: what they told of is missing\n" in (
             self.launch("--trace").stdout
@@ -425,7 +425,7 @@ class CaptureSessionTest(CapturedTest):
         (session,) = records.read_traced_sessions(self.host)
         assert (session.capture, session.capture_lost) == ("", True)
         # A trace tells it from a session that was not captured
-        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
+        self.write_prompts(self.now, self.now + 10)
         stdout = self.launch("--trace").stdout
         assert "its capture was LOST as the session ended" in stdout
         assert "CLAUDE_AIRLOCK_NET_LOG=0" not in stdout
@@ -447,7 +447,7 @@ class CaptureSessionTest(CapturedTest):
         (main,) = (self.state / "captures").glob("*.pcap")
         for suffix in (".dns", ".latest"):
             assert (main.parent / (main.name + suffix)).read_bytes() == b""
-        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
+        self.write_prompts(self.now, self.now + 10)
         stdout = self.launch("--trace").stdout
         for part in ("dns", "latest"):
             assert (
@@ -486,7 +486,7 @@ class CaptureSessionTest(CapturedTest):
         reader = PcapReader()
         times = [when for when, _, _ in reader.feed(latest.read_bytes())]
         assert times == pytest.approx([self.now + 20, self.now + 21], abs=1e-5)
-        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 30)))
+        self.write_prompts(self.now, self.now + 30)
         stdout = self.launch("--trace").stdout
         assert "tcp/https 192.0.2.20:443 x1" in stdout
         assert "tcp/https 192.0.2.21:443 x1" in stdout
@@ -544,7 +544,7 @@ class CaptureSessionTest(CapturedTest):
         (line,) = map(json.loads, record.read_text().splitlines())
         line.update(ended_early=self.now + 5, how_ended="exited 137, out of memory")
         record.write_text(json.dumps(line) + "\n")
-        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
+        self.write_prompts(self.now, self.now + 10)
         stdout = self.launch("--trace").stdout
         at = datetime.fromtimestamp(self.now + 5)
         assert (

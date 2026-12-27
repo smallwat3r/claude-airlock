@@ -10,11 +10,10 @@ import unittest.mock
 from typing import Any
 
 import pytest
-from dirs_harness import planned_settings
+from dirs_harness import planned_launch
 from harness import LauncherTest, closed_to_its_owner
 
 from claude_airlock import cli, notice, settings
-from claude_airlock.action import Action
 from claude_airlock.docker import Mount, Origin, RunArg, mount_arg, rendered
 from claude_airlock.errors import Fatal
 from claude_airlock.sandbox.ending import Ending
@@ -276,10 +275,7 @@ class MovedMeanwhileTest(LauncherTest):
         key = self.home / ".ssh" / "id_ed25519"
         key.parent.mkdir(exist_ok=True)
         key.write_text("secret\n")
-        launch = planned_settings()
-        image = unittest.mock.Mock(tag="img", language_servers=())
-        plan = cli.Plan(launch, self.host, image, Action.RUN, [], [], [])
-        home.prepare_home(self.host)
+        plan = planned_launch(self.host)
         planned = cli.session_run_args(plan, "claude-proj", DOCKERS_OWN, "")
         assert mount_arg(str(gitconfig), "/home/sandbox/.gitconfig", "ro,z") in (
             rendered(planned.args)
@@ -309,10 +305,7 @@ class MovedMeanwhileTest(LauncherTest):
         key = self.home / ".ssh" / "id_ed25519"
         key.parent.mkdir(exist_ok=True)
         key.write_text("secret\n")
-        launch = planned_settings()
-        image = unittest.mock.Mock(tag="img", language_servers=())
-        plan = cli.Plan(launch, self.host, image, Action.RUN, [], [], [])
-        home.prepare_home(self.host)
+        plan = planned_launch(self.host)
         for name, leads_to, options in (
             ("CLAUDE.md", key, "ro,z"),
             ("plugins", self.home, "z"),
@@ -347,10 +340,7 @@ class MovedMeanwhileTest(LauncherTest):
         key = self.home / ".ssh" / "id_ed25519"
         key.parent.mkdir(exist_ok=True)
         key.write_text("secret\n")
-        launch = planned_settings()
-        image = unittest.mock.Mock(tag="img", language_servers=())
-        plan = cli.Plan(launch, self.host, image, Action.RUN, [], [], [])
-        home.prepare_home(self.host)
+        plan = planned_launch(self.host)
         history_args = cli.history_args
 
         def then_swapped(*args: Any) -> list[RunArg]:
@@ -447,9 +437,7 @@ class MovedMeanwhileTest(LauncherTest):
         # docker would make it as root.
         other = self.home / ".claude" / "projects" / "-made-by-a-session"
         other.mkdir(parents=True)
-        home.prepare_home(self.host)
-        image = unittest.mock.Mock(tag="img", language_servers=())
-        plan = cli.Plan(planned_settings(), self.host, image, Action.RUN, [], [], [])
+        plan = planned_launch(self.host)
         planned = cli.session_run_args(plan, "claude-proj", DOCKERS_OWN, "")
         empty = self.state / "history" / "empty"
         target = f"/home/sandbox/.claude/projects/{other.name}"
@@ -505,9 +493,7 @@ class MovedMeanwhileTest(LauncherTest):
             '{"statusLine": {"type": "command", "command": "~/line.sh"}}\n'
         )
         shared = {"CLAUDE_AIRLOCK_SHARED_HISTORY": "1"}
-        launch = planned_settings(shared)
-        image = unittest.mock.Mock(tag="img", language_servers=())
-        plan = cli.Plan(launch, self.host, image, Action.RUN, [], [], [])
+        plan = planned_launch(self.host, shared)
         planned = cli.session_run_args(plan, "claude-proj", DOCKERS_OWN, "")
         own = (str(self.project), str(self.state))
         sources = {
@@ -531,10 +517,9 @@ class MovedMeanwhileTest(LauncherTest):
             return run_args
 
         off = ("NET_LOG", "PROC_LOG", "LINE_MODE")
-        launch = planned_settings({f"CLAUDE_AIRLOCK_{name}": "0" for name in off})
-        image = unittest.mock.Mock(tag="img", language_servers=())
-        plan = cli.Plan(launch, self.host, image, Action.RUN, [], [], [])
-        home.prepare_home(self.host)
+        plan = planned_launch(
+            self.host, {f"CLAUDE_AIRLOCK_{name}": "0" for name in off}
+        )
         with (
             unittest.mock.patch.object(cli, "session_run_args", then_moved),
             pytest.raises(Fatal, match="it goes through"),
@@ -554,10 +539,7 @@ class CheckedMountsTest(LauncherTest):
     Placed.checked_args."""
 
     def planned(self, dirs: list[extra_dirs.ExtraDir] | None = None) -> cli.RunArgs:
-        launch = planned_settings()
-        image = unittest.mock.Mock(tag="img", language_servers=())
-        plan = cli.Plan(launch, self.host, image, Action.RUN, dirs or [], [], [])
-        home.prepare_home(self.host)
+        plan = planned_launch(self.host, dirs=dirs)
         return cli.session_run_args(plan, "claude-proj", DOCKERS_OWN, "")
 
     def refused(self, planned: cli.RunArgs, *added: RunArg) -> str:
@@ -691,10 +673,7 @@ class CheckedMountsTest(LauncherTest):
             extra_dirs.ExtraDir(str(self.home / "ro"), read_only=True),
             extra_dirs.ExtraDir(str(self.home / "ro" / "rw")),
         ]
-        launch = planned_settings()
-        image = unittest.mock.Mock(tag="img", language_servers=())
-        plan = cli.Plan(launch, self.host, image, Action.RUN, dirs, [str(deep)], [])
-        home.prepare_home(self.host)
+        plan = planned_launch(self.host, dirs=dirs, protected=[str(deep)])
         planned = cli.session_run_args(plan, "claude-proj", DOCKERS_OWN, "")
         held = str(self.home / "ro" / "rw" / "a")
         assert f"--volume={held}:{held}:z" in planned.placed.checked_args(planned.args)
@@ -745,10 +724,9 @@ class CheckedMountsTest(LauncherTest):
             return run_args._replace(args=[*run_args.args, mount])
 
         off = ("NET_LOG", "PROC_LOG", "LINE_MODE")
-        launch = planned_settings({f"CLAUDE_AIRLOCK_{name}": "0" for name in off})
-        image = unittest.mock.Mock(tag="img", language_servers=())
-        plan = cli.Plan(launch, self.host, image, Action.RUN, [], [], [])
-        home.prepare_home(self.host)
+        plan = planned_launch(
+            self.host, {f"CLAUDE_AIRLOCK_{name}": "0" for name in off}
+        )
         with (
             unittest.mock.patch.object(cli, "session_run_args", past_withheld),
             pytest.raises(Fatal, match="HostMounts did not mount it there"),

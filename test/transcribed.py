@@ -160,6 +160,12 @@ def given_texts(text: str = "", hook: str = "Branch: main") -> list[dict]:
     ]
 
 
+def agent_started(tool_id: str, agent_id: str, second: int) -> dict:
+    """The result of a call that started a subagent, which names it."""
+    noted = {"agentId": agent_id, "status": "async_launched", "isAsync": True}
+    return result(tool_id, f"agentId: {agent_id}", second, toolUseResult=noted)
+
+
 def step(step_id: str, second: int, **usage: int) -> dict:
     return {
         "type": "assistant",

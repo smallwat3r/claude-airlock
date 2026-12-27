@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import itertools
 import math
 import os
 import socket
@@ -16,6 +17,8 @@ from ci_annotations import annotate
 
 # The package is not installed: the checks import it from the checkout
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from claude_airlock import state
 
 # The processes one worker is given of the limit of a sandbox the checks
 # run in, which makes 16 workers of the default limit of 512: more than a
@@ -70,3 +73,12 @@ def unix_socket(cleanup: contextlib.ExitStack) -> str:
     path = os.path.join(directory, "docker.sock")
     cleanup.enter_context(socket.socket(socket.AF_UNIX)).bind(path)
     return path
+
+
+@pytest.fixture
+def ticking(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each note of the launcher a second after the one before: two noted
+    in one moment are of sessions that ran together, as far as the record
+    tells, and a check notes them faster than its clock ticks."""
+    ticks = itertools.count(state.stamp_now())
+    monkeypatch.setattr(state, "stamp_now", lambda: next(ticks))

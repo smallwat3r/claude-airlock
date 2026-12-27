@@ -29,6 +29,7 @@ from claude_airlock import settings
 from claude_airlock.dashboard.host import maker_start
 from claude_airlock.docker import SIDECAR_SEPARATOR
 from claude_airlock.launcher import Launcher
+from claude_airlock.recording import records
 from claude_airlock.recording.net import capture, egress_log
 from claude_airlock.recording.proc import processes
 from claude_airlock.recording.transcripts.copies import copy_path
@@ -538,6 +539,25 @@ class LauncherTest:
         copy.parent.mkdir(parents=True, exist_ok=True)
         copy.write_bytes(transcript.read_bytes())
         return copy
+
+    def write_prompts(self, start: float, end: float) -> Path:
+        """Leave a transcript, 0a, whose trace takes the latest session
+        recorded: a prompt at its start, and one at its end, see
+        until_recorded."""
+        return self.write_transcript("0a", prompts_at(start, self.until_recorded(end)))
+
+    def until_recorded(self, at: float) -> float:
+        """The time a transcript that starts as a check does runs to for
+        its trace to take the latest session recorded: at, or that
+        session's end as its record has it where that is later. A trace
+        takes the sessions its transcript's span meets, and on a slow
+        machine a launch starts some seconds past the start of the check."""
+        ends = [
+            session.end
+            for session in records.read_traced_sessions(self.host)
+            if session.end is not None
+        ]
+        return max(at, *ends[-1:])
 
     def write_config(self, *lines: str) -> None:
         directory = self.home / ".config" / "claude-airlock"

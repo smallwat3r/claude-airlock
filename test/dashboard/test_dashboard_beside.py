@@ -11,7 +11,6 @@ series (see Tally of traces.py)."""
 from __future__ import annotations
 
 import dataclasses
-import itertools
 import json
 import os
 import time
@@ -517,16 +516,10 @@ def test_another_session_in_a_container_of_its_own_is_said_with_when_it_ran():
     }
 
 
+@pytest.mark.usefixtures("ticking")
 class NotedTest(LauncherTest):
     """With what the launchers of both sessions noted of them, read as a
     trace reads it."""
-
-    @pytest.fixture(autouse=True)
-    def ticking(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Each note a second after the one before: a check notes them
-        faster than its clock ticks."""
-        ticks = itertools.count(state.stamp_now())
-        monkeypatch.setattr(state, "stamp_now", lambda: next(ticks))
 
     def test_what_was_noted_of_the_other_session_is_none_of_the_conversations(self):
         began = time.time()
