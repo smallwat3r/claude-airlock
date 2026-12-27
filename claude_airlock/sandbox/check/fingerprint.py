@@ -81,10 +81,12 @@ INSTRUCTION_NAMES = frozenset(("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"))
 INSTRUCTION_TREE = "rules"
 # How a file of instructions names another to be read with it: an @, then
 # its path. A path ends at a space, unless a backslash is ahead of it, and
-# at any other backslash. These are the spaces of JavaScript, which Claude
-# Code tells them by.
+# at any other backslash but one ahead of a bracket, which the text of a
+# link is read without ([@docs/\[id\].md](url)). These are the spaces of
+# JavaScript, which Claude Code tells them by.
 _SPACES = r"\t-\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
-_WORD = re.compile(rf"(?:[^{_SPACES}\\]|\\ )+")
+_WORD = re.compile(rf"(?:[^{_SPACES}\\]|\\[ \[\]])+")
+_ESCAPED = re.compile(r"\\([ \[\]])")
 # Claude Code looks for it in each piece of text Markdown tells apart, at
 # its start and after a space. So the @ can follow what Markdown is written
 # with (**@docs/style.md**, `tabs`@docs/style.md), any mark a backslash is
@@ -95,17 +97,18 @@ _IMPORT_AT = re.compile(
     rf"(?:\A|(?<=[{_SPACES}*_`\[\])>])|(?<=\\[!-/:-@\[-`{{-~])|(?<=---))"
     rf"@(?![{_SPACES}#]|\\(?! |<!--))"
 )
-# The path can end at each of those marks too, and at a picture. Ahead of
-# the heading it names (@docs/style.md#tabs) it always does. An underscore
-# between two letters is a part of it.
+# The path can end at each of those marks too, at a picture, and outside
+# of a link at the backslash ahead of a bracket. Ahead of the heading it
+# names (@docs/style.md#tabs) it always does. An underscore between two
+# letters is a part of it.
 _HEADING = "#"
-_IMPORT_END = re.compile(rf"[*`<\[\]{_HEADING}]|!(?=\[)|(?<![^\W_])_|_(?![^\W_])|\Z")
+_IMPORT_END = re.compile(
+    rf"[*`<\[\]{_HEADING}]|!(?=\[)|\\(?=[\[\]])|(?<![^\W_])_|_(?![^\W_])|\Z"
+)
 # A comment can be within a path, which Claude Code then reads without it
-# (@docs/<!-- the new one -->style.md), all of it on one line. No more of
-# the line is looked at for the end of such a path than this.
+# (@docs/<!-- the new one -->style.md), all of it on one line
 _COMMENT = ("<!--", "-->")
-_LINE_END = re.compile(r"[\r\n]")
-MOST_WITH_COMMENTS = 4096
+_LINE_END = re.compile(r"[\r\n]|\Z")
 # What can follow such a path in a sentence and is no part of it
 _AFTER_IMPORT = " .,;:!?)]}'\"`"
 # No more files are followed from one file of instructions than this, and
@@ -789,14 +792,14 @@ def _without_comments(line: str) -> str:
 
 def _imports_past_comments(text: str) -> tuple[str, bool]:
     """The imports of a text of instructions that have a comment within
-    their path, without it, a line for each, and whether those are all.
-    Read from each start on, whatever is ahead of it: which of the marks
-    there Claude Code takes for a comment depends on all of the Markdown
-    above, and what follows a start it reads does not."""
+    their path, without it, a line for each, and whether those are all:
+    no more is read for them than the names of the text may come to. Read
+    from each start to the end of its line, whatever is ahead of it: which
+    of the marks there Claude Code takes for a comment depends on all of
+    the Markdown above, and what follows a start it reads does not."""
     opens = _COMMENT[0]
     left = _named_by_length(text)
     imports: list[str] = []
-    whole = True
     for starts, end in _starts_by_word(text):
         # A space after a comment can be one a backslash is ahead of
         if text.startswith("\\" + opens, end):
@@ -805,18 +808,15 @@ def _imports_past_comments(text: str) -> tuple[str, bool]:
         for start in starts:
             if start > last:
                 break
-            line = text[start : start + MOST_WITH_COMMENTS]
-            if ended := _LINE_END.search(line):
-                line = line[: ended.start()]
-            elif len(line) == MOST_WITH_COMMENTS:
-                whole = False
+            ended = _LINE_END.search(text, start)
+            line = text[start : ended and ended.start()]
             left -= len(line)
             if left < 0:
                 return "\n".join(imports), False
             path = _WORD.match(_without_comments(line))
             if path:
                 imports.append(f"@{path[0]}")
-    return "\n".join(imports), whole
+    return "\n".join(imports), True
 
 
 def _named_by_length(text: str) -> int:
@@ -828,7 +828,8 @@ def _named_by_length(text: str) -> int:
 def _names_in(text: str) -> Iterator[str]:
     """The names of files a text of instructions can be read to import:
     from each place one can start up to each it can end, with and without
-    what ends a sentence after it. The nearest end of each start first,
+    what ends a sentence after it, but for a space, which Claude Code
+    never takes for a part of it. The nearest end of each start first,
     then the next of each, and of the starts the first of each word, then
     the second: what Claude Code reads ends at one of the nearest, and is
     not to wait for all a long word can be read to name, as every end is
@@ -857,15 +858,10 @@ def _names_in(text: str) -> Iterator[str]:
     waiting = deque(chain.from_iterable(placed))
     while waiting:
         start, end, past = waiting.popleft()
-        name = text[start : ends[end]].replace("\\ ", " ")
+        name = _ESCAPED.sub(r"\1", text[start : ends[end]]).rstrip(" ")
         yield from filter(None, dict.fromkeys((name, name.rstrip(_AFTER_IMPORT))))
         if end + 1 < past:
             waiting.append((start, end + 1, past))
-
-
-def _apart(one: str, other: str) -> bool:
-    """Whether two paths lead to two places, whatever is there."""
-    return os.path.realpath(one) != os.path.realpath(other)
 
 
 class NamedImports:
@@ -931,13 +927,33 @@ class NamedImports:
                     after.append((path, depth + 1))
 
     def _named_by(self, file: str) -> Iterator[str]:
-        """The paths one file names, no more of them than its length
-        allows, see NAMED_FOR_EACH, each once: as it is, and those with a
-        comment within them."""
-        text = self._text(file)
-        beside, leads = os.path.dirname(file), os.path.dirname(os.path.realpath(file))
+        """The paths one file names, each once, a relative one from the
+        file and from where it leads."""
+        place = self._place(file)
+        if place is None:
+            return
+        beside, leads = os.path.dirname(file), os.path.dirname(place)
+        tried: set[tuple[str, str]] = set()
+        for name in self._names_of(self._text(file)):
+            named = expand_home(name, self._home)
+            path = os.path.normpath(os.path.join(beside, named))
+            led = os.path.normpath(os.path.join(leads, named))
+            # Two names can be one path from here and two from there
+            if (path, led) in tried:
+                continue
+            tried.add((path, led))
+            if not self._look.parse(len(path)):
+                return
+            yield path
+            if led != path and self._is_file_apart(led, path):
+                yield led
+
+    def _names_of(self, text: str) -> Iterator[str]:
+        """The names a file is read to give, those with a comment within
+        them last, no more of either than its length allows, see
+        NAMED_FOR_EACH. Each a step of the work, one that is repeated
+        too: a megabyte of one name takes as long to go through."""
         past_comments, whole = _imports_past_comments(text)
-        tried: set[str] = set()
         for read in (text, past_comments):
             left = _named_by_length(read)
             for name in _names_in(read):
@@ -945,29 +961,30 @@ class NamedImports:
                 if left < 0:
                     whole = False
                     break
-                # One a file repeats is work as well, if only to skip it
                 if not self._look.step():
                     return
-                named = expand_home(name, self._home)
-                path = os.path.normpath(os.path.join(beside, named))
-                if path in tried:
-                    continue
-                tried.add(path)
-                if not self._look.parse(len(path)):
-                    return
-                yield path
-                led = os.path.normpath(os.path.join(leads, named))
-                if led == path:
-                    continue
-                if not (self._look.step() and self._look.parse(len(led))):
-                    return
-                # Not once more by the path of a directory a link leads to.
-                # By where each is, as two names of one file (a hard link)
-                # have what it names looked for in two places.
-                if os.path.isfile(led) and _apart(path, led):
-                    yield led
+                yield name
         if not whole:
             self.cut = "a file with more names in it than are tried"
+
+    def _is_file_apart(self, led: str, path: str) -> bool:
+        """Whether a path is a file in a place of its own: not that of the
+        other, which the path of a directory a link leads to can be. By
+        where each is, as two names of one file (a hard link) have what
+        it names looked for in two places."""
+        if not (self._look.step() and self._look.parse(len(led))):
+            return False
+        if not os.path.isfile(led):
+            return False
+        places = self._place(led), self._place(path)
+        return None not in places and places[0] != places[1]
+
+    def _place(self, path: str) -> str | None:
+        """Where a path leads, none once the work can take no more: each
+        of its parts is looked at for a link, and is a step of it."""
+        if not self._look.step(path.count(os.sep)):
+            return None
+        return os.path.realpath(path)
 
     def _text(self, file: str) -> str:
         """What a file says, nothing for one that is not there, is no plain

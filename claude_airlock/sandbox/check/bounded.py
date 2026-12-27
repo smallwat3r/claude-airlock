@@ -302,10 +302,10 @@ class Look:
         """Whether git may be run once more, which then it is."""
         return self.going() and self._runs.take()
 
-    def step(self) -> bool:
+    def step(self, steps: int = 1) -> bool:
         """Whether one more step of the work may be done, a word tried
-        for a path, which then it is."""
-        return self._work is None or self._work.take(steps=1)
+        for a path, or so many at once, which then they are."""
+        return self._work is None or self._work.take(steps=steps)
 
     def in_time(self) -> bool:
         """Whether what was found may still be hashed or stamped: not

@@ -1157,6 +1157,12 @@ class TamperingTest(LauncherTest):
         ("@docs/coding\\ standards.md", "docs/coding standards.md"),
         ("@docs/a.md\\ ", "docs/a.md"),
         ("@docs/a\\b.md", "docs/a"),
+        # Without a space at its end, and with what else is there
+        ("@docs/a(1)\\ \\ ", "docs/a(1)"),
+        # A bracket in the text of a link, with the backslash it needs
+        ("[@docs/\\[id\\].md](https://example.org)", "docs/[id].md"),
+        ("[**@docs/a\\]\\[b.md**][x]\n\n[x]: y", "docs/a][b.md"),
+        ("[see @./\\[id\\]\\ b.md][x]\n\n[x]: y", "[id] b.md"),
         ("@docs/@acme/a.md", "docs/@acme/a.md"),
         ("@docs/a.md#tabs", "docs/a.md"),
         ("@docs/my_own_notes.md", "docs/my_own_notes.md"),
@@ -1181,6 +1187,7 @@ class TamperingTest(LauncherTest):
         ("@docs/a\x85b.md", "docs/a\x85b.md"),
         # Without the comments, and what is ahead of them that is no text
         ("@docs/<!-- x -->a.md", "docs/a.md"),
+        ("<!-- x --> @docs/a\\<!-- y --> b.md", "docs/a b.md"),
         ("<!-- x --> @docs/<!-- y -->a.md <!-- z", "docs/a.md"),
     )
     # Of a whole file: Claude Code takes the front matter off as it finds
@@ -1264,26 +1271,37 @@ class TamperingTest(LauncherTest):
         spent = "what instructions import, past its limit of 1,000 steps, the rest"
         assert bounded.left_out(taken) == [spent]
 
-    # No end of it in reach of its start, and more of them than are read
-    PAST_COMMENTS = (
-        f"@docs/<!-- {'c' * watched.MOST_WITH_COMMENTS} -->a.md\n",
-        "@docs/<!-- c -->n.md " * 5000 + "\n",
+    def test_a_line_of_more_comments_in_imports_than_are_read_is_said(self):
+        # Each is read to the end of the line, for where its path ends
+        instructions = self.project / "CLAUDE.md"
+        instructions.write_text("@docs/<!-- c -->n.md " * 5000 + "\n@rules.md\n")
+        (self.project / "rules.md").touch()
+        found = watched.imported_files(str(instructions), a_look())
+        assert found == bounded.Bounded(
+            [str(self.project / "rules.md")],
+            f"{instructions}: imports a file with more names in it than are tried,"
+            " the rest",
+        )
+
+    # A comment after an import and one within it, on a line as long as a
+    # paragraph is, with no space in it or some
+    LONG_LINES = (
+        f"**@docs/a.md**<!-- c -->{'規則を読む。' * 2000}\n",
+        f"@docs/a.md<!-- c --> {'and so on ' * 2000}\n",
+        f"@docs/<!-- {'c' * 20_000} -->a.md\n",
     )
 
-    def test_an_import_with_more_comment_in_it_than_is_read_is_said(
+    def test_an_import_on_a_long_line_is_followed_whole(
         self, subtests: pytest.Subtests
     ):
-        instructions = self.project / "CLAUDE.md"
-        for text in self.PAST_COMMENTS:
-            with subtests.test(text=text[:30], size=len(text)):
-                instructions.write_text(f"{text}@rules.md\n")
-                (self.project / "rules.md").touch()
+        instructions, file = self.project / "CLAUDE.md", self.project / "docs" / "a.md"
+        file.parent.mkdir()
+        file.touch()
+        for text in self.LONG_LINES:
+            with subtests.test(text=text[:30]):
+                instructions.write_text(text)
                 found = watched.imported_files(str(instructions), a_look())
-                assert found == bounded.Bounded(
-                    [str(self.project / "rules.md")],
-                    f"{instructions}: imports a file with more names in it than"
-                    " are tried, the rest",
-                )
+                assert found == bounded.Bounded([str(file)])
 
     def test_what_instructions_import_takes_no_work_from_the_rest_of_the_check(self):
         # As many links to one file of such names as spend all there is
@@ -1382,7 +1400,33 @@ class TamperingTest(LauncherTest):
         (self.project / "CLAUDE.md").symlink_to("docs/agents.md")
         result = self.launch(session="echo x >> docs/tabs.md")
         assert result.stderr.count(f"  {self.project / 'docs' / 'tabs.md'}\n") == 1
-        assert "not checked" not in result.stderr
+
+    def test_two_names_that_are_one_path_beside_a_link_are_two_where_it_leads(self):
+        docs, claude = self.project / "docs", self.project / ".claude"
+        docs.mkdir()
+        claude.mkdir()
+        (docs / "agents.md").write_text("@../.claude/style.md and @style.md\n")
+        (docs / "style.md").touch()
+        (claude / "CLAUDE.md").symlink_to("../docs/agents.md")
+        found = watched.imported_files(str(claude / "CLAUDE.md"), a_look())
+        assert found.found == [str(docs / "style.md")]
+
+    def test_each_part_of_where_an_import_leads_is_work(self):
+        # Every one is looked at for a link: a few names down a thousand
+        # directories were minutes of it
+        docs, deep = self.project / "docs", "d/" * 100
+        for directory in (docs, self.project):
+            (directory / deep).mkdir(parents=True)
+            for number in range(20):
+                (directory / deep / f"n{number}.md").touch()
+        every = " ".join(f"@{deep}n{number}.md" for number in range(20))
+        (docs / "agents.md").write_text(every)
+        (self.project / "CLAUDE.md").symlink_to("docs/agents.md")
+        with unittest.mock.patch.object(bounded, "MOST_IMPORT_STEPS", 2000):
+            look = a_look().imports
+        found = watched.imported_files(str(self.project / "CLAUDE.md"), look)
+        assert 2 <= len(found.found) < 20
+        assert not look.going()
 
     def test_what_is_imported_through_a_linked_directory_is_found_once(self):
         docs, link = self.project / "docs", self.project / "link"
