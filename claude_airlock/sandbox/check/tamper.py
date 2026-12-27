@@ -98,28 +98,23 @@ class HostCheck:
     claude_dir: str
     memory: list[str]
     before: dict[str, str]
-    # None in a check saved by a version that did not take it
-    build: dict[str, str] | None
-    # The config the sandboxed sessions share, empty in a check saved by
-    # a version that did not watch it
-    shared_config: str = ""
+    build: dict[str, str]
+    # The config the sandboxed sessions share
+    shared_config: str
     # The names of what Claude Code kept for each project as the session
-    # started (see project_names) and those that are the project's own.
-    # Not looked at in a check saved by a version that did not take them.
-    projects: list[str] | None = None
-    own_projects: tuple[str, ...] = ()
-    projects_taken: bool = False
-    # The user's own git configs, none in a check saved by a version that
-    # did not watch them
-    git_configs: tuple[str, ...] = ()
+    # started, none when they could not be told (see project_names), and
+    # those that are the project's own
+    projects: list[str] | None
+    own_projects: tuple[str, ...]
+    # The user's own git configs
+    git_configs: tuple[str, ...]
+    # The home whose dotfiles are watched, empty for none
+    home: str
     # The sessions whose start it goes back to for what both watch, by
     # their names, see since: those that ran next to this one, and those
     # that ended before it without a check that could be run
     next_to: tuple[str, ...] = ()
     ended_before: tuple[str, ...] = ()
-    # The home whose dotfiles are watched, empty in a check saved by a
-    # version that did not watch them
-    home: str = ""
 
     @classmethod
     def take(
@@ -150,9 +145,8 @@ class HostCheck:
             shared_config,
             project_names(claude_dir),
             tuple(sorted(own_projects)),
-            projects_taken=True,
-            git_configs=tuple(git_configs),
-            home=home,
+            tuple(git_configs),
+            home,
         )
 
     def as_fields(self) -> dict[str, object]:
@@ -160,39 +154,35 @@ class HostCheck:
             "watched": self.watched,
             "claude_dir": self.claude_dir,
             "before": self.before,
-            "build": self.build or {},
+            "build": self.build,
             "memory": self.memory,
             "shared_config": self.shared_config,
+            "projects": self.projects,
+            "own_projects": list(self.own_projects),
             "git_configs": list(self.git_configs),
             "home": self.home,
             "next_to": list(self.next_to),
             "ended_before": list(self.ended_before),
-            **(
-                {"projects": self.projects, "own_projects": list(self.own_projects)}
-                if self.projects_taken
-                else {}
-            ),
         }
 
     @classmethod
     def from_fields(cls, pending: dict) -> HostCheck:
         """A check as it was saved. Raises KeyError or TypeError for
-        what is none. The fields after the first two are not in a check
-        saved by an earlier version."""
+        what is none."""
+        projects = pending["projects"]
         return cls(
             _texts(pending["watched"]),
-            str(pending.get("claude_dir", "")),
-            _texts(pending.get("memory", [])),
+            str(pending["claude_dir"]),
+            _texts(pending["memory"]),
             _fingerprint_of(pending["before"]),
-            _fingerprint_of(pending["build"]) if "build" in pending else None,
-            str(pending.get("shared_config", "")),
-            None if pending.get("projects") is None else _texts(pending["projects"]),
-            tuple(_texts(pending.get("own_projects", []))),
-            projects_taken="projects" in pending,
-            git_configs=tuple(_texts(pending.get("git_configs", []))),
-            next_to=tuple(_texts(pending.get("next_to", []))),
-            ended_before=tuple(_texts(pending.get("ended_before", []))),
-            home=str(pending.get("home", "")),
+            _fingerprint_of(pending["build"]),
+            str(pending["shared_config"]),
+            None if projects is None else _texts(projects),
+            tuple(_texts(pending["own_projects"])),
+            tuple(_texts(pending["git_configs"])),
+            str(pending["home"]),
+            tuple(_texts(pending["next_to"])),
+            tuple(_texts(pending["ended_before"])),
         )
 
     def _dotfiles(self) -> list[str]:
@@ -242,10 +232,8 @@ class HostCheck:
                 continue
             was = (before, build, projects)
             before = _carried(before, theirs.before, shared, apart)
-            if build is not None and theirs.build is not None:
-                build = _carried(build, theirs.build, shared, apart)
-            same_home = theirs.claude_dir == self.claude_dir
-            if same_home and theirs.projects_taken and projects is not None:
+            build = _carried(build, theirs.build, shared, apart)
+            if theirs.claude_dir == self.claude_dir and projects is not None:
                 projects = theirs.projects if theirs.projects is not None else projects
                 own.update(theirs.own_projects)
             # Named where it goes back further than this one's own start
@@ -290,21 +278,13 @@ class HostCheck:
             self.memory,
             self.shared_config,
         )
-        build: dict[str, str] = {}
-        own = False
-        if self.build is not None:
-            build = build_fingerprint(
-                self.watched, self.git_configs, launcher, work=work
-            )
-            own = report_build_changes(self.build, build, of)
-        started = not_all_looked_at(self.before, self.build or {})
+        build = build_fingerprint(self.watched, self.git_configs, launcher, work=work)
+        own = report_build_changes(self.build, build, of)
+        started = not_all_looked_at(self.before, self.build)
         ended = not_all_looked_at(after, build)
         report_not_all_made(started, ended, of)
-        if self.projects_taken:
-            planted = planted_projects(
-                self.projects, self.own_projects, self.claude_dir
-            )
-            report_projects(planted, of)
+        planted = planted_projects(self.projects, self.own_projects, self.claude_dir)
+        report_projects(planted, of)
         if own:
             return Checked.LAUNCHER_CHANGED
         return Checked.NOT_ALL_MADE if started or ended else Checked.RAN
@@ -400,7 +380,7 @@ class PendingCheck:
                 "the check of what this session leaves behind cannot be taken,"
                 f" so it is not started: {said}"
             ) from None
-        report_left_out(check.before, check.build or {})
+        report_left_out(check.before, check.build)
         check = check.since(earlier)
         file = Path(private_dir(str(directory)), session + PENDING_CHECK)
         _set_aside(file)
@@ -503,8 +483,7 @@ def _pending_in(
         saved = json.loads(content)
         launcher = Launcher.from_fields(saved)
         check = HostCheck.from_fields(saved)
-        session = saved.get("session", file.stem.partition(ASIDE)[0])
-        taken = saved.get("taken", about.st_mtime)
+        session, taken = saved["session"], saved["taken"]
         if not isinstance(session, str) or isinstance(taken, bool):
             raise TypeError("not a session")
         earlier = Earlier(session, float(taken), check)

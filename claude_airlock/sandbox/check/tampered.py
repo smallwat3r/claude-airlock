@@ -601,7 +601,7 @@ def report_tampering(
         for path in differ
         if shared_config and shared_part(shared_config, path) is not None
     ]
-    # Not for a check saved by a version that did not watch the config
+    # Not where the fingerprint had no room left for it, see within_bytes
     if of_config and shared_config in before:
         _report_shared_config(
             shared_config, _shared_changes(of_config, shared_config), of

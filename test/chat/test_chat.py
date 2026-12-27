@@ -19,6 +19,7 @@ from packets import answer, pcap_file, tcp
 from claude_airlock import cli
 from claude_airlock.chat import Handover, pipe
 from claude_airlock.chat import turn as turning
+from claude_airlock.launcher import Launcher
 from claude_airlock.sandbox import claude_args
 from claude_airlock.sandbox.check import tamper
 
@@ -40,7 +41,8 @@ class ChatTest(LineModeTest):
                 ]
             )
         )
-        about = {"project": str(self.project), "start": then, "pid": os.getpid()}
+        mine = Launcher.current().as_fields()
+        about = {"project": str(self.project), "start": then, **mine}
         done = self.chat(
             "hello\n",
             FAKE_PS=f"claude-proj.capture\t{json.dumps(about)}",

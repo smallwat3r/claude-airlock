@@ -342,7 +342,6 @@ class InstructionsTest(TamperedTest):
         with unittest.mock.patch.object(bounded, "MOST_IMPORT_STEPS", 5000):
             check = tamper.HostCheck.take([str(self.project)], "", [], "")
         assert {str(script), str(skill)} <= check.before.keys()
-        assert check.build is not None
         assert str(makefile) in check.build
         spent = "what instructions import, past its limit of 5,000 steps, the rest"
         assert bounded.left_out(check.before) == [spent]

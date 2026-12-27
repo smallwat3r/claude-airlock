@@ -13,7 +13,7 @@ import pytest
 from harness import closed_to_its_owner
 from tamper_harness import TamperedTest
 
-from claude_airlock.sandbox.check import bounded, shared_config, tamper, tampered
+from claude_airlock.sandbox.check import bounded, shared_config, tampered
 from claude_airlock.sandbox.check import fingerprint as watched
 
 
@@ -142,18 +142,6 @@ class ClaudesFilesTest(TamperedTest):
         made = f'mkdir -p "{self.transcripts}/memory" "{projects / worktree}"'
         subprocess.run(["rm", "-rf", str(self.transcripts)], check=True)
         assert self.PLANTED not in self.launch(session=made).stderr
-
-    def test_a_check_saved_without_the_projects_says_nothing_of_them(self):
-        fields = tamper.HostCheck.take(
-            [], str(self.home / ".claude"), [], ""
-        ).as_fields()
-        del fields["projects"], fields["own_projects"]
-        saved = tamper.HostCheck.from_fields(fields)
-        (self.transcripts.parent / "-home-me-other").mkdir(parents=True)
-        assert tampered.planted_projects([], (), str(self.home / ".claude"))
-        with unittest.mock.patch.object(tamper, "report_projects") as reported:
-            saved.report()
-        reported.assert_not_called()
 
     def test_more_projects_than_are_told_apart_is_said(self):
         claude = str(self.home / ".claude")

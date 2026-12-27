@@ -157,7 +157,6 @@ class LauncherItselfTest:
         (self.checkout / "Makefile").write_text("all:\n")
         with unittest.mock.patch.object(bounded, "MOST_PARSED_BYTES", 100):
             check = tamper.HostCheck.take([directory], "", [], "")
-            assert check.build is not None
             assert bounded.left_out(check.build)
             (self.checkout / "Makefile").write_text("all: run\n")
             assert check.report() is tamper.Checked.RAN
@@ -773,7 +772,6 @@ class WorkOfTheCheckTest(LauncherTest):
         claude = str(self.home / ".claude")
         with unittest.mock.patch.object(bounded, "MOST_STEPS", 300):
             check = tamper.HostCheck.take([str(self.project)], claude, [], "")
-            assert check.build is not None
             assert rest in bounded.left_out(check.build)
             check.report()
             assert capsys.readouterr().err == ""
@@ -821,7 +819,7 @@ class WorkOfTheCheckTest(LauncherTest):
             tamper, "check_budget", lambda: cut_by_deadline(5)
         ):
             check = tamper.HostCheck.take([str(self.project)], "", [], "")
-        tampered.report_left_out(check.before, check.build or {})
+        tampered.report_left_out(check.before, check.build)
         assert (
             "the check of what this session changes is NOT ALL MADE, its look as"
             " the session starts went past its limit of 5 seconds"

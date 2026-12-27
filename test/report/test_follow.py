@@ -543,7 +543,12 @@ class FollowTest(LauncherTest):
         # containers alone: a session's capture is not read while it runs
         capture = self.work / "capture.pcap"
         capture.write_bytes(pcap_file([]))
-        about = {"project": str(self.project), "start": time.time() - 60, "pid": 1}
+        about = {
+            "project": str(self.project),
+            "start": time.time() - 60,
+            "pid": 1,
+            "launched": "",
+        }
         listed = {
             "FAKE_PS": f"claude-proj.capture\t{json.dumps(about)}",
             "FAKE_CAPTURE": str(capture),
@@ -661,7 +666,7 @@ class FollowTest(LauncherTest):
         assert "usage: claude-airlock --trace" in result.stderr
 
     def test_nothing_is_asked_of_docker_about_another_project(self):
-        about = {"project": "/elsewhere", "start": 5, "pid": 1}
+        about = {"project": "/elsewhere", "start": 5, "pid": 1, "launched": ""}
         ps = "claude-other.capture\t" + json.dumps(about)
         following = Following(self, FAKE_PS=ps)
         shown = following.until("fix the build")

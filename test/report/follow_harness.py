@@ -101,5 +101,10 @@ class WatchedTest(LauncherTest):
         stamp = datetime.fromtimestamp(self.now + 20, UTC).isoformat()
         self.last = {"type": "user", "timestamp": stamp, "message": {"content": DONE}}
         self.file = self.write_transcript("0a", [prompt("long ago")])
-        about = {"project": str(self.project), "start": self.now, "pid": os.getpid()}
+        about = {
+            "project": str(self.project),
+            "start": self.now,
+            "pid": os.getpid(),
+            "launched": "",
+        }
         self.ps = f"{self.SIDECAR}\t{json.dumps(about)}"

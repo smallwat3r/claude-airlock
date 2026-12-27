@@ -198,7 +198,7 @@ class SidecarTest(LauncherTest):
     def test_a_record_left_by_a_killed_session_is_collected(self):
         # Its watcher stopped with the processes of its session, which it
         # shares: a container docker lists with --all alone
-        about = {"project": "/elsewhere", "start": 5, "pid": 2**22 - 7}
+        about = {"project": "/elsewhere", "start": 5, "pid": 2**22 - 7, "launched": ""}
         result = self.launch(
             FAKE_PS_STOPPED=f"claude-old.procs\t{json.dumps(about)}",
             FAKE_PROCESSES=str(self.record_file),
@@ -226,7 +226,12 @@ class SidecarTest(LauncherTest):
                 shutil.copystat(self.record_file, args[-1])
             return done
 
-        about = {"project": str(self.project), "start": ended - 200, "pid": 2**22 - 7}
+        about = {
+            "project": str(self.project),
+            "start": ended - 200,
+            "pid": 2**22 - 7,
+            "launched": "",
+        }
         environment = {
             "FAKE_PS_STOPPED": f"claude-old.procs\t{json.dumps(about)}",
             "FAKE_PROCESSES": str(self.record_file),
@@ -254,7 +259,12 @@ class SidecarTest(LauncherTest):
     ):
         # Collected at a launch an hour after its session started
         started = round(self.now - 3600)
-        about = {"project": str(self.project), "start": started, "pid": 2**22 - 7}
+        about = {
+            "project": str(self.project),
+            "start": started,
+            "pid": 2**22 - 7,
+            "launched": "",
+        }
         listed = {"FAKE_PS_STOPPED": f"claude-old.procs\t{json.dumps(about)}"}
         with (
             mock.patch.dict(os.environ, listed),

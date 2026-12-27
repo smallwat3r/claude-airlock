@@ -608,7 +608,7 @@ class CaptureLeftBehindTest(CapturedTest):
         """A launch that finds the sidecar of an earlier session, started
         by the launcher its label names, running, or stopped when listed
         is FAKE_PS_STOPPED."""
-        about = {"project": "/elsewhere", "start": 5, **launcher}
+        about = {"project": "/elsewhere", "start": 5, "launched": "", **launcher}
         return self.launch(
             FAKE_CAPTURE=str(self.capture_file),
             **{listed: f"claude-old.capture\t{json.dumps(about)}"},
@@ -666,7 +666,12 @@ class CaptureLeftBehindTest(CapturedTest):
                     shutil.copystat(source, file)
             return done
 
-        about = {"project": str(self.project), "start": ended - 200, "pid": 2**22 - 7}
+        about = {
+            "project": str(self.project),
+            "start": ended - 200,
+            "pid": 2**22 - 7,
+            "launched": "",
+        }
         environment = {
             "FAKE_PS": f"claude-old.capture\t{json.dumps(about)}",
             "FAKE_CAPTURE": str(self.capture_file),
@@ -686,7 +691,12 @@ class CaptureLeftBehindTest(CapturedTest):
     def test_two_launchers_started_together_collect_a_sidecar_once(self):
         # Both find the sidecar of a session that ended without its
         # launcher, as sessions restored after a killed editor do
-        about = {"project": str(self.project), "start": 5, "pid": 2**22 - 7}
+        about = {
+            "project": str(self.project),
+            "start": 5,
+            "pid": 2**22 - 7,
+            "launched": "",
+        }
         removed: list[str] = []
         docker_ok = sidecar.docker_ok
         listed = capture_module.CaptureSidecar.listed.__func__

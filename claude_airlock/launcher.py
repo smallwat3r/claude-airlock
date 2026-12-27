@@ -48,7 +48,7 @@ class Launcher:
     """The launcher of a session as its records know it: by its process
     id, and by when that process started, which tells it from a later
     process that was given the same id. The start is empty when it could
-    not be told, and in a record of an earlier version."""
+    not be told."""
 
     pid: int
     started: str = ""
@@ -65,8 +65,7 @@ class Launcher:
     def from_fields(cls, fields: dict) -> Launcher:
         """The launcher of a record, see as_fields. Raises KeyError,
         ValueError or TypeError for a record without one."""
-        # No start in a record of an earlier version
-        return cls(int(fields["pid"]), str(fields.get("launched", "")))
+        return cls(int(fields["pid"]), str(fields["launched"]))
 
     @property
     def alive(self) -> bool:

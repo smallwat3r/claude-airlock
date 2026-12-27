@@ -29,7 +29,12 @@ from claude_airlock.report import follow
 
 class FollowWatcherTest(WatchedTest):
     def test_how_a_session_is_doing_shows_as_its_watcher_says_it(self):
-        about = {"project": str(self.project), "start": self.now, "pid": os.getpid()}
+        about = {
+            "project": str(self.project),
+            "start": self.now,
+            "pid": os.getpid(),
+            "launched": "",
+        }
         # Where the watcher says it, a file of the launcher's
         said = Path(processes.aloud_path(self.host, "claude-proj.procs"))
         lines = [
@@ -58,7 +63,12 @@ class FollowWatcherTest(WatchedTest):
         """The watcher of the session next to its capture, which says
         these lines aloud, to the file of the launcher's it is given:
         what docker lists of the two."""
-        about = {"project": str(self.project), "start": self.now, "pid": os.getpid()}
+        about = {
+            "project": str(self.project),
+            "start": self.now,
+            "pid": os.getpid(),
+            "launched": "",
+        }
         said = Path(processes.aloud_path(self.host, "claude-proj.procs"))
         said.write_text("".join(json.dumps(line) + "\n" for line in lines))
         return f"{self.ps}\nclaude-proj.procs\t{json.dumps(about)}"
@@ -274,7 +284,12 @@ class FollowWatcherTest(WatchedTest):
         as its launcher began it, with what the watcher said since, and
         what docker lists of that watcher."""
         watcher = processes.Watcher.name_for("claude-proj")
-        about = {"project": str(self.project), "start": started, "pid": os.getpid()}
+        about = {
+            "project": str(self.project),
+            "start": started,
+            "pid": os.getpid(),
+            "launched": "",
+        }
         whose = {"t": started, "note": Note.WHOSE, "session": "claude-proj", **about}
         aloud = Path(processes.aloud_path(self.host, watcher))
         aloud.write_text("".join(json.dumps(line) + "\n" for line in (whose, *lines)))
