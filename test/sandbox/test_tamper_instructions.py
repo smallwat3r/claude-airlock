@@ -380,15 +380,17 @@ class InstructionsTest(TamperedTest):
 
     def test_what_linked_instructions_import_is_found_where_they_lead(self):
         # Claude Code takes a relative path from there, and one file is
-        # often the instructions of several tools
+        # often the instructions of several tools. Not an agents.md: where
+        # case is folded that is the AGENTS.md of docs, and what it imports
+        # is said with what is below the top of the project too
         docs, rules = self.project / "docs", self.project / ".claude" / "rules"
         rules.mkdir(parents=True)
         docs.mkdir()
-        for name, text in (("agents", "@style.md"), ("rule", "@../docs/tabs.md")):
+        for name, text in (("shared", "@style.md"), ("rule", "@../docs/tabs.md")):
             (docs / f"{name}.md").write_text(text)
         for name in ("style.md", "tabs.md"):
             (docs / name).write_text("As it was.\n")
-        (self.project / "CLAUDE.md").symlink_to("docs/agents.md")
+        (self.project / "CLAUDE.md").symlink_to("docs/shared.md")
         (rules / "rule.md").symlink_to("../../docs/rule.md")
         result = self.launch(
             session="for f in style tabs; do echo x >> docs/$f.md; done"
@@ -414,10 +416,10 @@ class InstructionsTest(TamperedTest):
     def test_linked_instructions_can_import_a_name_no_file_has(self):
         # As a session can write it for the launches after it
         (self.project / "docs").mkdir()
-        agents = self.project / "docs" / "agents.md"
-        agents.write_text("@a\0b.md and @tabs.md\n")
+        shared = self.project / "docs" / "shared.md"
+        shared.write_text("@a\0b.md and @tabs.md\n")
         (self.project / "docs" / "tabs.md").touch()
-        (self.project / "CLAUDE.md").symlink_to("docs/agents.md")
+        (self.project / "CLAUDE.md").symlink_to("docs/shared.md")
         result = self.launch(session="echo x >> docs/tabs.md")
         assert result.stderr.count(f"  {self.project / 'docs' / 'tabs.md'}\n") == 1
 
