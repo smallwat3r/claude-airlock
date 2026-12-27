@@ -29,7 +29,7 @@ from ...state import PENDING_CHECK
 from ..mounts.history import own_names
 from ..mounts.home import CONFIG, SHARED_AGENT_MEMORY
 from .bounded import CHECK_SECONDS, NOT_ALL_LOOKED_AT, check_budget, entry_within
-from .build_files import build_fingerprint
+from .build_files import build_fingerprint, launcher_fingerprint
 from .fingerprint import (
     HOME_RUN_FILES,
     agent_memory_dirs,
@@ -132,12 +132,14 @@ class HostCheck:
         home: str = "",
     ) -> HostCheck:
         """The check of a session about to start, its fingerprints within
-        one budget of work, see check_budget."""
+        one budget of work, see check_budget, of the launcher's own files
+        first, see launcher_fingerprint."""
         work = check_budget()
+        launcher = launcher_fingerprint(watched, work=work)
         before = host_exec_fingerprint(
             watched, claude_dir, memory, shared_config, git_configs, home, work=work
         )
-        build = build_fingerprint(watched, git_configs, work=work)
+        build = build_fingerprint(watched, git_configs, launcher, work=work)
         return cls(
             watched,
             claude_dir,
@@ -269,6 +271,7 @@ class HostCheck:
         whole to the file listed_in, see Whose. What came of it."""
         of = Whose(unchecked, self.next_to, self.ended_before, listed_in)
         work = check_budget()
+        launcher = launcher_fingerprint(self.watched, work=work)
         after = host_exec_fingerprint(
             self.watched,
             self.claude_dir,
@@ -289,7 +292,9 @@ class HostCheck:
         build: dict[str, str] = {}
         own = False
         if self.build is not None:
-            build = build_fingerprint(self.watched, self.git_configs, work=work)
+            build = build_fingerprint(
+                self.watched, self.git_configs, launcher, work=work
+            )
             own = report_build_changes(self.build, build, of)
         started = not_all_looked_at(self.before, self.build or {})
         ended = not_all_looked_at(after, build)

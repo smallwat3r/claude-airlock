@@ -11,7 +11,7 @@ import contextlib
 import functools
 import importlib.machinery
 import os
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 from ...budget import Budget
 from ...paths import is_strictly_under, resolved_overlap
@@ -255,8 +255,26 @@ def is_environment_file(path: str) -> bool:
     return names_secrets(name, ENVIRONMENT_NAMES)
 
 
+def launcher_fingerprint(directories: list[str], *, work: Budget) -> dict[str, str]:
+    """Hashes, by path, of the files of the launcher itself, where a
+    session can write them, see _launcher_files: a part of
+    build_fingerprint, taken ahead of all the check looks at, out of the
+    same work. How much of it the rest takes is a session's to decide, or
+    that of whoever wrote the project, by what is in its files, and what
+    sandboxes the next session is not to go unlooked at for it."""
+    fingerprint: dict[str, str] = {}
+    look = Look.of_a_fingerprint(work)
+    hash_files(_launcher_files(directories, fingerprint, look), fingerprint, look)
+    look.into(fingerprint)
+    return fingerprint
+
+
 def build_fingerprint(
-    directories: list[str], git_configs: Sequence[str] = (), *, work: Budget
+    directories: list[str],
+    git_configs: Sequence[str] = (),
+    launcher: Mapping[str, str] | None = None,
+    *,
+    work: Budget,
 ) -> dict[str, str]:
     """Hashes, by path, of what a session can write that the tools of a
     project run on the host, see BUILD_FILES, anywhere in the mounted
@@ -269,12 +287,13 @@ def build_fingerprint(
     (git_configs) names in it too, see user_hooks_paths. Those trees and
     git directories within one Look, see _build_files, all of it within
     the work of the check it is a part of, see check_budget of
-    bounded.py."""
-    fingerprint: dict[str, str] = {}
+    bounded.py. With the launcher's own files, those of
+    launcher_fingerprint where the check took it already (launcher)."""
+    if launcher is None:
+        launcher = launcher_fingerprint(directories, work=work)
+    fingerprint = dict(launcher)
     look = Look.of_a_fingerprint(work)
     watched: list[str] = []
-    # First, should there be more files than are hashed
-    watched += _launcher_files(directories, fingerprint, look)
     user_hooks = user_hooks_paths(git_configs, look)
     for root in directories:
         watched += _build_files(root, fingerprint, directories, look, user_hooks)

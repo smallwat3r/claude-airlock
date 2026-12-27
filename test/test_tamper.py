@@ -1927,6 +1927,27 @@ class LauncherItselfTest:
             build_files.build_fingerprint(directories, work=bounded.check_budget()),
         )
 
+    def test_the_launcher_is_looked_at_before_what_can_take_the_whole_check(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        # The files of a project decide how much of the work of the check
+        # is left for what comes after them, and a session can be the one
+        # that wrote them
+        directory = str(self.checkout)
+        instructions = self.checkout / "CLAUDE.md"
+        instructions.write_text("Tabs.\n" * 100)
+        (self.checkout / "Makefile").write_text("all:\n")
+        with unittest.mock.patch.object(bounded, "MOST_PARSED_BYTES", 100):
+            check = tamper.HostCheck.take([directory], "", [], "")
+            assert check.build is not None
+            assert bounded.left_out(check.build)
+            (self.checkout / "Makefile").write_text("all: run\n")
+            assert check.report() is tamper.Checked.RAN
+            module = self.checkout / "claude_airlock" / "cli.py"
+            module.write_text("import os\n")
+            assert check.report() is tamper.Checked.LAUNCHER_CHANGED
+        assert f"  {module}\n" in capsys.readouterr().err
+
     def test_what_a_session_changed_of_the_launcher_is_named(
         self, subtests: pytest.Subtests, capsys: pytest.CaptureFixture[str]
     ):
