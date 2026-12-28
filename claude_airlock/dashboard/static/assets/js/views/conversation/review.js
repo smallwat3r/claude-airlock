@@ -190,7 +190,7 @@ function TurnChoice({ turns, turn, onTurn }) {
         onTurn(chosen ? Number(chosen) : null);
       },
     },
-    h("option", { value: "" }, "the whole session"),
+    h("option", { value: "" }, "every turn"),
     known ? null : h("option", { value: String(turn) }, `turn ${turn}`),
     turns.map(({ n, prompt }) =>
       h("option", { key: n, value: String(n) }, `turn ${n}  ${promptSaid(prompt)}`),

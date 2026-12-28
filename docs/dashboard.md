@@ -235,8 +235,8 @@ log of everything the running sessions do, which `/` filters and
 
 ### A session
 
-![A running session: how its filtered sandbox was started, its memory,
-processes and CPU now, and its conversation's figures, its tabs and the
+![A running session: its memory, processes and CPU now, a line on its
+filtered sandbox, and its conversation's figures, its tabs and the
 overview they open on, with the two builds that failed and why, over
 the timeline with a lane for each of its four
 subagents](img/dashboard-session.png)
