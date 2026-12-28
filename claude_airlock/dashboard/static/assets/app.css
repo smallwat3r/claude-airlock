@@ -2886,9 +2886,20 @@ button.ev__link[aria-pressed="true"] {
   border-bottom: var(--size-hairline) solid var(--color-border);
 }
 
+/* All in a line where they fit by what each says, short of the room for
+   as many of the same width */
+@media (min-width: 72rem) and (max-width: 88rem) {
+  .tabs {
+    grid-template-columns: none;
+    grid-auto-columns: minmax(0, auto);
+    grid-auto-flow: column;
+  }
+}
+
 .tab {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   gap: var(--space-0);
   padding: var(--space-2) var(--space-3);
   background: transparent;
