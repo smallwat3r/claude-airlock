@@ -278,12 +278,13 @@ svg {
 }
 
 .search-trigger {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
   align-self: center;
   width: var(--size-search);
-  height: var(--size-control);
+  height: var(--size-field);
   margin-left: auto;
   padding: 0 var(--space-1) 0 var(--space-2);
   background: var(--color-surface-sunken);
@@ -308,8 +309,9 @@ svg {
   text-align: left;
 }
 
-.topbar__theme {
+.topbar > .topbar__theme {
   align-self: center;
+  height: var(--size-field);
 }
 
 /* The page */
@@ -676,6 +678,7 @@ svg {
 /* Controls */
 
 .btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -826,10 +829,11 @@ svg {
 }
 
 .filter {
+  position: relative;
   display: flex;
   align-items: center;
   min-width: 0;
-  height: var(--size-control);
+  height: var(--size-field);
   background: var(--color-surface-sunken);
   border: var(--size-hairline) solid var(--color-border-control);
   border-radius: var(--radius-1);
@@ -881,10 +885,11 @@ svg {
 }
 
 .seg {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  height: calc(var(--size-control) - 2 * var(--size-hairline));
+  height: calc(var(--size-field) - 2 * var(--size-hairline));
   padding: 0 var(--space-3);
   background: transparent;
   border: 0;
@@ -3043,6 +3048,7 @@ button.ev__link[aria-pressed="true"] {
 }
 
 .check {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
@@ -4428,7 +4434,7 @@ button.ev__link[aria-pressed="true"] {
   }
 
   .seg {
-    height: var(--size-control);
+    height: var(--size-field);
     margin: calc(-1 * var(--size-hairline)) 0 0 calc(-1 * var(--size-hairline));
     border: var(--size-hairline) solid var(--color-border-control);
   }
@@ -4600,6 +4606,34 @@ button.ev__link[aria-pressed="true"] {
 
   .filter__item {
     padding-block: var(--space-2);
+  }
+
+  .select {
+    height: var(--size-target);
+  }
+
+  :is(.btn, .check)::after {
+    content: "";
+    position: absolute;
+    inset: calc(-1 * var(--size-touch-room)) 0;
+  }
+}
+
+/* Past a phone, where they are high enough and wrap over each other */
+@media (pointer: coarse) and (min-width: 48.0625rem) {
+  .filter {
+    isolation: isolate;
+  }
+
+  :is(.filter, .search-trigger, .seg)::after {
+    content: "";
+    position: absolute;
+    inset: calc(-1 * var(--size-touch-room)) 0;
+  }
+
+  /* Under what is written in it, for the caret to go where it is pressed */
+  .filter::after {
+    z-index: -1;
   }
 }
 
@@ -5687,7 +5721,7 @@ button.ev__link[aria-pressed="true"] {
   }
 
   .tabs-root .review__side {
-    max-height: calc(100dvh - var(--inset-top) - var(--page-end) - 2 * var(--size-statusline) - var(--space-8) - var(--size-control));
+    max-height: calc(100dvh - var(--inset-top) - var(--page-end) - 2 * var(--size-statusline) - var(--space-8) - var(--size-field));
   }
 }
 

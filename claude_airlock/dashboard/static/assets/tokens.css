@@ -103,6 +103,10 @@
   --size-bar-width: 6rem;
   --size-control: 1.625rem;
   --size-control-sm: 1.5rem;
+  /* A field to write in, and the buttons in a line with it */
+  --size-field: 1.625rem;
+  /* How far above and under a control a finger still presses it */
+  --size-touch-room: 0.375rem;
   --size-input-lg: 2.5rem;
   /* The least a key of a terminal's bar is wide */
   --size-key: 3.25rem;
@@ -450,16 +454,23 @@
   --color-code-name: #104e8b;
 }
 
-/* For a finger: what is pressed is higher, the text as it is */
+/* For a finger: rows and bars are higher, the text as it is. A button is
+   drawn as for a mouse, higher alone it would be a square of a word, and
+   is pressed from around it (--size-touch-room). */
 @media (pointer: coarse) {
   :root {
-    --size-control: 2.125rem;
-    --size-control-sm: 1.875rem;
     --size-row: 2.125rem;
     --size-head: 2.375rem;
     --size-topbar: 2.875rem;
     --size-target: 1.875rem;
     --size-statusline: 1.875rem;
+  }
+}
+
+/* On a phone a field is as wide as the screen, and its buttons wrap */
+@media (pointer: coarse) and (max-width: 48rem) {
+  :root {
+    --size-field: 2.125rem;
   }
 }
 
