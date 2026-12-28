@@ -18,7 +18,6 @@ from .brief import shortened
 from .layout import JSON_SCHEMA
 from .shown import size
 from .stats import (
-    COMMAND_TOOL,
     Destination,
     Flags,
     Network,
@@ -29,6 +28,7 @@ from .stats import (
     Tally,
     by,
 )
+from .transcripts.kinds import Tool
 from .transcripts.outcomes import OUTSIDE_FLAG
 from .transcripts.planted import read_said
 from .transcripts.summary import calls_said, tokens_said
@@ -208,7 +208,7 @@ def _named_lines(stats: Stats) -> list[str]:
     lines = []
     if stats.commands:
         calls = stats.command_calls
-        said = f"by the programs they run, of {calls} calls of {COMMAND_TOOL}"
+        said = f"by the programs they run, of {calls} calls of {Tool.BASH}"
         listed = _listed(stats.commands, by("calls"), _program_said)
         lines += [labelled("commands", said), *listed]
     if stats.files:

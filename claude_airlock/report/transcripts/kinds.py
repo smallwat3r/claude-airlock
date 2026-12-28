@@ -2,7 +2,8 @@
 name, each the "type" of a JSON object: an entry of a transcript, which
 is also what claude says over the pipe of a chat (see Entry), a block of
 the content of a message (see Block), and an event of a reply streamed as
-the model makes it (see Streamed).
+the model makes it (see Streamed). And its tools the launcher treats in a
+way of their own, by the name of a call (see Tool).
 
 Each is a StrEnum, equal to the string it stands for: compared with what
 a JSON object holds as it is, and written as that string. A kind not
@@ -73,3 +74,28 @@ class Streamed(enum.StrEnum):
     BLOCK_START = "content_block_start"
     BLOCK_DELTA = "content_block_delta"
     BLOCK_STOP = "content_block_stop"
+
+
+class Tool(enum.StrEnum):
+    """A tool of Claude Code's, by the name its calls have: those that run
+    a command in a shell (BASH, MONITOR), those that read, search or write
+    files, those that start an agent, the second by the name it had before
+    (AGENT, TASK), the one that writes to another session (SEND_MESSAGE),
+    and what it asks of the user or notes for itself. Those that act on
+    claude.ai are listed where that is told, see ACTING_AWAY of calls.py."""
+
+    BASH = "Bash"
+    MONITOR = "Monitor"
+    READ = "Read"
+    GREP = "Grep"
+    GLOB = "Glob"
+    EDIT = "Edit"
+    MULTI_EDIT = "MultiEdit"
+    WRITE = "Write"
+    NOTEBOOK_EDIT = "NotebookEdit"
+    AGENT = "Agent"
+    TASK = "Task"
+    SEND_MESSAGE = "SendMessage"
+    TODO_WRITE = "TodoWrite"
+    ASK_USER_QUESTION = "AskUserQuestion"
+    EXIT_PLAN_MODE = "ExitPlanMode"

@@ -47,6 +47,7 @@ from ..events import (
     labelled,
 )
 from .brief import SEE_VERBOSE
+from .transcripts.kinds import Tool
 from .transcripts.planted import QUOTED
 
 # Of the column that says what an event is, a longer name is cut to it
@@ -252,7 +253,7 @@ def diff_style(line: str) -> Style:
 def _diff_styles(event: Event) -> dict[int, Style]:
     """Of an event that is a call of Edit, the style of each of its
     details that is a line of its diff, by its place, see diff_style."""
-    if not (event.call and event.fields.get("tool") == "Edit"):
+    if not (event.call and event.fields.get("tool") == Tool.EDIT):
         return {}
     styles = ((index, diff_style(line)) for index, line in enumerate(event.lines))
     return {index: style for index, style in styles if style}

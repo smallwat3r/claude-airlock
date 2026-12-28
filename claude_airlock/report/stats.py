@@ -41,6 +41,7 @@ from .records.predicates import (
 from .records.tally import RecordTally
 from .records.wire import is_upload, seen_on_the_wire, to_the_model
 from .session_trace import SessionTrace
+from .transcripts.kinds import Tool
 from .transcripts.programs import programs
 from .transcripts.summary import Flag, Tokens, marked
 
@@ -61,9 +62,6 @@ NOT_WHOLE = re.compile(
 # The label the part of the header of a trace about the network starts
 # with, see network of net_events.py
 NETWORK_LABEL = "network"
-# The tool whose calls are commands, counted by the programs they run
-COMMAND_TOOL = "Bash"
-
 
 # What names are put in order by, the highest first: what their counts
 # come to, of one key, then of the next
@@ -304,7 +302,7 @@ class Stats:
     prompts: int = 0
     not_from_you: int = 0
     calls: Tally[str] = field(default_factory=Tally)
-    # The calls of COMMAND_TOOL, which the commands are counted of: as
+    # The calls of Bash, which the commands are counted of: as
     # many as there were, whether its name was kept among the calls or not
     command_calls: int = 0
     failed: int = 0
@@ -329,7 +327,7 @@ class Stats:
         self.not_from_you += figures.from_outside.total()
         for tool, count in figures.calls.items():
             self.calls.add(tool, calls=count)
-        self.command_calls += figures.calls[COMMAND_TOOL]
+        self.command_calls += figures.calls[Tool.BASH]
         self.failed += figures.outcomes.failed
         self.refused += figures.outcomes.refused
         self.tokens += figures.tokens
@@ -381,7 +379,7 @@ class Stats:
         command = given.get("command") if isinstance(given, dict) else None
         if (
             not event.call
-            or values.get("tool") != COMMAND_TOOL
+            or values.get("tool") != Tool.BASH
             or marked(event)
             or not isinstance(command, str)
         ):

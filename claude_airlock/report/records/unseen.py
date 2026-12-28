@@ -29,9 +29,8 @@ from collections.abc import Iterable, Sequence
 from ...events import Event, Stage
 from ...recording.proc.processes import ProcessRecord
 from ...recording.records import TracedSession
+from ..transcripts.kinds import Tool
 
-# The tool whose calls run a command
-COMMAND_TOOL = "Bash"
 # How long before a command was issued and after its result came a process
 # of it may have been noted: the watcher notes a process at its next look,
 # and the times of the two are each taken as they are written down
@@ -51,7 +50,7 @@ def ran_between(event: Event) -> tuple[float, float] | None:
     ran up to then."""
     fields = event.fields
     seconds = fields.get("seconds")
-    if not event.call or fields.get("tool") != COMMAND_TOOL or fields.get("refused"):
+    if not event.call or fields.get("tool") != Tool.BASH or fields.get("refused"):
         return None
     if seconds is None or seconds < 0:
         return None

@@ -15,6 +15,7 @@ from typing import NamedTuple
 
 from ....events import Event, Stage, Who, clean, flat
 from ....report.transcripts.calls import PUT_IN, file_path
+from ....report.transcripts.kinds import Tool
 from ....report.transcripts.outcomes import FILE_TOOLS
 from ..composed import MOST_ROWS, How, Step, hunks_read
 from ..ties import why_of
@@ -87,9 +88,9 @@ def _written(tool: str, asked: dict, noted: dict) -> Step:
     makes = patch.get("created") is True
     if hunks := hunks_read(patch.get("diff", ())):
         return Step(How.PATCH, hunks, makes=makes)
-    if tool == "Write":
+    if tool == Tool.WRITE:
         return Step(How.WHOLE, new=clean(asked.get("content", "")), makes=makes)
-    if tool == "Edit":
+    if tool == Tool.EDIT:
         old, new = (clean(asked.get(key, "")) for key in ("old_string", "new_string"))
         if not old:
             # Taken for a file that is not there, or holds nothing

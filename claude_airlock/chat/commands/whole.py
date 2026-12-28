@@ -30,6 +30,7 @@ from ...projects import project_root
 from ...report.brief import SEE_VERBOSE
 from ...report.session_trace import trace_budget, traced_secrets
 from ...report.transcripts.entries import content_blocks, entries_with
+from ...report.transcripts.kinds import Tool
 from ...report.transcripts.transcript import WalkOptions, entry_events
 from ...settings import Host
 from ..said import kept_id
@@ -159,7 +160,7 @@ def shortened(event: Event) -> Event:
     of the diff of an edit, which is whole. The same event when it is no
     longer than that, a copy otherwise, with its alerts at the places
     their lines now have."""
-    diffed = event.fields.get("tool") == "Edit"
+    diffed = event.fields.get("tool") == Tool.EDIT
     kept: list[tuple[int | None, str]] = []
     runs = itertools.groupby(enumerate(event.details), lambda line: _of(line[1]))
     for of, run in runs:

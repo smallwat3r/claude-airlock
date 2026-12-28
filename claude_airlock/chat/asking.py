@@ -61,6 +61,7 @@ from ..report.transcripts.calls import (
     call_whole,
     file_path,
 )
+from ..report.transcripts.kinds import Tool
 from ..report.transcripts.outcomes import FILE_TOOLS, outside_flag
 from .asked import (
     MOST_ASKED_CHARS,
@@ -137,7 +138,7 @@ RULE_WIDTH = 500
 MOST_RULE_ROWS = 3
 # The tools that run a command in a shell, in which Claude Code looks for
 # removals
-SHELL_TOOLS = ("Bash", "Monitor")
+SHELL_TOOLS = (Tool.BASH, Tool.MONITOR)
 # All that Claude Code 2.1.354 says of a command it asks about for its
 # check of removals alone, a subagent's too. Whatever else has it ask
 # says so under a name of its own: a rule of the user's
@@ -780,7 +781,7 @@ class Asker:
         tool = clean(request.get("tool_name", "?"))
         given = request.get("input")
         tool_input = given if isinstance(given, dict) else {}
-        if tool == "AskUserQuestion":
+        if tool == Tool.ASK_USER_QUESTION:
             return self._questions(tool_input)
         if tool in self._allowed:
             return self._unasked(tool, tool_input)
@@ -808,7 +809,7 @@ class Asker:
             self._too_long(name, "")
             return None
         plan = tool_input.get("plan")
-        if tool == "ExitPlanMode" and isinstance(plan, str):
+        if tool == Tool.EXIT_PLAN_MODE and isinstance(plan, str):
             return self._planned(tool, tool_input, plan)
         details, rest = call_parts(tool, tool_input, self._project_dir)
         rest, unseen = _apart(rest, tool_input)
@@ -821,7 +822,7 @@ class Asker:
         # colour. Not the arguments it has besides, nor those of any other
         # tool, whatever they are named: one named diff would pass for the
         # diff, a line that is taken out for one that is put in
-        diffed, plain = (details, rest) if tool == "Edit" else ([], details + rest)
+        diffed, plain = (details, rest) if tool == Tool.EDIT else ([], details + rest)
         diff = self._page.said(diffed, diff_style)
         said = [*diff, *self._page.said(plain), *self._flagged(label, unseen)]
         first = (details or rest or [NO_ARGUMENTS])[0]
@@ -1012,7 +1013,7 @@ class Asker:
             [q for q in asked if isinstance(q, dict)] if isinstance(asked, list) else []
         )
         answers = {}
-        name = asked_name("AskUserQuestion")
+        name = asked_name(Tool.ASK_USER_QUESTION)
         if waiting_size(tool_input, MOST_ASKED_HELD) > MOST_ASKED_HELD:
             self._too_long(name, "")
             return TOO_LONG_REFUSED

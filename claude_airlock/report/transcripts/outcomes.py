@@ -20,21 +20,17 @@ from ...recording.procwatch import Secrets
 from ...settings import CONTAINER_HOME
 from ..brief import PREVIEW_WIDTH
 from .entries import DATED_AHEAD_WITHIN, block_text, counted, every, local_time
-from .kinds import Block
+from .kinds import Block, Tool
 from .planted import Planted, flagged, planted
 
 # The tools that write a file
-FILE_TOOLS = ("Edit", "Write", "NotebookEdit")
-# The tool of Claude Code's that reads a file, and those that search a
-# directory
-READ_TOOL = "Read"
-GLOB = "Glob"
-GREP = "Grep"
-SEARCH_TOOLS = frozenset({GREP, GLOB})
+FILE_TOOLS = (Tool.EDIT, Tool.WRITE, Tool.NOTEBOOK_EDIT)
+# Those that search a directory
+SEARCH_TOOLS = frozenset({Tool.GREP, Tool.GLOB})
 # The tools of Claude Code's own that read or write a file by its path,
 # in its own process: the record of processes has their use as Claude
 # Code's, when it sees it at all. Those that search a directory too.
-OWN_FILE_TOOLS = frozenset({READ_TOOL, *FILE_TOOLS, "MultiEdit", *SEARCH_TOOLS})
+OWN_FILE_TOOLS = frozenset({Tool.READ, *FILE_TOOLS, Tool.MULTI_EDIT, *SEARCH_TOOLS})
 # The arguments they are given a file or a directory by
 PATH_KEYS = ("file_path", "notebook_path", "path")
 # What follows a call on a file of secrets, with the kind of its secrets
@@ -46,10 +42,8 @@ _IN_A_DIRECTORY = "\0"
 # What follows a call that acted outside the sandbox, through Anthropic,
 # with what it acted on
 OUTSIDE_SANDBOX_FLAG = "OUTSIDE SANDBOX"
-# The tool that sends a message to another session, and how its result
-# says a session it reached is not one of the sandbox: a session of
-# claude.ai, or one reached over Remote Control
-SEND_MESSAGE = "SendMessage"
+# How the result of SendMessage says a session it reached is not one of
+# the sandbox: a session of claude.ai, or one reached over Remote Control
 SENT_OUTSIDE = ("a Claude session running in the cloud", "over Remote Control")
 SENT_SAID = "a Claude session that is not in the sandbox"
 # The value of a result that names the subagent it is of (see
@@ -57,8 +51,8 @@ SENT_SAID = "a Claude session that is not in the sandbox"
 # which its transcript is named by, holds no more
 SUBAGENT_ID_FIELD = "subagent_id"
 SUBAGENT_ID_WIDTH = 255
-# The tools that start an agent, the second the name it had before
-AGENT_TOOLS = frozenset({"Agent", "Task"})
+# The tools that start an agent
+AGENT_TOOLS = frozenset({Tool.AGENT, Tool.TASK})
 # A line of the result of one that names the subagent it started, as
 # Claude Code writes it after what the subagent answered
 _AGENT_ID_SAID = re.compile(
@@ -91,7 +85,13 @@ SERVER_DEPTH = 8
 # read is looked at in its own transcript, and Claude Code adds words of
 # its own to its result that read as a sign.
 NOT_READ = frozenset(
-    {*FILE_TOOLS, "TodoWrite", "AskUserQuestion", "ExitPlanMode", *AGENT_TOOLS}
+    {
+        *FILE_TOOLS,
+        Tool.TODO_WRITE,
+        Tool.ASK_USER_QUESTION,
+        Tool.EXIT_PLAN_MODE,
+        *AGENT_TOOLS,
+    }
 )
 # What a call names what it reads by, when it reads one thing: the same
 # file read from another line on is the same source
@@ -193,7 +193,7 @@ def sent_outside(tool: str, output: str) -> str:
     the result says nothing of it: SendMessage that reached a session of
     claude.ai, or one over Remote Control. Through Anthropic, of which the
     capture sees a connection and no more."""
-    if tool == SEND_MESSAGE and any(said in output for said in SENT_OUTSIDE):
+    if tool == Tool.SEND_MESSAGE and any(said in output for said in SENT_OUTSIDE):
         return SENT_SAID
     return ""
 

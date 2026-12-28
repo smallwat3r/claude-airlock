@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import difflib
 import os
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 
 from ...budget import Budget
@@ -39,19 +39,16 @@ from .entries import (
     tool_calls,
 )
 from .heredocs import without_heredocs
-from .kinds import Block, Entry
+from .kinds import Block, Entry, Tool
 from .outcomes import (
     AGENT_TOOLS,
     FILE_TOOLS,
-    GLOB,
     OUTSIDE_FLAG,
     OUTSIDE_SANDBOX_FLAG,
     OWN_FILE_TOOLS,
     PATH_KEYS,
-    READ_TOOL,
     SEARCH_TOOLS,
     SECRETS_FLAG,
-    SEND_MESSAGE,
     SENT_SAID,
     ChangedFile,
     Outcome,
@@ -100,15 +97,18 @@ SERVER_SIDE = "ran on Anthropic's side"
 NO_ARGUMENTS = "(no arguments)"
 # What a call of each of Claude Code's tools that write a file whole puts
 # there, by the argument it is given in, and what its lines are shown as
-PUT_IN = {"Write": ("content", "content"), "NotebookEdit": ("new_source", "source")}
+PUT_IN: Mapping[str, tuple[str, str]] = {
+    Tool.WRITE: ("content", "content"),
+    Tool.NOTEBOOK_EDIT: ("new_source", "source"),
+}
 # The tools of Claude Code's whose call is described by the file it is
 # on, each with the arguments told with it, as Claude Code 2.1.326 names
 # them: the two sides of an Edit, what is put in a file. A call of any
 # other tool is described by every argument it has, one that names a file
 # too: described by that, the others would go untold.
-DESCRIBED_BY_FILE = {
-    "Read": (),
-    "Edit": ("old_string", "new_string"),
+DESCRIBED_BY_FILE: Mapping[str, tuple[str, ...]] = {
+    Tool.READ: (),
+    Tool.EDIT: ("old_string", "new_string"),
     **{tool: (key,) for tool, (key, _) in PUT_IN.items()},
 }
 # Of those, the tools that run code there, in a container that is not the
@@ -224,7 +224,7 @@ def _tool_acts_away(name: str, tool_input: dict) -> str:
     if name in AGENT_TOOLS and tool_input.get("isolation") == "remote":
         return REMOTE_AGENT
     to = tool_input.get("to")
-    if name == SEND_MESSAGE and isinstance(to, str) and to.startswith(SENT_AWAY):
+    if name == Tool.SEND_MESSAGE and isinstance(to, str) and to.startswith(SENT_AWAY):
         return SENT_SAID
     return ""
 
@@ -257,11 +257,11 @@ def outside_sandbox_calls(entries: list[dict]) -> list[tuple[str, str]]:
                 found.setdefault(key, (name or Block.CONTAINER_UPLOAD, reaches))
     for _, block in every_result(entries):
         call = str(block.get("tool_use_id"))
-        if tools.get(call) != SEND_MESSAGE:
+        if tools.get(call) != Tool.SEND_MESSAGE:
             continue
-        reaches = sent_outside(SEND_MESSAGE, block_text(block.get("content")))
+        reaches = sent_outside(Tool.SEND_MESSAGE, block_text(block.get("content")))
         if reaches:
-            found.setdefault(call, (SEND_MESSAGE, reaches))
+            found.setdefault(call, (Tool.SEND_MESSAGE, reaches))
     return list(found.values())
 
 
@@ -443,7 +443,7 @@ def _file_details(
     call_details."""
     about = "file: " + flat(path)
     changes: list[str] = []
-    if name == "Edit" and diffs is not None:
+    if name == Tool.EDIT and diffs is not None:
         diff = edit_diff(tool_input, diffs, verbose)
         changes = ["diff: " + line for line in clip(diff, verbose)]
     elif name in PUT_IN and PUT_IN[name][0] in tool_input:
@@ -533,16 +533,16 @@ def _described(
     (see DESCRIBED_BY_FILE), the questions claude asks. Any other by its
     arguments as they are."""
     path = file_path(tool_input)
-    if name == "Bash":
+    if name == Tool.BASH:
         return _bash_details(tool_input, cwd, project_dir, verbose)
-    if name == "TodoWrite" and isinstance(tool_input.get("todos"), list):
+    if name == Tool.TODO_WRITE and isinstance(tool_input.get("todos"), list):
         return _todo_details(tool_input["todos"], verbose)
     if name in DESCRIBED_BY_FILE and path is not None:
         within = working_dir(cwd)
         return _file_details(
             name, path, tool_input, within, project_dir, verbose, diffs
         )
-    if name == "AskUserQuestion" and isinstance(tool_input.get("questions"), list):
+    if name == Tool.ASK_USER_QUESTION and isinstance(tool_input.get("questions"), list):
         return _question_details(tool_input["questions"])
     # Any other tool: its arguments as they are
     return _arguments(tool_input, verbose)
@@ -552,14 +552,14 @@ def _told_keys(name: str, tool_input: dict) -> set[str] | None:
     """The arguments of a call that _described tells of with all they
     hold, none when it tells of every one: a call it has a way of its
     own to describe is described by some of them."""
-    if name == "Bash":
+    if name == Tool.BASH:
         return {"command", "description"}
-    if name == "TodoWrite" and isinstance(tool_input.get("todos"), list):
+    if name == Tool.TODO_WRITE and isinstance(tool_input.get("todos"), list):
         return {"todos"}
     if name in DESCRIBED_BY_FILE and file_path(tool_input) is not None:
         named = "file_path" if tool_input.get("file_path") else "notebook_path"
         return {named, *DESCRIBED_BY_FILE[name]}
-    if name == "AskUserQuestion" and isinstance(tool_input.get("questions"), list):
+    if name == Tool.ASK_USER_QUESTION and isinstance(tool_input.get("questions"), list):
         return {"questions"}
     return None
 
@@ -917,7 +917,7 @@ def call_label(event: Event) -> str:
     comes later or a connection made while it ran: its command, or the
     tool and what it was called on."""
     first = event.details[0] if event.details else ""
-    if event.fields.get("tool") != "Bash":
+    if event.fields.get("tool") != Tool.BASH:
         _, found, value = first.partition(": ")
         first = f"{event.what} {value if found else first}".rstrip()
     return f"[{event.link}] {first}" if event.link else first
@@ -944,7 +944,7 @@ def read_paths(entries: list[dict]) -> Iterator[tuple[str, str | None]]:
     once for every call that did, with the directory the session was in
     then, see written_paths."""
     for entry, block in tool_calls(entries):
-        if block.get("name") == READ_TOOL:
+        if block.get("name") == Tool.READ:
             path = file_path(call_input(block))
             if path is not None:
                 yield path, entry_cwd(entry)
@@ -970,5 +970,5 @@ def searches_made(entries: list[dict]) -> Iterator[tuple[str, str, str | None]]:
         path = given.get("path")
         where = path if isinstance(path, str) else ""
         said = f"{name} {pattern} in {where}" if where else f"{name} {pattern}"
-        rooted = name == GLOB and os.path.isabs(pattern)
+        rooted = name == Tool.GLOB and os.path.isabs(pattern)
         yield said, where or (pattern if rooted else "."), entry_cwd(entry)
