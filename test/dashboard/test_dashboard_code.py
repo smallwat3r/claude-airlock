@@ -131,6 +131,14 @@ class ReadTest:
         monkeypatch.setattr(code, "MOST_DIRS", 2)
         assert self.listed().cut
 
+    def test_what_is_too_deep_is_left_out(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(code, "MOST_DEEP", 1)
+        assert not self.listed().cut
+        (self.root / "src" / "app" / "a" / "b").mkdir(parents=True)
+        (self.root / "src" / "app" / "a" / "deep").touch()
+        found = self.listed()
+        assert (set(found.dirs), found.cut) == ({"", "src/app"}, True)
+
     def test_no_more_is_looked_at_than_the_most_whatever_it_is(
         self, monkeypatch: pytest.MonkeyPatch
     ):

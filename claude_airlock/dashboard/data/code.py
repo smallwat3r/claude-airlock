@@ -53,8 +53,10 @@ PASSED_OVER = frozenset(
 # those nearest its top first
 MOST_FILES = 20_000
 MOST_DIRS = 5_000
-# The most looked at to find them, whatever it is
+# The most looked at to find them, whatever it is, and how many directories
+# one that is looked into is in at the most
 MOST_ENTRIES = 200_000
+MOST_DEEP = 100
 # The most read of a file, and how much of its start is looked at for
 # whether it is text
 MOST_BYTES = 1 << 20
@@ -177,7 +179,10 @@ class ProjectCode:
             if files:
                 found.dirs[directory] = files[:room]
             count += len(files[:room])
-            waiting += sorted(inside)
+            if inside and directory.count("/") >= MOST_DEEP:
+                found.cut = True
+            else:
+                waiting += sorted(inside)
         return found
 
     def _in(self, directory: str, found: Listed) -> tuple[list[str], list[str]]:
