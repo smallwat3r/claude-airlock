@@ -111,6 +111,22 @@ class LayersTest:
                 f"{path.relative_to(ROOT)}:{line}: imports {'.'.join(name)}"
             )
 
+    def test_the_launchers_end_of_a_terminal_is_not_the_dashboards(self):
+        # What the two say to each other is all they share: the container
+        # has no way to the tmux of a session but the launcher's
+        remote = ("claude_airlock", "remote")
+        for path in modules():
+            for line, name in imported(path):
+                if name[:2] == remote and is_module(name):
+                    assert name[2:] in ((), ("wire",)), (
+                        f"{path.relative_to(ROOT)}:{line}: imports {'.'.join(name)}"
+                    )
+        for path in (PACKAGE / "remote").glob("*.py"):
+            for line, name in imported(path):
+                assert name[:2] != ("claude_airlock", "dashboard"), (
+                    f"{path.relative_to(ROOT)}:{line}: imports {'.'.join(name)}"
+                )
+
     def test_a_part_that_imports_one_it_may_not_is_found(self):
         # What the checks above read of a module of trace/ that imports one
         # of data/, by a name relative to it
