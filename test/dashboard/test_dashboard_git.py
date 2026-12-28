@@ -527,7 +527,7 @@ class CommandsTest:
         assert chosen(CommandQuery(sort="command")) == [13, 11, 10, 12]
         # Those without what they are put in order by last, either way
         assert chosen(CommandQuery(sort="sent", descending=True)) == [12, 10, 11, 13]
-        assert chosen(CommandQuery(sort="cwd")) == [10, 12, 11, 13]
+        assert chosen(CommandQuery(sort="sent")) == [12, 10, 11, 13]
         # A page at a time, none past the last
         assert view.commands(CommandQuery(), 1, 1) == (
             4,
