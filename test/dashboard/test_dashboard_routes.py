@@ -29,7 +29,7 @@ from claude_airlock.dashboard.trace.views import MadeTrace
 from claude_airlock.dashboard.web.params import MOST_NAMES
 from claude_airlock.dashboard.web.routes import conversations as conversation_routes
 from claude_airlock.events import Event, Kind, Who
-from claude_airlock.report.follow import Round
+from claude_airlock.report.rounds import Round
 
 
 class RecordedTest(ServedTest):

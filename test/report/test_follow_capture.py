@@ -30,7 +30,7 @@ from claude_airlock.recording.net import capture as capture_module
 from claude_airlock.recording.net import pcap
 from claude_airlock.recording.net.model_api import ModelPlaces
 from claude_airlock.recording.net.pcap_file import PcapReader
-from claude_airlock.report import follow, stream, tails
+from claude_airlock.report import follow, follow_network, rounds, stream, tails
 from claude_airlock.report.records import net_events
 from claude_airlock.settings import EGRESS_PORT
 
@@ -204,7 +204,7 @@ class CaptureTailTest(MockedHostTest):
 
         tail.capture = read_parts(opened, downloads=[came(step + 5_000)])
         now = [1000.0]
-        with mock.patch.object(follow.time, "monotonic", lambda: now[0]):
+        with mock.patch.object(follow_network.time, "monotonic", lambda: now[0]):
             (event,) = tail._still_open()
             assert event.details[0].startswith(
                 "tcp/https 198.51.100.7:443  still open after "
@@ -321,10 +321,9 @@ class CaptureTailTest(MockedHostTest):
             ]
 
         tail = self.tail(filtered=True)
-        with mock.patch.object(follow, "EGRESS_PORT", 3128, create=True):
-            tail.capture = read_parts(
-                [*tunnel(3128, "api.anthropic.com"), *tunnel(3128 + 1, "big.test")]
-            )
+        tail.capture = read_parts(
+            [*tunnel(3128, "api.anthropic.com"), *tunnel(3128 + 1, "big.test")]
+        )
         # Both go to the proxy's address: one is told by what it asked for
         tail.capture.connections[1].port = 3128
         (event,) = tail._still_open()
@@ -385,23 +384,23 @@ class CaptureTailTest(MockedHostTest):
         with (
             mock.patch.object(tails.CaptureSidecar, "running", return_value=sidecar),
             mock.patch.object(
-                follow.NetworkFollower, "_health_sources", return_value={}
+                follow_network.NetworkFollower, "_health_sources", return_value={}
             ),
             mock.patch.object(
-                follow.NetworkFollower, "_filtered_addresses", return_value={}
+                follow_network.NetworkFollower, "_filtered_addresses", return_value={}
             ),
-            mock.patch.object(follow, "known_destinations", side_effect=known),
-            mock.patch.object(follow, "running_stay", return_value=None),
-            mock.patch.object(follow, "stays_between", return_value=[]),
-            mock.patch.object(follow, "read_traced_sessions", return_value=[]),
+            mock.patch.object(follow_network, "known_destinations", side_effect=known),
+            mock.patch.object(follow_network, "running_stay", return_value=None),
+            mock.patch.object(follow_network, "stays_between", return_value=[]),
+            mock.patch.object(follow_network, "read_traced_sessions", return_value=[]),
         ):
-            follower.network.look(follow.Round(), first=True)
+            follower.network.look(rounds.Round(), first=True)
             (tail,) = follower.network._captures.values()
             assert tail.new.known == known[0]
             # What the project is known to reach is as the session before
             # left it
             sidecar[0] = ("claude-proj.capture", 9.0)
-            follower.network.look(follow.Round(), first=False)
+            follower.network.look(rounds.Round(), first=False)
             later = follower.network._captures[sidecar[0]]
             assert later.new.known == known[1]
 
@@ -413,18 +412,18 @@ class CaptureTailTest(MockedHostTest):
         with (
             mock.patch.object(tails.CaptureSidecar, "running") as running,
             mock.patch.object(
-                follow.NetworkFollower, "_health_sources", return_value={}
+                follow_network.NetworkFollower, "_health_sources", return_value={}
             ),
             mock.patch.object(
-                follow.NetworkFollower, "_filtered_addresses", return_value={}
+                follow_network.NetworkFollower, "_filtered_addresses", return_value={}
             ),
-            mock.patch.object(follow, "known_destinations", return_value=None),
-            mock.patch.object(follow, "running_stay", return_value=None),
-            mock.patch.object(follow, "stays_between", return_value=[]),
-            mock.patch.object(follow, "read_traced_sessions") as noted,
+            mock.patch.object(follow_network, "known_destinations", return_value=None),
+            mock.patch.object(follow_network, "running_stay", return_value=None),
+            mock.patch.object(follow_network, "stays_between", return_value=[]),
+            mock.patch.object(follow_network, "read_traced_sessions") as noted,
         ):
             running.return_value, noted.return_value = sidecar, []
-            began = follow.Round()
+            began = rounds.Round()
             follower.network.look(began, first=True)
             assert [note.split(maxsplit=1)[1] for note in began.notes] == [
                 "following the capture of claude-proj"
@@ -434,17 +433,17 @@ class CaptureTailTest(MockedHostTest):
             # as it was, not taken to have ended and read again from its
             # start
             running.return_value = None
-            unanswered = follow.Round()
+            unanswered = rounds.Round()
             follower.network.look(unanswered, first=False)
             assert unanswered.notes == []
             assert list(follower.network._captures.values()) == [tail]
             running.return_value = sidecar
-            follower.network.look(follow.Round(), first=False)
+            follower.network.look(rounds.Round(), first=False)
             assert list(follower.network._captures.values()) == [tail]
             # Its session is over, its sidecar stopped: kept until the
             # copy its launcher makes of it is noted
             sidecar.clear()
-            stopped = follow.Round()
+            stopped = rounds.Round()
             follower.network.look(stopped, first=False)
             assert (stopped.notes, list(follower.network._captures.values())) == (
                 [],
@@ -467,7 +466,7 @@ class CaptureTailTest(MockedHostTest):
                     "claude-proj", "/proj", 5.0, capture=copy.name, end=now
                 )
             ]
-            ended = follow.Round()
+            ended = rounds.Round()
             follower.network.look(ended, first=False)
         assert follower.network._captures == {}
         said = [note.split(maxsplit=1)[1] for note in ended.notes]
@@ -498,19 +497,21 @@ class CaptureTailTest(MockedHostTest):
         with (
             mock.patch.object(tails.CaptureSidecar, "running", return_value=sidecar),
             mock.patch.object(
-                follow.NetworkFollower, "_health_sources", return_value={}
+                follow_network.NetworkFollower, "_health_sources", return_value={}
             ),
             mock.patch.object(
-                follow.NetworkFollower, "_filtered_addresses", return_value={}
+                follow_network.NetworkFollower, "_filtered_addresses", return_value={}
             ),
-            mock.patch.object(follow, "known_destinations", return_value=None),
-            mock.patch.object(follow, "running_stay", return_value=None),
-            mock.patch.object(follow, "stays_between", return_value=[]),
-            mock.patch.object(follow, "read_traced_sessions", return_value=[noted]),
+            mock.patch.object(follow_network, "known_destinations", return_value=None),
+            mock.patch.object(follow_network, "running_stay", return_value=None),
+            mock.patch.object(follow_network, "stays_between", return_value=[]),
+            mock.patch.object(
+                follow_network, "read_traced_sessions", return_value=[noted]
+            ),
         ):
-            follower.network.look(follow.Round(), first=True)
+            follower.network.look(rounds.Round(), first=True)
             sidecar.clear()
-            ended = follow.Round()
+            ended = rounds.Round()
             follower.network.look(ended, first=False)
         said = [note.split(maxsplit=1)[1] for note in ended.notes]
         since, until, gone = map(datetime.fromtimestamp, (now, now + 60, now + 80))
@@ -533,12 +534,12 @@ class CaptureTailTest(MockedHostTest):
     def test_a_part_at_its_limit_is_said_with_what_is_kept_of_it(self):
         tail = tails.CaptureTail("claude-proj.capture", verbose=False)
         tail.capture.part_packets = {"dns": capture_module.PACKET_LIMIT}
-        assert follow._cut_short(tail) == (
+        assert follow_network._cut_short(tail) == (
             "the capture of claude-proj STOPPED at its packet limit (dns), what"
             " comes later of that is missing"
         )
         tail.capture.part_packets["tcp"] = capture_module.PACKET_LIMIT
-        assert follow._cut_short(tail) == (
+        assert follow_network._cut_short(tail) == (
             "the capture of claude-proj STOPPED at its packet limit (tcp, dns),"
             " what comes later of that is missing: of what starts and ends a"
             " connection the latest is kept, and shown once the session ended"
@@ -564,20 +565,20 @@ class CaptureTailTest(MockedHostTest):
         with (
             mock.patch.object(tails.CaptureSidecar, "running", return_value=sidecar),
             mock.patch.object(
-                follow.NetworkFollower, "_health_sources", return_value={}
+                follow_network.NetworkFollower, "_health_sources", return_value={}
             ),
             mock.patch.object(
-                follow.NetworkFollower, "_filtered_addresses", return_value={}
+                follow_network.NetworkFollower, "_filtered_addresses", return_value={}
             ),
-            mock.patch.object(follow, "known_destinations", return_value=None),
-            mock.patch.object(follow, "running_stay", return_value=None),
-            mock.patch.object(follow, "stays_between", return_value=[]),
-            mock.patch.object(follow, "read_traced_sessions", return_value=[]),
-            mock.patch.object(follow, "LAST_LOOK_WAIT", 0.0),
+            mock.patch.object(follow_network, "known_destinations", return_value=None),
+            mock.patch.object(follow_network, "running_stay", return_value=None),
+            mock.patch.object(follow_network, "stays_between", return_value=[]),
+            mock.patch.object(follow_network, "read_traced_sessions", return_value=[]),
+            mock.patch.object(follow_network, "LAST_LOOK_WAIT", 0.0),
         ):
-            follower.network.look(follow.Round(), first=True)
+            follower.network.look(rounds.Round(), first=True)
             sidecar.clear()
-            ended = follow.Round()
+            ended = rounds.Round()
             follower.network.look(ended, first=False)
         assert follower.network._captures == {}
         assert ended.events == []
@@ -597,25 +598,25 @@ class CaptureTailTest(MockedHostTest):
         with (
             mock.patch.object(tails.CaptureSidecar, "running", return_value=sidecar),
             mock.patch.object(
-                follow.NetworkFollower, "_health_sources", return_value={}
+                follow_network.NetworkFollower, "_health_sources", return_value={}
             ),
             mock.patch.object(
-                follow.NetworkFollower, "_filtered_addresses", return_value={}
+                follow_network.NetworkFollower, "_filtered_addresses", return_value={}
             ),
-            mock.patch.object(follow, "known_destinations", return_value=None),
-            mock.patch.object(follow, "running_stay", return_value=None),
-            mock.patch.object(follow, "stays_between", return_value=[]),
-            mock.patch.object(follow, "read_traced_sessions") as noted,
+            mock.patch.object(follow_network, "known_destinations", return_value=None),
+            mock.patch.object(follow_network, "running_stay", return_value=None),
+            mock.patch.object(follow_network, "stays_between", return_value=[]),
+            mock.patch.object(follow_network, "read_traced_sessions") as noted,
         ):
             # That of a session of the same name before it says nothing of it
             noted.return_value = [lost(1.0)]
-            follower.network.look(follow.Round(), first=True)
+            follower.network.look(rounds.Round(), first=True)
             sidecar.clear()
-            waited = follow.Round()
+            waited = rounds.Round()
             follower.network.look(waited, first=False)
             assert (waited.notes, len(follower.network._captures)) == ([], 1)
             noted.return_value = [lost(1.0), lost(5.0)]
-            ended = follow.Round()
+            ended = rounds.Round()
             follower.network.look(ended, first=False)
         assert follower.network._captures == {}
         assert ended.events == []

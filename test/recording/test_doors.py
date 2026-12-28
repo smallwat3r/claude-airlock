@@ -35,7 +35,7 @@ from claude_airlock.recording import (
     ssh_agent,
     started,
 )
-from claude_airlock.report import follow
+from claude_airlock.report import follow, rounds
 from claude_airlock.report.records import door_events
 from claude_airlock.sandbox.net import networks, socket_proxy
 from claude_airlock.sandbox.runtime import DOCKERS_OWN
@@ -605,7 +605,7 @@ class AgentDoorTest(LauncherTest):
                 doors.note_use(self.host, "s", doors.Door.DOCKER, path=path)
 
         def followed() -> list[str]:
-            found = follow.Round()
+            found = rounds.Round()
             follower.network.poll_notes(found)
             return [event.fields["path"] for _, event in found.events]
 
@@ -626,7 +626,7 @@ class AgentDoorTest(LauncherTest):
         def used(by: str) -> tuple[str, object]:
             with mock.patch.object(time, "time", return_value=later):
                 doors.note_use(self.host, by, doors.Door.DOCKER, path="/_ping")
-            found = follow.Round()
+            found = rounds.Round()
             follower.network.poll_notes(found)
             (use,) = (event for _, event in found.events if event.what == "docker")
             return use.tag, use.fields["container"]

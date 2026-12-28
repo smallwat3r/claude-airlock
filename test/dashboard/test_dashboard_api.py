@@ -37,7 +37,7 @@ from claude_airlock.events import Event, Kind, Who, Wrong
 from claude_airlock.launcher import Launcher
 from claude_airlock.recording import doors, started
 from claude_airlock.recording.records import TracedSession
-from claude_airlock.report.follow import Round
+from claude_airlock.report.rounds import Round
 from claude_airlock.report.transcripts.entries import Reading
 from claude_airlock.report.transcripts.summary import Figures
 from claude_airlock.sandbox.net.networks import EGRESS_PROXY, PROXY_NAMES

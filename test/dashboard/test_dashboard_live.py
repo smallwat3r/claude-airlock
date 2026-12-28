@@ -24,7 +24,7 @@ from claude_airlock.dashboard.trace.traces import shown_of
 from claude_airlock.dashboard.web.params import EventsAsked
 from claude_airlock.events import Event, Kind, Who, Wrong
 from claude_airlock.recording.transcripts import copies
-from claude_airlock.report.follow import Round
+from claude_airlock.report.rounds import Round
 from claude_airlock.settings import Host
 
 

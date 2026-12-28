@@ -34,8 +34,8 @@ from claude_airlock.projects import transcript_dir_name
 from claude_airlock.recording import started
 from claude_airlock.recording.started import NotedStay
 from claude_airlock.recording.transcripts.copies import FIRST_SUFFIX
-from claude_airlock.report.follow import Round
 from claude_airlock.report.records.owners import Sessions
+from claude_airlock.report.rounds import Round
 from claude_airlock.sandbox.runtime import Runtime
 from claude_airlock.sandbox.session import SESSION_LABEL
 from claude_airlock.settings import Host, Settings

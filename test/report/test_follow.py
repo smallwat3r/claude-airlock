@@ -24,7 +24,7 @@ from claude_airlock.events import Event, Kind, Stage, Who, labelled
 from claude_airlock.recording import changes, notes
 from claude_airlock.recording.transcripts.copier import catch_up
 from claude_airlock.recording.transcripts.copies import copy_path
-from claude_airlock.report import follow, stream, tails
+from claude_airlock.report import follow, rounds, stream, tails
 from claude_airlock.report.layout import Layout
 from claude_airlock.report.records import noted
 from claude_airlock.report.transcripts import transcript
@@ -65,7 +65,7 @@ class FollowTest(LauncherTest):
         forged = "10:00:01  sandbox  ssh-agent   [d1] the SSH agent was not used"
         detail = "example.org" + " " * 40 + forged
         net = Event(0.0, Who.SANDBOX, Kind.NET, [detail], {}, link="n1")
-        output.write(follow.Round(events=[(None, net)]))
+        output.write(rounds.Round(events=[(None, net)]))
         lines = capsys.readouterr().out.splitlines()
         # Rows no longer than one column short of the edge, the rest of
         # the detail under its column
@@ -188,7 +188,7 @@ class FollowTest(LauncherTest):
             add(earlier, prompt("go on"))
             add(old, call("s2", "Bash", command="echo during the follow"))
             shown = []
-            for _ in range(follow.LOOK_EVERY + 1):
+            for _ in range(rounds.LOOK_EVERY + 1):
                 shown += [event.details[0] for _, event in follower.poll().events]
         assert "go on" in shown
         assert "$ echo during the follow" in shown
@@ -227,7 +227,7 @@ class FollowTest(LauncherTest):
                 of_agent(call("s2", "Read", 5, file_path="go.mod")),
             )
             shown = []
-            for _ in range(follow.LOOK_EVERY + 1):
+            for _ in range(rounds.LOOK_EVERY + 1):
                 shown += [event for _, event in follower.poll().events]
         said = "".join(line + "\n" for line in Layout().events(shown))
         for expected in (
@@ -254,11 +254,11 @@ class FollowTest(LauncherTest):
         with mock.patch.object(tails.CaptureSidecar, "running", return_value=[]):
             follower.poll()
             add(theirs / "wf_1" / "agent-a3c.jsonl", call("s1", "Bash", command="make"))
-            for _ in range(follow.LOOK_EVERY + 1):
+            for _ in range(rounds.LOOK_EVERY + 1):
                 follower.poll()
             assert follower.agents == {"a3c": "a1"}
             add(theirs / "agent-a9e.jsonl", call("s1", "Bash", command="pytest"))
-            for _ in range(follow.LOOK_EVERY + 1):
+            for _ in range(rounds.LOOK_EVERY + 1):
                 follower.poll()
         assert follower.agents == {"a3c": "a1", "a9e": "a2"}
 
@@ -272,7 +272,7 @@ class FollowTest(LauncherTest):
             mock.patch.object(tails.CaptureSidecar, "running", return_value=[]),
             mock.patch.object(projects, "MOST_SUBAGENTS", 2),
         ):
-            looks = [follower.poll() for _ in range(2 * follow.LOOK_EVERY + 1)]
+            looks = [follower.poll() for _ in range(2 * rounds.LOOK_EVERY + 1)]
         (said,) = (note for look in looks for note in look.notes if "past" in note)
         assert said == (
             f"subagents   NOT ALL FOLLOWED: of {self.SESSION}, 1 transcripts past"
@@ -284,7 +284,7 @@ class FollowTest(LauncherTest):
         (theirs / "subagents").mkdir(parents=True)
         follower = follow.Follower(self.host, verbose=False)
         with mock.patch.object(tails.CaptureSidecar, "running", return_value=[]):
-            looks = [follower.poll() for _ in range(follow.LOOK_EVERY + 1)]
+            looks = [follower.poll() for _ in range(rounds.LOOK_EVERY + 1)]
         (said,) = (note for look in looks for note in look.notes if "looked" in note)
         assert said == (
             f"subagents   NOT ALL FOLLOWED: of {self.SESSION}, 1 directories of"
@@ -314,7 +314,7 @@ class FollowTest(LauncherTest):
             looks(1)
             add(self.file, call("t1", "Bash", command="make"))
             add(theirs, {**call("s2", "Bash", command="echo sub"), "isSidechain": True})
-            looks(follow.LOOK_EVERY + 1)
+            looks(rounds.LOOK_EVERY + 1)
             # EnterWorktree: the transcript, then the directory of the
             # session, then a line that says so, as Claude Code does
             worktree = self.transcripts.with_name(
@@ -330,7 +330,7 @@ class FollowTest(LauncherTest):
                 worktree / self.SESSION / "subagents" / theirs.name,
                 {**call("s3", "Bash", command="echo sub after"), "isSidechain": True},
             )
-            looks(2 * follow.LOOK_EVERY + 1)
+            looks(2 * rounds.LOOK_EVERY + 1)
         assert shown.count("$ make") == 1
         assert shown.count("$ echo sub") == 1
         assert "$ make test" in shown
@@ -560,7 +560,7 @@ class FollowTest(LauncherTest):
             )
             before = len(self.calls())
             with mock.patch.dict(os.environ, listed):
-                for _ in range(follow.LOOK_EVERY + 1):
+                for _ in range(rounds.LOOK_EVERY + 1):
                     follower.poll()
             calls = self.calls()[before:]
             assert any(call[0] == "ps" for call in calls)

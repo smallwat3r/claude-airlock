@@ -22,7 +22,7 @@ from claude_airlock import background, errors, files, settings
 from claude_airlock.events import COUNT_COMES, Kind, Who
 from claude_airlock.files import try_lock_file
 from claude_airlock.recording import api_calls, api_log, records, started
-from claude_airlock.report import follow
+from claude_airlock.report import follow, rounds
 from claude_airlock.report.layout import Layout
 from claude_airlock.report.records import api_events
 from claude_airlock.sandbox.runtime import DOCKERS_OWN
@@ -1151,7 +1151,7 @@ class ApiLogTest(LauncherTest):
         others = follow.Follower(self.host, verbose=False, container="claude-other")
 
         def followed(by: follow.Follower) -> list[str]:
-            found = follow.Round()
+            found = rounds.Round()
             by.network.poll_notes(found)
             return [event.fields["message_id"] for _, event in found.events]
 

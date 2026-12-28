@@ -36,7 +36,7 @@ from claude_airlock.recording.net import answers, model_api, pcap, uploads
 from claude_airlock.recording.net import capture as capture_module
 from claude_airlock.recording.net.pcap_file import PcapReader
 from claude_airlock.recording.procwatch import Secrets
-from claude_airlock.report import digest, follow, tails
+from claude_airlock.report import digest, follow, rounds, tails
 from claude_airlock.report.layout import Layout, json_time
 from claude_airlock.report.records import api_events, net_events, wire
 from claude_airlock.report.records.links import Links
@@ -771,7 +771,7 @@ class WireTest(LauncherTest):
         follower.network._captures[(tail.sidecar, now - 60)] = tail
         time.sleep(0.01)
         self.note(time.time(), 79_000)
-        found = follow.Round()
+        found = rounds.Round()
         follower.network.poll_notes(found)
         ((_, event),) = found.events
         assert event.notes == ["wire: [n1.1] 80 kB"]
@@ -864,7 +864,7 @@ class WireTest(LauncherTest):
             follower.network._captures = {(tail.sidecar, started): tail}
             time.sleep(0.01)
             self.note(time.time(), 79_000)
-            found = follow.Round()
+            found = rounds.Round()
             follower.network.poll_notes(found)
             notes += [event.notes for _, event in found.events]
         # Neither with another request, and each by a number of its own

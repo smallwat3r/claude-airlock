@@ -20,7 +20,13 @@ from transcribed import call, prompt, result
 
 from claude_airlock import files
 from claude_airlock.events import Stage
-from claude_airlock.report import follow, tails
+from claude_airlock.report import (
+    follow,
+    follow_network,
+    follow_transcripts,
+    rounds,
+    tails,
+)
 from claude_airlock.report.transcripts import transcript
 from claude_airlock.report.transcripts.transcript import Renewed, WalkOptions
 
@@ -42,7 +48,7 @@ def followed_alone(
 def network_off(follower: follow.Follower) -> None:
     """Have a follower read the transcripts alone: docker is never asked,
     these checks have no fake one first on PATH."""
-    follower.network = mock.Mock(spec=follow.NetworkFollower)
+    follower.network = mock.Mock(spec=follow_network.NetworkFollower)
 
 
 class TranscriptTailTest(MockedHostTest):
@@ -148,10 +154,10 @@ class TranscriptTailTest(MockedHostTest):
         network_off(follower)
         add(self.file, *(prompt(f"before {number}") for number in range(30)))
         with (
-            mock.patch.object(follow, "project_root", return_value="/proj"),
-            mock.patch.object(follow, "subagent_files", return_value=[]),
-            mock.patch.object(follow.NewlyNoted, "poll", return_value=[]),
-            mock.patch.object(follow, "MOST_POLLED", 200),
+            mock.patch.object(follow_transcripts, "project_root", return_value="/proj"),
+            mock.patch.object(follow_transcripts, "subagent_files", return_value=[]),
+            mock.patch.object(follow_network.NewlyNoted, "poll", return_value=[]),
+            mock.patch.object(follow_transcripts, "MOST_POLLED", 200),
         ):
             # What it held before it was followed is read whole
             first = follower.poll()
@@ -180,10 +186,12 @@ class TranscriptTailTest(MockedHostTest):
             "UNREADABLE line of the transcript: " + tails.LET_GO[files.Dropped.NO_ROOM]
         )
         with (
-            mock.patch.object(follow, "project_root", return_value="/proj"),
-            mock.patch.object(follow, "subagent_files", return_value=agents),
-            mock.patch.object(follow.NewlyNoted, "poll", return_value=[]),
-            mock.patch.object(follow, "MOST_HELD", 1000),
+            mock.patch.object(follow_transcripts, "project_root", return_value="/proj"),
+            mock.patch.object(
+                follow_transcripts, "subagent_files", return_value=agents
+            ),
+            mock.patch.object(follow_network.NewlyNoted, "poll", return_value=[]),
+            mock.patch.object(follow_transcripts, "MOST_HELD", 1000),
         ):
             follower = follow.Follower(host, False, only=self.file)
             network_off(follower)
@@ -211,7 +219,9 @@ class TranscriptTailTest(MockedHostTest):
                     transcript.write(line[:300])
             follower.poll()
             assert follower.transcripts._held.held == 600
-            with mock.patch.object(follow, "copy_path", lambda _, path: path):
+            with mock.patch.object(
+                follow_transcripts, "copy_path", lambda _, path: path
+            ):
                 follower.follow_only(self.file.with_name("0b.jsonl"))
             assert follower.transcripts._held.held == 0
 
@@ -226,10 +236,12 @@ class TranscriptTailTest(MockedHostTest):
             path.touch()
         line = len(json.dumps(prompt("followed 00"))) + 1
         with (
-            mock.patch.object(follow, "project_root", return_value="/proj"),
-            mock.patch.object(follow, "subagent_files", return_value=agents),
-            mock.patch.object(follow.NewlyNoted, "poll", return_value=[]),
-            mock.patch.object(follow, "MOST_POLLED", 5 * line),
+            mock.patch.object(follow_transcripts, "project_root", return_value="/proj"),
+            mock.patch.object(
+                follow_transcripts, "subagent_files", return_value=agents
+            ),
+            mock.patch.object(follow_network.NewlyNoted, "poll", return_value=[]),
+            mock.patch.object(follow_transcripts, "MOST_POLLED", 5 * line),
         ):
             follower.poll()
             for path in agents:
@@ -252,9 +264,9 @@ class TranscriptTailTest(MockedHostTest):
         follower = follow.Follower(host, False, only=self.file)
         network_off(follower)
         with (
-            mock.patch.object(follow, "project_root", return_value="/proj"),
-            mock.patch.object(follow, "subagent_files", return_value=[]),
-            mock.patch.object(follow.NewlyNoted, "poll", return_value=[]),
+            mock.patch.object(follow_transcripts, "project_root", return_value="/proj"),
+            mock.patch.object(follow_transcripts, "subagent_files", return_value=[]),
+            mock.patch.object(follow_network.NewlyNoted, "poll", return_value=[]),
         ):
             follower.poll()
             add(self.file, call("t1", "Bash", command="make"))
@@ -280,11 +292,13 @@ class TranscriptTailTest(MockedHostTest):
         follower = follow.Follower(host, False, only=self.file)
         network_off(follower)
         with (
-            mock.patch.object(follow, "project_root", return_value="/proj"),
-            mock.patch.object(follow, "subagent_files", return_value=[]),
-            mock.patch.object(follow.NewlyNoted, "poll", return_value=[]),
+            mock.patch.object(follow_transcripts, "project_root", return_value="/proj"),
+            mock.patch.object(follow_transcripts, "subagent_files", return_value=[]),
+            mock.patch.object(follow_network.NewlyNoted, "poll", return_value=[]),
             # Of a host that is none, nowhere it was moved to
-            mock.patch.object(follow, "session_transcripts", return_value=[]),
+            mock.patch.object(
+                follow_transcripts, "session_transcripts", return_value=[]
+            ),
         ):
             follower.poll()
             add(self.file, call("t1", "Bash", command="make"))
@@ -347,9 +361,9 @@ class TranscriptTailTest(MockedHostTest):
         host = mock.Mock(project_dir="/proj")
         add(self.file, *(prompt(f"before {number}") for number in range(300)))
         with (
-            mock.patch.object(follow, "project_root", return_value="/proj"),
-            mock.patch.object(follow, "subagent_files", return_value=[]),
-            mock.patch.object(follow.NewlyNoted, "poll", return_value=[]),
+            mock.patch.object(follow_transcripts, "project_root", return_value="/proj"),
+            mock.patch.object(follow_transcripts, "subagent_files", return_value=[]),
+            mock.patch.object(follow_network.NewlyNoted, "poll", return_value=[]),
             mock.patch.object(tails, "MOST_HISTORY", 3 << 10),
         ):
             follower = follow.Follower(host, False, only=self.file)
@@ -403,17 +417,19 @@ class TranscriptTailTest(MockedHostTest):
         host = mock.Mock(project_dir="/proj")
         host.state.transcript_copies_dir = str(self.copies)
         follower = follow.Follower(host, verbose=False)
-        found = mock.patch.object(follow, "transcript_files", return_value=many)
+        found = mock.patch.object(
+            follow_transcripts, "transcript_files", return_value=many
+        )
         with (
             found,
-            mock.patch.object(follow, "project_root", return_value="/proj"),
-            mock.patch.object(follow, "MOST_FOLLOWED", 3),
+            mock.patch.object(follow_transcripts, "project_root", return_value="/proj"),
+            mock.patch.object(follow_transcripts, "MOST_FOLLOWED", 3),
         ):
             followed = follower.transcripts
-            followed._look_for_transcripts(follow.Round(), first=True)
+            followed._look_for_transcripts(rounds.Round(), first=True)
             for path in many:
                 add(path, prompt("hello"))
-            later = follow.Round()
+            later = rounds.Round()
             followed._look_for_transcripts(later, first=False)
             followed._look_for_transcripts(later, first=False)
         assert len(follower.transcripts.tails) == 3
@@ -425,13 +441,15 @@ class TranscriptTailTest(MockedHostTest):
             )
         ]
         # Nor more of their subagents, all of them together
-        theirs = mock.patch.object(follow, "subagent_files", return_value=many)
+        theirs = mock.patch.object(
+            follow_transcripts, "subagent_files", return_value=many
+        )
         with (
             theirs,
-            mock.patch.object(follow, "project_root", return_value="/proj"),
-            mock.patch.object(follow, "MOST_FOLLOWED_SUBAGENTS", 2),
+            mock.patch.object(follow_transcripts, "project_root", return_value="/proj"),
+            mock.patch.object(follow_transcripts, "MOST_FOLLOWED_SUBAGENTS", 2),
         ):
-            agents = follow.Round()
+            agents = rounds.Round()
             followed._look_for_subagents(agents, first=False)
             followed._look_for_subagents(agents, first=False)
         assert len(follower.transcripts._subagents) == 2
@@ -455,20 +473,20 @@ class TranscriptTailTest(MockedHostTest):
     ) -> Iterator[None]:
         """The transcripts listed as those of the project, the clock of
         following what clock holds, and what else patched names patched in
-        follow.py."""
+        follow_transcripts.py."""
         with contextlib.ExitStack() as stack:
             for name, value in {
                 "transcript_files": lambda _host: listed,
                 "project_root": lambda *_: "/proj",
                 **patched,
             }.items():
-                stack.enter_context(mock.patch.object(follow, name, value))
-            for module in (follow, tails):
+                stack.enter_context(mock.patch.object(follow_transcripts, name, value))
+            for module in (follow_transcripts, tails):
                 stack.enter_context(
                     mock.patch.object(module.time, "monotonic", lambda: clock[0])
                 )
             stack.enter_context(
-                mock.patch.object(follow.NewlyNoted, "poll", return_value=[])
+                mock.patch.object(follow_network.NewlyNoted, "poll", return_value=[])
             )
             yield
 
@@ -489,14 +507,14 @@ class TranscriptTailTest(MockedHostTest):
         ):
             follower.poll()
             add(other, call("t1", "Bash", command="make"))
-            rounds = [follower.poll() for _ in range(follow.LOOK_EVERY)]
-            assert [event.link for _, event in rounds[-1].events] == ["1"]
-            clock[0] += follow.QUIET
-            for _ in range(follow.LOOK_EVERY):
+            looks = [follower.poll() for _ in range(rounds.LOOK_EVERY)]
+            assert [event.link for _, event in looks[-1].events] == ["1"]
+            clock[0] += follow_transcripts.QUIET
+            for _ in range(rounds.LOOK_EVERY):
                 follower.poll()
             assert follower.transcripts.tails == {}
             opened.reset_mock()
-            for _ in range(follow.LOOK_EVERY - 1):
+            for _ in range(rounds.LOOK_EVERY - 1):
                 follower.poll()
             assert opened.call_count == 0
             add(
@@ -517,8 +535,8 @@ class TranscriptTailTest(MockedHostTest):
         network_off(follower)
         with self.looked_at([self.file], clock, subagent_files=lambda _: []):
             follower.poll()
-            clock[0] += 2 * follow.QUIET
-            for _ in range(follow.LOOK_EVERY + 1):
+            clock[0] += 2 * follow_transcripts.QUIET
+            for _ in range(rounds.LOOK_EVERY + 1):
                 follower.poll()
         assert list(follower.transcripts.tails) == [self.file]
 
@@ -541,7 +559,7 @@ class TranscriptTailTest(MockedHostTest):
             for path in written:
                 add(path, prompt(f"in {path.stem}"))
             clock[0] += later
-            for _ in range(follow.LOOK_EVERY):
+            for _ in range(rounds.LOOK_EVERY):
                 found = follower.poll()
                 notes.extend(found.notes)
                 shown.extend(event.details[0] for _, event in found.events)
@@ -553,10 +571,10 @@ class TranscriptTailTest(MockedHostTest):
             looked((busy, waiting), 0)
             assert "in 0c" not in shown
             # Said again while it lasts, not at every look
-            looked((self.file, busy), follow.QUIET / 2)
-            looked((self.file, busy), follow.QUIET / 2 + 1)
+            looked((self.file, busy), follow_transcripts.QUIET / 2)
+            looked((self.file, busy), follow_transcripts.QUIET / 2 + 1)
             assert "in 0c" not in shown
-            looked((), follow.QUIET)
+            looked((), follow_transcripts.QUIET)
         assert shown.count("in 0c") == 1
         capped = (
             "transcripts NOT ALL FOLLOWED: more than 2 were written to within 15"
@@ -574,7 +592,7 @@ class TranscriptTailTest(MockedHostTest):
         with self.looked_at(
             listed, clock, MOST_FOLLOWED=2, subagent_files=lambda _: []
         ):
-            for _ in range(follow.LOOK_EVERY):
+            for _ in range(rounds.LOOK_EVERY):
                 shown.extend(event.details[0] for _, event in follower.poll().events)
         assert shown[-1] == "back"
 
@@ -592,7 +610,7 @@ class TranscriptTailTest(MockedHostTest):
             for path, entry in written:
                 add(path, {**entry, "isSidechain": path == agent})
             clock[0] += later
-            for _ in range(follow.LOOK_EVERY):
+            for _ in range(rounds.LOOK_EVERY):
                 events = follower.poll().events
                 shown.extend((event.link, event.details[0]) for _, event in events)
 
@@ -600,9 +618,11 @@ class TranscriptTailTest(MockedHostTest):
             follower.poll()
             looked(0, (agent, call("s1", "Bash", command="grep bug")))
             # Its session says nothing while it works
-            looked(follow.QUIET, (agent, call("s2", "Bash", command="pytest")))
+            looked(
+                follow_transcripts.QUIET, (agent, call("s2", "Bash", command="pytest"))
+            )
             assert set(follower.transcripts.tails) == {self.file}
-            looked(follow.QUIET)
+            looked(follow_transcripts.QUIET)
             assert follower.transcripts.tails == {}
             assert follower.transcripts._subagents == {}
             # Known by its number all the same, by its id
@@ -675,10 +695,12 @@ class TranscriptTailTest(MockedHostTest):
         network_off(follower)
         listed = [self.file, longer, alike]
         with (
-            mock.patch.object(follow, "transcript_files", return_value=listed),
-            mock.patch.object(follow, "project_root", return_value="/proj"),
-            mock.patch.object(follow, "subagent_files", return_value=[]),
-            mock.patch.object(follow.NewlyNoted, "poll", return_value=[]),
+            mock.patch.object(
+                follow_transcripts, "transcript_files", return_value=listed
+            ),
+            mock.patch.object(follow_transcripts, "project_root", return_value="/proj"),
+            mock.patch.object(follow_transcripts, "subagent_files", return_value=[]),
+            mock.patch.object(follow_network.NewlyNoted, "poll", return_value=[]),
         ):
             follower.poll()
             for path, texts in (
@@ -688,15 +710,15 @@ class TranscriptTailTest(MockedHostTest):
                 other = path.with_name("other")
                 add(other, *map(prompt, texts))
                 other.replace(path)
-            rounds = [follower.poll() for _ in range(follow.LOOK_EVERY)]
-        shown = [(path.stem, event.details[0]) for path, event in rounds[-1].events]
+            looks = [follower.poll() for _ in range(rounds.LOOK_EVERY)]
+        shown = [(path.stem, event.details[0]) for path, event in looks[-1].events]
         assert sorted(shown) == [
             ("0b", "after"),
             ("0b", "before 1"),
             ("0b", "put back"),
             ("0c", "altered!"),
         ]
-        assert sorted(rounds[-1].notes) == [
+        assert sorted(looks[-1].notes) == [
             (
                 f"transcript  {name} was WRITTEN ANEW (emptied, cut short or"
                 " replaced): it is read again from its start, --trace says what"

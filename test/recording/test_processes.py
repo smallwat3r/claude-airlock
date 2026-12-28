@@ -20,7 +20,7 @@ from claude_airlock.events import Event, Kind, Who
 from claude_airlock.recording import procwatch, sidecar
 from claude_airlock.recording.proc import health, processes, secrets
 from claude_airlock.recording.records import TracedSession
-from claude_airlock.report import follow, tails
+from claude_airlock.report import follow_network, tails
 from claude_airlock.report.records import net_events, unseen
 from claude_airlock.settings import Host
 
@@ -528,7 +528,7 @@ class UnseenTest:
             source.poll()
 
         now = [1000.0]
-        with mock.patch.object(follow.time, "monotonic", lambda: now[0]):
+        with mock.patch.object(follow_network.time, "monotonic", lambda: now[0]):
             source.poll()
             tail = tails.HealthTail("claude-proj", source)
             now[0] += tails.SILENT_AFTER - 1

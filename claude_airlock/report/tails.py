@@ -550,7 +550,7 @@ class CaptureTail:
         self._said_died = ""
         self._asked_died = 0.0
         # How many bytes the last look took in, of all the parts, for
-        # whoever reads it to know how often to (see Pace of follow.py)
+        # whoever reads it to know how often to (see Pace of follow_network.py)
         self.taken = 0
 
     def started(self, filtered: bool, places: ModelPlaces) -> None:

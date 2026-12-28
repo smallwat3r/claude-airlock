@@ -143,7 +143,7 @@ def patient(seconds: float) -> Iterator[None]:
     them for whoever asked to say: what reads through docker at every
     look, on the thread a chat listens to claude on, says itself what it
     could not read, and a line written from there would go under the
-    prompt (see NetworkFollower of follow.py)."""
+    prompt (see NetworkFollower of follow_network.py)."""
     before = getattr(_held, "seconds", None)
     _held.seconds = seconds
     try:

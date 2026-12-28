@@ -28,7 +28,7 @@ from claude_airlock.events import Kind
 from claude_airlock.recording import doors
 from claude_airlock.recording.net import capture as capture_module
 from claude_airlock.recording.started import Start, note_end, note_start
-from claude_airlock.report import follow, tails
+from claude_airlock.report import follow, rounds, tails
 from claude_airlock.report.records import net_events
 from claude_airlock.sandbox.runtime import DOCKERS_OWN
 from claude_airlock.settings import EGRESS_PORT, Settings
@@ -472,7 +472,7 @@ class FollowNetworkTest(WatchedTest):
             (capture_module.CaptureSidecar.name_for(name), self.now)
             for name in ("claude-proj", "claude-old", "claude-new")
         ]
-        network._follow_captures(sidecars, follow.Round())
+        network._follow_captures(sidecars, rounds.Round())
 
         def hosts() -> dict[str, frozenset[str]]:
             tails = network._captures.values()
@@ -485,7 +485,7 @@ class FollowNetworkTest(WatchedTest):
         }
         # Noted after its capture was started, as a launch does
         note_start(self.host, "claude-new", start)
-        network.poll_notes(follow.Round())
+        network.poll_notes(rounds.Round())
         assert hosts()["claude-new"] == {gateway}
 
     def test_a_capture_is_told_its_session_is_filtered_by_its_start(self):
@@ -503,14 +503,14 @@ class FollowNetworkTest(WatchedTest):
             (capture_module.CaptureSidecar.name_for(name), self.now)
             for name in ("claude-proj", "claude-new")
         ]
-        network._follow_captures(sidecars, follow.Round())
+        network._follow_captures(sidecars, rounds.Round())
 
         def behind() -> dict[str, bool]:
             return {tail.session: tail.filtered for tail in network._captures.values()}
 
         assert behind() == {"claude-proj": True, "claude-new": False}
         note_start(self.host, "claude-new", filtered)
-        network.poll_notes(follow.Round())
+        network.poll_notes(rounds.Round())
         assert behind() == {"claude-proj": True, "claude-new": True}
 
     def test_the_next_start_of_a_container_is_not_told_to_the_capture_before(self):
@@ -528,14 +528,14 @@ class FollowNetworkTest(WatchedTest):
             # A note is of the thousandth of a second it was added in
             time.sleep(0.002)
             sidecar = (capture_module.CaptureSidecar.name_for("claude-proj"), self.now)
-            network._follow_captures([sidecar], follow.Round())
+            network._follow_captures([sidecar], rounds.Round())
             (tail,) = network._captures.values()
             note_end(self.host, "claude-proj")
             later = Start.of(
                 Settings(net_filter=not filtered), DOCKERS_OWN, "", [], ssh_agent=False
             )
             note_start(self.host, "claude-proj", later.with_model_hosts([gateway]))
-            network.poll_notes(follow.Round())
+            network.poll_notes(rounds.Round())
             assert (tail.filtered, tail.places.hosts) == (filtered, frozenset())
             note_end(self.host, "claude-proj")
 
@@ -556,7 +556,7 @@ class FollowNetworkTest(WatchedTest):
             time.sleep(0.002)
             network = follow.Follower(self.host, verbose=False).network
             name = capture_module.CaptureSidecar.name_for("claude-proj")
-            network._follow_captures([(name, time.time())], follow.Round())
+            network._follow_captures([(name, time.time())], rounds.Round())
             (tail,) = network._captures.values()
             assert (tail.filtered, tail.places.hosts) == (False, frozenset())
             time.sleep(0.002)
@@ -564,7 +564,7 @@ class FollowNetworkTest(WatchedTest):
                 Settings(net_filter=filtered), DOCKERS_OWN, "", [], ssh_agent=False
             )
             note_start(self.host, "claude-proj", own.with_model_hosts([gateway]))
-            network.poll_notes(follow.Round())
+            network.poll_notes(rounds.Round())
             assert (tail.filtered, tail.places.hosts) == (filtered, {gateway})
             note_end(self.host, "claude-proj")
 
@@ -576,7 +576,7 @@ class FollowNetworkTest(WatchedTest):
         # A note is of the thousandth of a second it was added in
         time.sleep(0.002)
         sidecar = (capture_module.CaptureSidecar.name_for("claude-new"), self.now)
-        network._follow_captures([sidecar], follow.Round())
+        network._follow_captures([sidecar], rounds.Round())
         (tail,) = network._captures.values()
         assert not tail.filtered
         filtered = Start.of(
@@ -585,7 +585,7 @@ class FollowNetworkTest(WatchedTest):
         note_start(self.host, "claude-new", filtered)
         told: list[bool] = []
 
-        def read(found: follow.Round, read: bool = True) -> bool:
+        def read(found: rounds.Round, read: bool = True) -> bool:
             told.append(tail.filtered)
             return False
 
@@ -593,7 +593,7 @@ class FollowNetworkTest(WatchedTest):
             mock.patch.object(network, "poll", side_effect=read),
             mock.patch.object(network, "look"),
         ):
-            network.paced(follow.Round(), first=False, stirred=True)
+            network.paced(rounds.Round(), first=False, stirred=True)
         assert told == [True]
 
     def test_a_destination_the_project_did_not_reach_before_is_said_to_be_new(self):

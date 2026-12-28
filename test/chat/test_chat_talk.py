@@ -48,8 +48,9 @@ from claude_airlock.chat.terminal import plain
 from claude_airlock.chat.turn import Turns
 from claude_airlock.events import Event, Who, labelled
 from claude_airlock.recording.changes import change_events
-from claude_airlock.report.follow import Follower, Round
+from claude_airlock.report.follow import Follower
 from claude_airlock.report.layout import HEADER_INDENT, MOST_DETAIL, Layout
+from claude_airlock.report.rounds import Round
 from claude_airlock.report.transcripts import told as telling
 from claude_airlock.settings import Host
 

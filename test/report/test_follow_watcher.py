@@ -24,7 +24,7 @@ from claude_airlock.recording.net import capture as capture_module
 from claude_airlock.recording.proc import processes
 from claude_airlock.recording.proc.host_health import HealthRecord
 from claude_airlock.recording.procwatch import Note
-from claude_airlock.report import follow
+from claude_airlock.report import follow, follow_network, rounds
 
 
 class FollowWatcherTest(WatchedTest):
@@ -240,13 +240,13 @@ class FollowWatcherTest(WatchedTest):
         assert "programs it starts" not in shown
 
     @staticmethod
-    def looked(network: follow.NetworkFollower, looks: int = 1) -> list[str]:
+    def looked(network: follow_network.NetworkFollower, looks: int = 1) -> list[str]:
         """What so many looks of what follows the network give, one after
         the other as the dashboard has it look, without reading into a
         sidecar: the first line of each event."""
         shown = []
         for _ in range(looks):
-            found = follow.Round()
+            found = rounds.Round()
             network.paced(found, False, False)
             shown += [event.lines[0] for _, event in found.events]
         return shown
@@ -267,7 +267,7 @@ class FollowWatcherTest(WatchedTest):
         record.note_at(None, True, {**key, "pids": [7]})
         record.note(oom=1, gone=[[7, 2**33, "cat"]])
         record.keep(self.host, time.time())
-        last = self.looked(network, follow.LOOK_EVERY)
+        last = self.looked(network, rounds.LOOK_EVERY)
         assert last[0] == (
             "/home/me/.ssh/id_ed25519\\n[2J, a file of SSH, OPENED  by: [7] cat x"
         )
@@ -275,7 +275,7 @@ class FollowWatcherTest(WatchedTest):
             "OUT OF MEMORY, a process was ended for it  gone since: [7] cat 8g"
         ]
         # Once: its record is read no more
-        assert self.looked(network, 2 * follow.LOOK_EVERY) == []
+        assert self.looked(network, 2 * rounds.LOOK_EVERY) == []
         assert network._records == {}
         assert network._over == []
 
@@ -303,7 +303,7 @@ class FollowWatcherTest(WatchedTest):
         monkeypatch.setenv("FAKE_PS", listed)
         network = follow.Follower(self.host, True, into_sidecars=False).network
         # Up to the look that asks docker again which watchers run
-        assert self.looked(network, follow.LOOK_EVERY) == []
+        assert self.looked(network, rounds.LOOK_EVERY) == []
         # Its last moment: a key is read, under a name written to draw on
         # the terminal, and the session ends, its watcher with it
         key = {"opened": "/home/me/.ssh/id_ed25519\n\x1b[2J", "secret": "ssh"}
@@ -314,7 +314,7 @@ class FollowWatcherTest(WatchedTest):
             "/home/me/.ssh/id_ed25519\\n[2J, a file of SSH, OPENED  by: [7] cat x"
         ]
         assert network._watchers == {}
-        assert self.looked(network, 2 * follow.LOOK_EVERY) == []
+        assert self.looked(network, 2 * rounds.LOOK_EVERY) == []
 
     def test_what_the_next_session_of_a_name_says_is_not_read_as_the_last_of_one(
         self, monkeypatch: pytest.MonkeyPatch
@@ -323,7 +323,7 @@ class FollowWatcherTest(WatchedTest):
         aloud, listed = self.said_aloud(self.now, {"t": self.now, **cat})
         monkeypatch.setenv("FAKE_PS", listed)
         network = follow.Follower(self.host, True, into_sidecars=False).network
-        assert self.looked(network, follow.LOOK_EVERY) == []
+        assert self.looked(network, rounds.LOOK_EVERY) == []
         # Over, and the next session of the project has its name by the
         # next look at what docker lists: its watcher was given a file of
         # the same name, which holds more than was read of the first
@@ -332,7 +332,7 @@ class FollowWatcherTest(WatchedTest):
         later.append({"t": self.now + 6, **key})
         aloud, listed = self.said_aloud(self.now + 5, *later)
         monkeypatch.setenv("FAKE_PS", listed)
-        shown = self.looked(network, 2 * follow.LOOK_EVERY)
+        shown = self.looked(network, 2 * rounds.LOOK_EVERY)
         # Said once, by what follows the session it is of
         assert len(shown) == 1
         assert shown[0].startswith("/home/me/.ssh/id_ed25519, a file of SSH, OPENED")
@@ -341,7 +341,7 @@ class FollowWatcherTest(WatchedTest):
         # Nor is a file that is gone read: its launcher let go of it
         aloud.unlink()
         monkeypatch.setenv("FAKE_PS", "")
-        assert self.looked(network, 2 * follow.LOOK_EVERY) == []
+        assert self.looked(network, 2 * rounds.LOOK_EVERY) == []
 
     def test_what_the_next_session_of_a_name_says_is_read_once_as_it_runs(
         self, monkeypatch: pytest.MonkeyPatch
@@ -362,12 +362,12 @@ class FollowWatcherTest(WatchedTest):
         _, listed = self.said_aloud(self.now + 5, *later)
         monkeypatch.setenv("FAKE_PS", listed)
         # Not read on by what followed the first, from where that was
-        assert self.looked(network, follow.LOOK_EVERY - 1) == []
+        assert self.looked(network, rounds.LOOK_EVERY - 1) == []
         (first,) = network._watchers.values()
         assert [process.pid for process in first.record.processes] == [7]
         # Once docker is asked, by what follows the second, from its
         # start: said once, with the process the second is known to run
-        shown = self.looked(network, 2 * follow.LOOK_EVERY)
+        shown = self.looked(network, 2 * rounds.LOOK_EVERY)
         assert len(shown) == 1
         assert shown[0].startswith(
             "/home/me/.ssh/id_ed25519, a file of SSH, OPENED  by: [9] cat yyy"
@@ -391,11 +391,11 @@ class FollowDockerTest(WatchedTest):
         for name, value in env.items():
             monkeypatch.setenv(name, value)
         clock = [time.monotonic()]
-        monkeypatch.setattr(follow.time, "monotonic", lambda: clock[0])
+        monkeypatch.setattr(follow_network.time, "monotonic", lambda: clock[0])
         return follow.Follower(self.host, verbose=False), clock
 
     @staticmethod
-    def network_notes(found: follow.Round) -> list[str]:
+    def network_notes(found: rounds.Round) -> list[str]:
         return [
             note.split(maxsplit=1)[1] for note in found.notes if note.startswith("net")
         ]
@@ -417,13 +417,13 @@ class FollowDockerTest(WatchedTest):
         unforked = BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable")
         said = []
         with mock.patch.object(docker_module.subprocess, "run", side_effect=unforked):
-            for _ in range(follow.LOOK_EVERY + 2):
+            for _ in range(rounds.LOOK_EVERY + 2):
                 said += self.network_notes(follower.poll())
-                clock[0] += follow.QUIET_MOST
+                clock[0] += follow_network.QUIET_MOST
         # Nor is it said that no session is recorded: that is not known
         assert said == [
             (
-                f"{follow.NOT_ALL_FOLLOWED} while docker fails (docker ps cannot be"
+                f"{rounds.NOT_ALL_FOLLOWED} while docker fails (docker ps cannot be"
                 " started: Resource temporarily unavailable), it is asked again later"
             )
         ]
@@ -432,7 +432,7 @@ class FollowDockerTest(WatchedTest):
             "following the capture of claude-proj",
             "all followed again, from where it was: docker answers",
         ]
-        clock[0] += follow.QUIET_MOST
+        clock[0] += follow_network.QUIET_MOST
         assert self.network_notes(follower.poll()) == []
 
     def test_a_source_docker_fails_for_does_not_end_the_read_of_the_others(
@@ -485,7 +485,7 @@ class FollowDockerTest(WatchedTest):
         # What docker said is shown made safe, on the line of the note
         assert self.network_notes(found) == [
             (
-                f"{follow.NOT_ALL_FOLLOWED} while docker fails (docker exec cannot be"
+                f"{rounds.NOT_ALL_FOLLOWED} while docker fails (docker exec cannot be"
                 " started: Cannot [31mallocate\\nmemory), it is asked again later"
             )
         ]
@@ -504,11 +504,11 @@ class FollowDockerTest(WatchedTest):
 
         def hanging(command: list[str], *args: Any, **options: Any) -> Any:
             if command[1:2] == ["exec"]:
-                clock[0] += follow.FOLLOW_SECONDS
+                clock[0] += follow_network.FOLLOW_SECONDS
                 return subprocess.CompletedProcess(command, docker_module.TIMED_OUT)
             return ran(command, *args, **options)
 
-        clock[0] += follow.QUIET_MOST
+        clock[0] += follow_network.QUIET_MOST
         with mock.patch.object(docker_module.subprocess, "run", hanging):
             started = len(self.calls())
             hung = follower.poll()
@@ -520,12 +520,12 @@ class FollowDockerTest(WatchedTest):
                 follower.poll()
         assert self.network_notes(hung) == [
             (
-                f"{follow.NOT_ALL_FOLLOWED} while docker fails (docker did not answer"
-                f" within {follow.FOLLOW_SECONDS:.0f} seconds), it is asked again later"
+                f"{rounds.NOT_ALL_FOLLOWED} while docker fails (docker did not answer"
+                f" within {follow_network.FOLLOW_SECONDS:.0f} seconds), it is asked again later"
             )
         ]
         assert len(self.calls()) == started
-        clock[0] += follow.UNANSWERED_WAIT
+        clock[0] += follow_network.UNANSWERED_WAIT
         assert "docker answers" in self.network_notes(follower.poll())[-1]
 
     def test_docker_is_asked_less_often_while_nothing_comes(
@@ -556,18 +556,22 @@ class FollowDockerTest(WatchedTest):
         # once the waits grew to that, where there was one at every look
         minute = 60 / pace
         reads, quiet = looks(int(minute))
-        assert 60 / follow.QUIET_MOST <= reads <= 60 / follow.QUIET_MOST + 4
+        assert (
+            60 / follow_network.QUIET_MOST
+            <= reads
+            <= 60 / follow_network.QUIET_MOST + 4
+        )
         # With each the status of the capture at the most, and the docker
         # ps of the two kinds of sidecar every LOOK_EVERY reads: there were
         # nearly two docker commands at every look
-        assert quiet <= reads * (2 + 2 / follow.LOOK_EVERY) + 2
+        assert quiet <= reads * (2 + 2 / rounds.LOOK_EVERY) + 2
         assert quiet < minute / 3
         # What a transcript gives has the network read at every look
         assert looks(10, grow=True)[0] == 10
         # And so has what the capture takes in, at the look after it
-        looks(int(2 * follow.QUIET_MOST / pace))
+        looks(int(2 * follow_network.QUIET_MOST / pace))
         more = pcap_file([(time.time() - 1, tcp("192.0.2.44", 6379), True)])
         with open(self.work / "capture.pcap", "ab") as growing:
             growing.write(more[24:])
-        read = [looks(1)[0] for _ in range(int(follow.QUIET_MOST / pace) + 1)]
+        read = [looks(1)[0] for _ in range(int(follow_network.QUIET_MOST / pace) + 1)]
         assert read[read.index(1) + 1] == 1
