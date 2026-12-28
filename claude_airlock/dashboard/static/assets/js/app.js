@@ -173,6 +173,7 @@ const HELP = [
       [["n", "p"], "next or previous page"],
       [["enter"], "open it"],
       [["o"], "show all the row holds, or less again"],
+      [["tab"], "complete the word typed in a filter"],
       [["esc"], "leave the filter"],
     ],
   ],

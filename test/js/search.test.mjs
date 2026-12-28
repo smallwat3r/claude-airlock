@@ -57,17 +57,22 @@ test("a query is words, keys a page knows with their values, and a minus for the
   );
 });
 
-test("a key no page knows, a minus before a word and a key without a value are words", () => {
-  assert.deepEqual(parseQuery("Who:claude -word what:", ["what"]).free, [
-    "who:claude",
-    "-word",
-    "what:",
-  ]);
+test("a key no page knows and a minus before a word are words", () => {
+  assert.deepEqual(parseQuery("Who:claude -word", ["what"]).free, ["who:claude", "-word"]);
   assert.deepEqual(parseQuery("constructor:x __proto__:y", ["who"]), {
     terms: {},
     against: {},
     free: ["constructor:x", "__proto__:y"],
   });
+});
+
+test("a key whose value is not typed yet asks nothing", () => {
+  assert.deepEqual(parseQuery("word what: -what:", ["what"]), {
+    terms: {},
+    against: {},
+    free: ["word"],
+  });
+  assert.equal(toggledQuery("what:bash", "word what:", ["what"]), "what:bash word");
 });
 
 test("the values of a key are in small letters, the empty ones left out", () => {

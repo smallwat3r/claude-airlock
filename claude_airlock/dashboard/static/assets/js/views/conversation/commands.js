@@ -21,13 +21,8 @@ import { followQuery } from "../../filters.js";
 import { eventAt, Lines, outcomeOf, useWholeEvent } from "../../components/events.js";
 import { containerTag, ProcessTree } from "../../components/flame.js";
 import { listCount, pagedTable } from "../../components/paged.js";
-import {
-  FilterInput,
-  parseQuery,
-  Presets,
-  toggledQuery,
-  useFilter,
-} from "../../components/search.js";
+import { FilterInput, oneOf } from "../../components/filter.js";
+import { parseQuery, Presets, toggledQuery, useFilter } from "../../components/search.js";
 import { wrongRow } from "../../components/table.js";
 import { Empty, ErrorState, Facts, Loading, Tag } from "../../components/ui.js";
 import { programsLive } from "./live.js";
@@ -43,6 +38,7 @@ import {
 } from "../parts.js";
 
 /** @import { Query } from "../../api.js" */
+/** @import { Syntax } from "../../components/filter.js" */
 /** @import { Filter } from "../../components/search.js" */
 /** @import { Column, Gravity } from "../../components/table.js" */
 /** @import { Opened } from "../parts.js" */
@@ -53,7 +49,13 @@ const TYPING_MS = 220;
 // write, each with how many it finds as the trace counts them
 const PROGRAM_KEY = "program";
 const TREE_KEY = "tree";
-const COMMAND_KEYS = ["is", PROGRAM_KEY, TREE_KEY];
+/** @type {Syntax} */
+const COMMAND_SYNTAX = {
+  is: oneOf(["git", "remote", "flagged", "failed", "out", "rewrite", "trust", "reached"]),
+  [PROGRAM_KEY]: { says: "a name, as node" },
+  [TREE_KEY]: { says: "a click on the tree writes it" },
+};
+const COMMAND_KEYS = Object.keys(COMMAND_SYNTAX);
 /** @type {readonly { label: string, query: string, count: (counts: CommandCounts) => number }[]} */
 const COMMAND_PRESETS = [
   { label: "all", query: "", count: (counts) => counts.all },
@@ -572,9 +574,15 @@ export function CommandsTab({ slug, id, trace, live, tail, opened }) {
       }),
       h(FilterInput, {
         filter,
-        placeholder: "is:git is:flagged is:failed program:node -is:git words",
-        label:
-          "Filter the commands: is:git, remote, flagged, failed, out, rewrite, trust or reached, program: and the name of a program, tree: and the number a click on the tree writes for a program and all it started, a minus for the opposite, and words of the command line or its directory",
+        syntax: {
+          ...COMMAND_SYNTAX,
+          [PROGRAM_KEY]: {
+            ...COMMAND_SYNTAX[PROGRAM_KEY],
+            values: trace.tally.programs.map(({ name }) => name),
+          },
+        },
+        placeholder: "is:failed program:node -is:git words",
+        label: "Filter the commands",
       }),
       h(
         "div",

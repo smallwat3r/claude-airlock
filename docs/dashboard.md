@@ -463,7 +463,8 @@ large to read is left out and counted.
 
 Ctrl-K searches every project, session and conversation, and the
 dashboard's own commands, such as switching the theme or opening a
-conversation's tab. `/` filters the page you are on.
+conversation's tab. `/` filters the page you are on, and offers what
+the word you type can become: Tab takes the first, the arrows choose.
 
 A query is words, which must all match, and keys with values:
 
@@ -474,6 +475,7 @@ A query is words, which must all match, and keys with values:
 | The network | `project`, `port`, `proto`, `is` | `project:api port:5432 is:failed` |
 | The log, of the overview or a session | `project`, `who`, `what`, `is` | `project:api what:bash` |
 | The events | `who`, `what`, `is`, `link`, `turn`, `near` | `who:claude what:bash,read -is:call is:wrong` |
+| The commands | `is`, `program`, `tree` | `program:node is:failed` |
 
 - Commas give several values (`what:bash,read`), a minus the opposite
   (`-is:call`), and quotes keep words together (`"rate limit"`).
@@ -487,8 +489,12 @@ A query is words, which must all match, and keys with values:
   planted instructions), `secret` (calls on a secrets file), `outside`
   (calls that acted outside the sandbox), and `removed` and `put-in`
   (what was taken out of the transcript or added after it was copied).
-  In the network, `failed`, `denied`, `flagged` or `inbound`. In
-  Ctrl-K, `project`, `session`, `conversation` or `command`.
+  In the network, `failed`, `denied`, `flagged` or `inbound`. In the
+  commands, `git`, `remote`, `failed`, `reached`, `flagged`, or one kind
+  of flag: `out`, `rewrite` or `trust`. In Ctrl-K, `project`,
+  `session`, `conversation` or `command`.
+- A value a filter does not know, such as `is:worng`, is said under it
+  with those it takes.
 - `link`, `near` and `turn` are what `f`, `c` and a click on a turn put
   in the filter. `turn` also takes ranges: `turn:1-4,7`.
 
@@ -503,6 +509,7 @@ A query is words, which must all match, and keys with values:
 | `n`, `p` | next page of the list, previous one |
 | Enter | open the row |
 | `o` | show everything the row holds, or less again |
+| Tab | complete the word you type in a filter |
 | Esc | leave the filter |
 | `g o`, `g s`, `g p`, `g n` | go to the overview, the sessions, the projects, the network |
 | `1` to `9` | open a conversation's tabs |

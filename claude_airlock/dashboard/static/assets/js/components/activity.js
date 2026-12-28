@@ -12,14 +12,25 @@ import { link } from "../router.js";
 import * as store from "../store.js";
 import { kindOf, Lines } from "./events.js";
 import { onRow } from "./table.js";
-import { FilterInput, highlighted, isWrong, parseQuery, useFilter } from "./search.js";
+import { FilterInput, oneOf } from "./filter.js";
+import { highlighted, isWrong, parseQuery, useFilter } from "./search.js";
 import { Empty, Panel, RowToggle, useOpenRows } from "./ui.js";
 
 /** @import { Activity } from "../store.js" */
+/** @import { Syntax } from "./filter.js" */
 
 // The most lines the log shows
 const LOG_SHOWN = 120;
-const LOG_KEYS = ["project", "who", "what", "is"];
+/** @type {Syntax} */
+const OWN_SYNTAX = {
+  who: oneOf(["user", "claude", "agent", "sandbox"]),
+  what: { says: "a tool or a record, as bash" },
+  is: oneOf(["wrong"], ["failed", "flagged"]),
+};
+// That of the log of several sessions
+/** @type {Syntax} */
+const LOG_SYNTAX = { project: { says: "a name" }, ...OWN_SYNTAX };
+const LOG_KEYS = Object.keys(LOG_SYNTAX);
 // How long typing pauses before the log is filtered
 const TYPING_MS = 120;
 
@@ -212,8 +223,9 @@ export function ActivityLog({ q = "", of = () => true, named = true, kept = true
       { class: "toolbar toolbar--tight" },
       h(FilterInput, {
         filter,
+        syntax: named ? LOG_SYNTAX : OWN_SYNTAX,
         placeholder: `${named ? "project:api " : ""}who:claude what:bash is:wrong words`,
-        label: `Filter the log: ${named ? "project:, " : ""}who:, what:, is:wrong, a minus for the opposite, and words`,
+        label: "Filter the log",
       }),
     ),
     h(

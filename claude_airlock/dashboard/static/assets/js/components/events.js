@@ -16,11 +16,13 @@ import { Icon } from "../icons.js";
 import { EVENT_FLAGS, EVENT_QUERY, followQuery, nearQuery, whatQuery } from "../filters.js";
 import { goLocked, pushQuery } from "../router.js";
 import * as store from "../store.js";
-import { FilterInput, highlighted, isWrong, parseQuery, Presets, useFilter } from "./search.js";
+import { FilterInput, oneOf } from "./filter.js";
+import { highlighted, isWrong, parseQuery, Presets, useFilter } from "./search.js";
 import { CopyButton, Empty, ErrorState, Loading, Switch } from "./ui.js";
 
 /** @import { Query } from "../api.js" */
 /** @import { EventAnswer, EventsPage, RanUnder, TraceAgent, TraceEvent, TraceRead, Who } from "../types" */
+/** @import { Syntax } from "./filter.js" */
 /** @import { Filter } from "./search.js" */
 
 const PAGE = 200;
@@ -49,7 +51,16 @@ const SETTLE_MS = 1000;
 // The keys of the filter: link: is what ties events, see follow, turn:
 // the turns of the conversation by their numbers, near: the events
 // around one by its place, see inContext
-const KEYS = ["who", "what", "is", "link", "turn", "near"];
+/** @type {Syntax} */
+const SYNTAX = {
+  who: oneOf(["user", "claude", "agent", "sandbox"]),
+  what: { says: "a tool or a record, as bash" },
+  is: oneOf(["call", "wrong", ...EVENT_FLAGS], ["failed", "flagged"]),
+  link: { says: "f on an event writes it" },
+  turn: { says: "3, or 1-3" },
+  near: { says: "c on an event writes it" },
+};
+const KEYS = Object.keys(SYNTAX);
 const TYPING_MS = 220;
 // Where the order the reader last chose is kept, as the theme is
 const ORDER_KEY = "airlock-events-order";
@@ -1299,9 +1310,9 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
       }),
       h(FilterInput, {
         filter,
-        placeholder: "who:claude what:bash,read is:call -is:call is:wrong link:n2 words",
-        label:
-          "Search the events: who:, what:, is:call, is:wrong, is: and a flag (planted, secret, outside, removed, put-in) for what was flagged so, link: for what ties them, turn: for turns by their numbers or a range of them, near: for those around an event, a minus for the opposite, and words",
+        syntax: { ...SYNTAX, what: { ...SYNTAX.what, values: Object.keys(trace.tally.kinds) } },
+        placeholder: "who:claude what:bash,read is:wrong turn:2 -is:call words",
+        label: "Filter the events",
       }),
       h(
         "div",

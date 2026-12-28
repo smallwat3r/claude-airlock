@@ -31,6 +31,14 @@ const WORD = /(-?)(?:([a-z]+):)?(?:"([^"]*)"|(\S+))/g;
  */
 
 /**
+ * Whether a word is a key alone, its value not typed yet: it asks nothing
+ * @param {string | undefined} word
+ * @param {readonly string[]} known
+ */
+const keyAlone = (word, known) =>
+  Boolean(word?.endsWith(":")) && known.includes(String(word).slice(0, -1));
+
+/**
  * @param {string} text
  * @param {readonly string[]} [known]
  * @returns {Parsed}
@@ -49,7 +57,7 @@ export function parseQuery(text, known = []) {
       // A list after a comma, but in quotes: one value, its commas with it
       const values = quoted === undefined ? value.split(",") : [value];
       into[key] = [...(into[key] ?? []), ...values.filter(Boolean)];
-    } else if (quoted !== undefined || plain !== undefined) {
+    } else if ((quoted !== undefined || plain !== undefined) && !keyAlone(plain, known)) {
       // A key no page knows is a word of the text, as is a minus before
       // a word: only a key is turned round by it
       const word = (key ? whole.replace(/^-/, "") : minus + value).toLowerCase();
@@ -70,8 +78,9 @@ function queryParts(text, known) {
   const keyed = [];
   /** @type {string[]} */
   const free = [];
-  for (const [whole, , key] of String(text || "").matchAll(WORD)) {
-    (key && known.includes(key) ? keyed : free).push(whole);
+  for (const [whole, , key, , plain] of String(text || "").matchAll(WORD)) {
+    if (key && known.includes(key)) keyed.push(whole);
+    else if (!keyAlone(plain, known)) free.push(whole);
   }
   return { keyed: keyed.join(" "), free: free.join(" ") };
 }
@@ -135,6 +144,9 @@ const STATUS_WORDS = new Map([
   ["over", "ended"],
 ]);
 
+/** The words a status goes by besides its own */
+export const STATUS_ALSO = Object.freeze([...STATUS_WORDS.keys()]);
+
 /**
  * The status a word of status: asks for, the word itself when it is no
  * other word for one
@@ -183,36 +195,6 @@ export function useFilter(initial, { delay = 0, kept = true } = {}) {
       setText(value);
     },
   };
-}
-
-/**
- * The input of a page's filter, the one / goes to
- * @param {{ filter: Filter, placeholder: string, label: string }} props
- */
-export function FilterInput({ filter, placeholder, label }) {
-  return h(
-    "label",
-    { class: "filter" },
-    h("span", { class: "filter__prompt", "aria-hidden": "true" }, "/"),
-    h("input", {
-      class: "filter__input",
-      type: "search",
-      value: filter.typed,
-      placeholder,
-      "aria-label": label,
-      autocomplete: "off",
-      spellcheck: false,
-      maxLength: 400,
-      "data-filter": "",
-      onInput: (/** @type {InputEvent} */ event) => {
-        filter.typed.value = /** @type {HTMLInputElement} */ (event.currentTarget).value;
-      },
-      onKeyDown: (/** @type {KeyboardEvent} */ event) => {
-        if (event.key === "Enter")
-          filter.set(/** @type {HTMLInputElement} */ (event.currentTarget).value);
-      },
-    }),
-  );
 }
 
 /**

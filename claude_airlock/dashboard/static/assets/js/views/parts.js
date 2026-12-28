@@ -20,12 +20,14 @@ import * as store from "../store.js";
 import { RankedBars } from "../components/chart.js";
 import { EVENT_QUERY, nearQuery } from "../filters.js";
 import { Lines } from "../components/events.js";
-import { parseQuery, statusWord } from "../components/search.js";
+import { oneOf } from "../components/filter.js";
+import { parseQuery, STATUS_ALSO, statusWord } from "../components/search.js";
 import { Box, ErrorState, Facts, Loading, Status, Tag, TRACE_ALONE } from "../components/ui.js";
 import { sectionsOf, TABS } from "./conversation/outline.js";
 
 /** @import { ComponentChildren } from "preact" */
 /** @import { Picking, RankedItem } from "../components/chart.js" */
+/** @import { Syntax } from "../components/filter.js" */
 /** @import { Column, Gravity } from "../components/table.js" */
 /** @import { Tone } from "../components/ui.js" */
 /** @import { Query } from "../api.js" */
@@ -431,7 +433,19 @@ export function useRunReloads(test = () => true) {
 }
 
 // The keys a filter of runs knows
-export const RUN_KEYS = ["status", "net", "project", "reached", "since"];
+/** @type {Syntax} */
+export const RUN_SYNTAX = {
+  status: oneOf(["running", "ended", "cut-short", "unknown"], STATUS_ALSO),
+  net: oneOf(["open", "filtered", "unknown"]),
+  project: { says: "a name" },
+  reached: { says: "a host, as pypi.org" },
+  since: {
+    values: ["1h", "1d", "1w", "today"],
+    says: "30m, 2h, 3d, 1w, today or a day, as 2026-12-01",
+    takes: (word) => sinceOf(word) !== null,
+  },
+};
+export const RUN_KEYS = Object.keys(RUN_SYNTAX);
 
 // The spans since: takes, by their letter, in seconds
 /** @type {Readonly<Record<string, number>>} */

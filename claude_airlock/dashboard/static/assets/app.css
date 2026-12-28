@@ -761,9 +761,72 @@ svg {
   margin-left: auto;
 }
 
+/* The input of a page's filter, and under it what completes the word
+   being typed, over the page */
+.filter-box {
+  position: relative;
+  flex: 1 1 var(--size-search);
+  min-width: 0;
+}
+
+.filter-box--open {
+  z-index: var(--layer-bars);
+}
+
+.filter__list {
+  position: absolute;
+  inset: calc(100% + var(--space-1)) auto auto 0;
+  min-width: min(100%, var(--size-search));
+  max-width: 100%;
+  margin: 0;
+  padding: var(--space-1) 0;
+  background: var(--color-surface-panel);
+  border: var(--size-hairline) solid var(--color-border-control);
+  list-style: none;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+.filter__item {
+  display: flex;
+  gap: var(--space-4);
+  justify-content: space-between;
+  padding: var(--space-0) var(--space-3);
+  cursor: pointer;
+}
+
+.filter__item:hover,
+.filter__item[aria-selected="true"] {
+  background: var(--color-surface-cursor);
+}
+
+.filter__item[aria-selected="true"] {
+  box-shadow: inset var(--size-indicator) 0 var(--color-accent);
+}
+
+.filter__hint {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* What of the query its page does not know, on a line of its own under
+   the bar the filter is in */
+.filter__unknown {
+  flex-basis: 100%;
+  order: 1;
+  font-size: var(--text-sm);
+  color: var(--color-warning);
+}
+
+.filter__unknown:empty {
+  display: none;
+}
+
 .filter {
   display: flex;
-  flex: 1 1 var(--size-search);
   align-items: center;
   min-width: 0;
   height: var(--size-control);
@@ -1171,6 +1234,11 @@ svg {
   width: 50%;
   max-width: 0;
   min-width: var(--size-cell-min);
+}
+
+/* Beside another box, a table that fits whole gives up some of its name */
+.split .table .cell-title {
+  min-width: calc(var(--size-cell-min) * 3 / 4);
 }
 
 /* The prompt of a turn, cut to the width its column is given */
@@ -4495,6 +4563,10 @@ button.ev__link[aria-pressed="true"] {
   .palette__keys {
     display: none;
   }
+
+  .filter__item {
+    padding-block: var(--space-2);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -4971,7 +5043,7 @@ button.ev__link[aria-pressed="true"] {
   min-width: 0;
 }
 
-.review__side > .filter {
+.review__side > .filter-box {
   flex: none;
 }
 

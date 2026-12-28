@@ -11,7 +11,8 @@ import { conversationHref, link } from "../router.js";
 import * as store from "../store.js";
 import { RankedBars } from "../components/chart.js";
 import { listCount, pagedTable } from "../components/paged.js";
-import { FilterInput, holdsAll, parseQuery, useFilter } from "../components/search.js";
+import { FilterInput } from "../components/filter.js";
+import { holdsAll, parseQuery, useFilter } from "../components/search.js";
 import { StartButton, startSession } from "../components/starting.js";
 import { dataTable } from "../components/table.js";
 import {
@@ -37,6 +38,7 @@ import {
   ProjectNav,
   RUN_COLUMNS,
   RUN_KEYS,
+  RUN_SYNTAX,
   runAsker,
   RunRowDetail,
   runRowClass,
@@ -59,6 +61,8 @@ const MOST_BARS = 10;
 // The most of each list the figures of one conversation keep, see
 // MOST_MIXED of mix.py
 const MOST_MIXED = 40;
+// What the filter of a project's page knows: its sessions are its own
+const { project: _others, ...OWN_SYNTAX } = RUN_SYNTAX;
 
 /** @param {{ q: string }} props */
 export function Projects({ q }) {
@@ -395,6 +399,7 @@ export function ProjectPage({ project: slug, q }) {
       { class: "toolbar" },
       h(FilterInput, {
         filter,
+        syntax: OWN_SYNTAX,
         placeholder: "status:running net:open reached:pypi.org words of a title, a branch or an id",
         label: "Filter the sessions and conversations of this project",
       }),

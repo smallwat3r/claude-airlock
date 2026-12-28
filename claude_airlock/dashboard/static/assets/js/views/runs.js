@@ -10,11 +10,13 @@ import * as fmt from "../format.js";
 import { useTitle } from "../hooks.js";
 import { link } from "../router.js";
 import { listCount, pagedTable } from "../components/paged.js";
-import { FilterInput, Presets, useFilter } from "../components/search.js";
+import { FilterInput } from "../components/filter.js";
+import { Presets, useFilter } from "../components/search.js";
 import { PageHeader, Scanner } from "../components/ui.js";
 import {
   RUN_COLUMNS,
   RUN_KEYS,
+  RUN_SYNTAX,
   runAsker,
   RunRowDetail,
   runRowClass,
@@ -77,10 +79,9 @@ export function Runs({ q }) {
       h(Presets, { items: PRESETS, filter, known: RUN_KEYS, label: "Show sessions" }),
       h(FilterInput, {
         filter,
-        placeholder:
-          "status:running net:open project:api reached:pypi.org since:1d -status:ended words",
-        label:
-          "Filter the sessions: status:, net:, project:, reached:, since: for those that ran since a time, a minus for the opposite, and words",
+        syntax: RUN_SYNTAX,
+        placeholder: "status:running reached:pypi.org since:1d -net:open words",
+        label: "Filter the sessions",
       }),
       h(
         "div",

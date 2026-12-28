@@ -18,7 +18,8 @@ import * as store from "../store.js";
 import { FlowChart } from "../components/flow.js";
 import { listCount, pagedTable } from "../components/paged.js";
 import { wrongRow } from "../components/table.js";
-import { FilterInput, parseQuery, Presets, useFilter } from "../components/search.js";
+import { FilterInput, oneOf } from "../components/filter.js";
+import { parseQuery, Presets, useFilter } from "../components/search.js";
 import { Sparkline, TrafficSaid } from "../components/traffic.js";
 import { Facts, Loading, PageHeader, Scanner, Stats, Tag } from "../components/ui.js";
 import { NotFound } from "./locked.js";
@@ -27,6 +28,7 @@ import { ProjectHeader } from "./projects.js";
 
 /** @import { Query } from "../api.js" */
 /** @import { FlowNode, FlowPicking } from "../components/flow.js" */
+/** @import { Syntax } from "../components/filter.js" */
 /** @import { Filter } from "../components/search.js" */
 /** @import { Column } from "../components/table.js" */
 /** @import { Place, PlacesPage, PlacesSessions } from "../types" */
@@ -35,7 +37,16 @@ const TYPING_MS = 220;
 // How many times a query is read again while some captures are still
 // being read
 const PENDING_TRIES = 60;
-const KEYS = ["project", "port", "proto", "is"];
+/** @type {Syntax} */
+const OWN_SYNTAX = {
+  port: { says: "a number" },
+  proto: { says: "tcp, udp, https" },
+  is: oneOf(["failed", "denied", "flagged", "inbound"]),
+};
+// That of the page of every project, the page of one having no other
+/** @type {Syntax} */
+const SYNTAX = { project: { says: "a name" }, ...OWN_SYNTAX };
+const KEYS = Object.keys(SYNTAX);
 
 const PRESETS = [
   { label: "all", query: "" },
@@ -383,9 +394,9 @@ function Places({ slug, q }) {
       h(Presets, { items: PRESETS, filter, known: KEYS, label: "Show places" }),
       h(FilterInput, {
         filter,
-        placeholder: `${slug ? "" : "project:api "}port:443 proto:https is:failed -is:inbound words of the host`,
-        label:
-          "Filter the places: project:, port:, proto:, is:failed, denied, flagged or inbound, a minus for the opposite, and words of the host",
+        syntax: slug ? OWN_SYNTAX : SYNTAX,
+        placeholder: "port:443 is:failed -is:inbound words of the host",
+        label: "Filter the places",
       }),
       h(
         "div",
