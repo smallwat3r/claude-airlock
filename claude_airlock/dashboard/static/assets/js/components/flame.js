@@ -19,18 +19,20 @@
 // does what a click does, Escape lets go of it, then zooms out.
 
 import { h } from "preact";
-import { useMemo, useRef, useState } from "preact/hooks";
+import { useMemo, useRef } from "preact/hooks";
 import { useRunTo } from "../clock.js";
-import { cx, keyStep, stepped } from "../dom.js";
+import { cx } from "../dom.js";
 import { followQuery } from "../filters.js";
 import * as fmt from "../format.js";
 import { useWidth } from "../hooks.js";
 import { link } from "../router.js";
-import { LegendItem, placeIn, Tooltip } from "./chart.js";
+import { LegendItem, Tooltip } from "./chart.js";
 import { outcomeOf } from "./events.js";
+import { Dragged, Folds, NowLine, timedEvents, TipSaid, useTimed, ZoomOut } from "./timed.js";
 import { axisLabels, foldedAxis, LABEL } from "./timeline.js";
 
 /** @import { ProcessesAnswer, TreeCall, TreeProgram } from "../types" */
+/** @import { Said, Timed } from "./timed.js" */
 
 // The sizes of the drawing, in pixels: a row and a box on it, the room
 // right of the plot, the axis and how far its labels rise over its foot,
@@ -55,9 +57,8 @@ export const MOST_ROWS = 24;
 // width at most, and the least a burst between them is drawn as, in
 // seconds
 const FOLDING = Object.freeze({ after: 10, width: 6, share: 0.2, least: 2 });
-// The pointer: how far off a box it still points it, and how far a drag
-// goes before it zooms rather than clicks
-const POINTER = Object.freeze({ near: 3, leastDrag: 6 });
+// How far off a box a pointer still points it
+const NEAR = 3;
 // The width it is drawn at before it is measured
 const FIRST_WIDTH = 900;
 // The room on either side of what a click on boxes drawn as one zooms in
@@ -317,7 +318,7 @@ export function drawnOf(placed, programs, axis) {
 
 /**
  * What a pointer at a place of a row points: what is drawn there, or
- * within POINTER.near of it, the nearest
+ * within NEAR of it, the nearest
  * @param {readonly Drawn[]} drawn
  * @param {number} row
  * @param {number} x
@@ -327,7 +328,7 @@ export function pointedAt(drawn, row, x) {
   let best = null;
   let bestOff = Infinity;
   for (const one of drawn) {
-    if (one.row !== row || one.x0 - POINTER.near > x || one.x1 + POINTER.near < x) continue;
+    if (one.row !== row || one.x0 - NEAR > x || one.x1 + NEAR < x) continue;
     const off = x < one.x0 ? one.x0 - x : x > one.x1 ? x - one.x1 : 0;
     if (off < bestOff) {
       best = one;
@@ -454,14 +455,13 @@ export const ranSaid = (one, live) =>
   fmt.isNumber(one.ran) ? fmt.gap(one.ran) : live ? "runs still" : "its end was not recorded";
 
 /**
- * What the tooltip says of what is pointed: its title, in red where it
- * went wrong, and its rows, a row without a name a line of its own
+ * What the tooltip says of what is pointed
  * @param {Drawn} one
  * @param {ProcessesAnswer} answer
  * @param {number} first
  * @param {number} last
  * @param {boolean} live
- * @returns {{ title: string, wrong: boolean, rows: [string, string][] }}
+ * @returns {Said}
  */
 export function pointedSaid(one, answer, first, last, live) {
   /** @param {number} t */
@@ -508,11 +508,10 @@ export function pointedSaid(one, answer, first, last, live) {
  * The head of the tree: its title, what it holds, its legend, and,
  * zoomed in, a button that zooms out. Of a program whose tree is listed,
  * a link to the call it ran under in the events.
- * @param {{ summary: string, failed: boolean, open: boolean, net: boolean, live: boolean, folded: boolean, zoom: boolean, call: TreeCall | null, follow: string, slug: string, id: string, onZoomOut: () => void }} props
+ * @param {{ summary: string, failed: boolean, open: boolean, net: boolean, live: boolean, folded: boolean, timed: Timed<string>, call: TreeCall | null, follow: string, slug: string, id: string }} props
  */
 function TreeHead(props) {
-  const { summary, failed, open, net, live, folded, zoom, call, follow, slug, id, onZoomOut } =
-    props;
+  const { summary, failed, open, net, live, folded, timed, call, follow, slug, id } = props;
   /** @param {string} which @param {string} label */
   const item = (which, label) => h(LegendItem, { which, label, family: "flame__swatch" });
   const q = follow ? followQuery(follow) : "";
@@ -541,18 +540,7 @@ function TreeHead(props) {
           `its ${call.tool} call`,
         )
       : null,
-    zoom
-      ? h(
-          "button",
-          {
-            type: "button",
-            class: "btn btn--sm",
-            onClick: onZoomOut,
-            title: "Show all of it again (Escape)",
-          },
-          "zoom out",
-        )
-      : null,
+    h(ZoomOut, { timed }),
   );
 }
 
@@ -639,11 +627,10 @@ function shapeOf(one, answer, x, under) {
  */
 export function ProcessTree({ answer, picked, onPick, live, tail, slug, id }) {
   const body = useRef(/** @type {HTMLDivElement | null} */ (null));
-  const svg = useRef(/** @type {SVGSVGElement | null} */ (null));
   const width = useWidth(body) || FIRST_WIDTH;
-  const [zoom, setZoom] = useState(/** @type {[number, number] | null} */ (null));
-  const [chosen, setChosen] = useState(/** @type {string | null} */ (null));
-  const [drag, setDrag] = useState(/** @type {{ x0: number, x1: number } | null} */ (null));
+  /** @type {Timed<string>} */
+  const timed = useTimed();
+  const { zoom, chosen, drag } = timed;
   const perPixel = useRef(1);
   const { programs } = answer;
   const known = useMemo(() => {
@@ -675,6 +662,7 @@ export function ProcessTree({ answer, picked, onPick, live, tail, slug, id }) {
   );
   const drawn = useMemo(() => drawnOf(placed, programs, axis), [placed, programs, axis]);
   const byKey = useMemo(() => new Map(drawn.map((one) => [one.key, one])), [drawn]);
+  const stops = useMemo(() => drawn.map((one) => one.key), [drawn]);
   const pickedPlace = picked === null ? -1 : programs.findIndex((one) => one.i === picked);
   const under = useMemo(
     () => (pickedPlace < 0 ? null : underOf(programs, pickedPlace)),
@@ -702,85 +690,31 @@ export function ProcessTree({ answer, picked, onPick, live, tail, slug, id }) {
   const pickedProgram = pickedPlace < 0 ? null : programs[pickedPlace];
   const pickedCall = pickedProgram?.call ? (answer.calls[pickedProgram.call] ?? null) : null;
 
-  /**
-   * What is drawn at a place of the drawing, none off the rows
-   * @param {{ x: number, y: number }} place
-   */
-  const pointedOf = ({ x, y }) =>
-    y >= 0 && y < rowsHeight ? pointedAt(drawn, Math.floor(y / SIZE.row), x) : null;
-
-  /**
-   * Do what a click on what is drawn does: list a program and what it
-   * started, or zoom in on programs drawn as one
-   * @param {Drawn} one
-   */
-  const activate = (one) => {
-    if (one.kind === "many") {
-      const room = Math.max(1, one.to - one.from) * ZOOM_ROOM;
-      setZoom([one.from - room, one.to + room]);
-      setChosen(null);
-      return;
-    }
-    const program = programs[one.p];
-    if (program) onPick(program.i);
-  };
-
-  /** @param {PointerEvent} event */
-  const onPointerDown = (event) => {
-    if (event.button !== 0) return;
-    const { x } = placeIn(svg.current, event, width);
-    /** @type {Element} */ (event.currentTarget).setPointerCapture(event.pointerId);
-    setDrag({ x0: x, x1: x });
-  };
-  /** @param {PointerEvent} event */
-  const onPointerMove = (event) => {
-    const place = placeIn(svg.current, event, width);
-    if (drag) {
-      setDrag({ ...drag, x1: Math.max(0, Math.min(plotWidth, place.x)) });
-      return;
-    }
-    setChosen(pointedOf(place)?.key ?? null);
-  };
-  /** @param {PointerEvent} event */
-  const onPointerUp = (event) => {
-    if (!drag) return;
-    const place = placeIn(svg.current, event, width);
-    setDrag(null);
-    if (Math.abs(place.x - drag.x0) >= POINTER.leastDrag) {
-      const from = axis.t(Math.min(place.x, drag.x0));
-      const to = axis.t(Math.max(place.x, drag.x0));
-      if (to > from) {
-        setZoom([from, to]);
-        setChosen(null);
+  const { pointer, keys } = timedEvents(timed, {
+    axis,
+    width,
+    left: 0,
+    plotWidth,
+    stops,
+    // None off the rows
+    keyAt: ({ x, y }) =>
+      (y >= 0 && y < rowsHeight ? pointedAt(drawn, Math.floor(y / SIZE.row), x) : null)?.key ??
+      null,
+    // List a program and what it started, or zoom in on programs drawn as
+    // one
+    activate: (key) => {
+      const one = byKey.get(key);
+      if (!one) return false;
+      if (one.kind === "many") {
+        const room = Math.max(1, one.to - one.from) * ZOOM_ROOM;
+        timed.zoomIn([one.from - room, one.to + room]);
+        return true;
       }
-      return;
-    }
-    const one = pointedOf(place);
-    if (one) activate(one);
-  };
-
-  /** @param {KeyboardEvent} event */
-  const onKeyDown = (event) => {
-    if (event.key === "Escape") {
-      if (chosen !== null) setChosen(null);
-      else if (zoom) setZoom(null);
-      else return;
-      event.preventDefault();
-      return;
-    }
-    if (event.key === "Enter") {
-      if (shown) {
-        activate(shown);
-        event.preventDefault();
-      }
-      return;
-    }
-    const step = keyStep(event.key);
-    if (step === null || !drawn.length) return;
-    event.preventDefault();
-    const at = drawn.findIndex((one) => one.key === chosen);
-    setChosen(drawn[stepped(drawn.length, at, step)]?.key ?? null);
-  };
+      const program = programs[one.p];
+      if (program) onPick(program.i);
+      return true;
+    },
+  });
 
   const tip = shown ? pointedSaid(shown, answer, first, last, live) : null;
   const cut = treeCutSaid(answer, layout.left);
@@ -796,44 +730,32 @@ export function ProcessTree({ answer, picked, onPick, live, tail, slug, id }) {
       net: programs.some((one) => one.opens > 0),
       live,
       folded: axis.folds.length > 0,
-      zoom: zoom !== null,
+      timed,
       call: pickedCall,
       follow: pickedProgram?.call ?? "",
       slug,
       id,
-      onZoomOut: () => setZoom(null),
     }),
     h(
       "div",
       {
-        class: "flame__body",
+        class: "timed__body",
         ref: body,
         tabIndex: 0,
         role: "group",
         "aria-label": `process tree, ${summary}. Drag across it to zoom in. The arrow keys go from one program to the next, Enter lists a program and what it started below`,
-        onKeyDown,
-        onBlur: () => setChosen(null),
+        ...keys,
       },
       h(
         "svg",
         {
-          ref: svg,
-          class: cx("flame__svg", drag && "flame__svg--dragging"),
+          class: cx("timed__svg", drag && "timed__svg--dragging"),
           viewBox: `0 0 ${width} ${height}`,
           width,
           height,
           "aria-hidden": "true",
         },
-        axis.folds.map((fold) =>
-          h("rect", {
-            key: `fold-${fold.x}`,
-            class: "flame__fold",
-            x: fold.x,
-            y: 0,
-            width: fold.width,
-            height: rowsHeight,
-          }),
-        ),
+        h(Folds, { axis, height: rowsHeight }),
         ticks.map(({ t, said, start }) =>
           h(
             "g",
@@ -857,15 +779,7 @@ export function ProcessTree({ answer, picked, onPick, live, tail, slug, id }) {
             ),
           ),
         ),
-        until !== null && end <= axis.to
-          ? h("line", {
-              class: "flame__now",
-              x1: axis.x(end),
-              x2: axis.x(end),
-              y1: 0,
-              y2: rowsHeight,
-            })
-          : null,
+        h(NowLine, { axis, at: until === null ? null : end, height: rowsHeight }),
         shapes,
         pickedDrawn
           ? h("rect", {
@@ -878,34 +792,21 @@ export function ProcessTree({ answer, picked, onPick, live, tail, slug, id }) {
           : null,
         shown
           ? h("rect", {
-              class: "flame__pointed",
+              class: "timed__pointed",
               x: shown.x0 - 2,
               y: shown.row * SIZE.row - 2,
               width: shown.x1 - shown.x0 + 4,
               height: SIZE.box + 4,
             })
           : null,
-        drag
-          ? h("rect", {
-              class: "flame__drag",
-              x: Math.min(drag.x0, drag.x1),
-              y: 0,
-              width: Math.abs(drag.x1 - drag.x0),
-              height: rowsHeight,
-            })
-          : null,
+        h(Dragged, { drag, height: rowsHeight }),
         h("rect", {
-          class: cx("chart__hit", shown && "flame__hit--link"),
+          class: cx("chart__hit", shown && "timed__hit--link"),
           x: 0,
           y: 0,
           width: plotWidth,
           height,
-          onPointerDown,
-          onPointerMove,
-          onPointerUp,
-          onPointerCancel: () => setDrag(null),
-          onPointerLeave: () => drag || setChosen(null),
-          onDblClick: () => setZoom(null),
+          ...pointer,
         }),
       ),
       h(
@@ -914,21 +815,9 @@ export function ProcessTree({ answer, picked, onPick, live, tail, slug, id }) {
           x: shown ? (Math.max(0, shown.x0) + Math.min(plotWidth, shown.x1)) / 2 : null,
           width,
           top: shown ? (shown.row + 1) * SIZE.row + 2 : undefined,
-          className: "flame__tip",
+          className: "timed__tip flame__tip",
         },
-        tip
-          ? [
-              h("div", { class: cx("tooltip__title", tip.wrong && "text-critical") }, tip.title),
-              tip.rows.map(([name, value], place) =>
-                h(
-                  "div",
-                  { key: place, class: cx("flame__tip-row", !name && "flame__tip-row--line") },
-                  name ? h("span", { class: "tooltip__name" }, name) : null,
-                  h("span", { class: "tooltip__value" }, value),
-                ),
-              ),
-            ]
-          : null,
+        tip ? h(TipSaid, { said: tip }) : null,
       ),
     ),
     cut ? h("p", { class: "unlisted" }, cut) : null,

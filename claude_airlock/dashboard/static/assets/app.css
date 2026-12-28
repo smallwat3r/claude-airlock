@@ -73,7 +73,7 @@ td.num,
 .ev__who,
 .facts__value,
 .flame__name,
-.flame__tip-row--line,
+.flame__tip .timed__tip-row--line,
 .filter__input,
 .filter__prompt,
 .flow__node--host .flow__label,
@@ -3399,6 +3399,79 @@ button.ev__link[aria-pressed="true"] {
   pointer-events: all;
 }
 
+/* What the drawings over time share: the timeline, the process tree and
+   the health board */
+.timed__body {
+  position: relative;
+}
+
+.timed__body:focus-visible {
+  outline-offset: calc(-1 * var(--size-ring));
+}
+
+.timed__svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+  touch-action: pan-y;
+}
+
+.timed__svg--dragging {
+  cursor: col-resize;
+}
+
+.timed__fold {
+  fill: var(--color-fold);
+}
+
+.timed__fold-label {
+  fill: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+}
+
+/* The end of a drawing of a session that runs: now, which it runs on to
+   with the clock */
+.timed__now {
+  stroke: var(--color-good);
+  stroke-width: var(--size-hairline);
+}
+
+.timed__pointed {
+  fill: none;
+  stroke: var(--color-text-primary);
+  stroke-width: var(--size-hairline);
+}
+
+.timed__drag {
+  fill: var(--color-series-wash);
+  stroke: var(--color-series-1);
+  stroke-width: var(--size-hairline);
+}
+
+.timed__hit--link {
+  cursor: pointer;
+}
+
+.timed__tip {
+  max-width: var(--size-tooltip);
+}
+
+.timed__tip-row {
+  display: flex;
+  gap: var(--space-2);
+  justify-content: space-between;
+}
+
+.timed__tip-row--line {
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.timed__tip-row--line .tooltip__value {
+  text-align: left;
+}
+
 .chart__empty {
   display: flex;
   align-items: center;
@@ -3536,10 +3609,6 @@ button.ev__link[aria-pressed="true"] {
   font-size: var(--text-xs);
 }
 
-.health__fold {
-  fill: var(--color-grid);
-}
-
 .health__line {
   fill: none;
   stroke-width: var(--size-stroke);
@@ -3587,15 +3656,8 @@ button.ev__link[aria-pressed="true"] {
   fill: var(--color-critical);
 }
 
-.health__now {
-  stroke: var(--color-good);
-  stroke-width: var(--size-hairline);
-}
-
-.health__drag {
-  fill: var(--color-series-wash);
-  stroke: var(--color-series-1);
-  stroke-width: var(--size-hairline);
+.health__plots .timed__fold {
+  fill: var(--color-grid);
 }
 
 .health-swatch {
@@ -3706,26 +3768,6 @@ button.ev__link[aria-pressed="true"] {
   font-size: var(--text-xs);
 }
 
-.timeline__body {
-  position: relative;
-}
-
-.timeline__body:focus-visible {
-  outline-offset: calc(-1 * var(--size-ring));
-}
-
-.timeline__svg {
-  display: block;
-  width: 100%;
-  height: auto;
-  user-select: none;
-  touch-action: pan-y;
-}
-
-.timeline__svg--dragging {
-  cursor: col-resize;
-}
-
 .timeline__band {
   fill: transparent;
 }
@@ -3736,15 +3778,6 @@ button.ev__link[aria-pressed="true"] {
 
 .timeline__name {
   fill: var(--color-text-secondary);
-  font-size: var(--text-xs);
-}
-
-.timeline__fold {
-  fill: var(--color-fold);
-}
-
-.timeline__fold-label {
-  fill: var(--color-text-tertiary);
   font-size: var(--text-xs);
 }
 
@@ -3866,13 +3899,6 @@ button.ev__link[aria-pressed="true"] {
   stroke-dasharray: 3 2;
 }
 
-/* The end of the timeline of a session that runs: now, which it runs on
-   to with the clock */
-.timeline__now {
-  stroke: var(--color-good);
-  stroke-width: var(--size-hairline);
-}
-
 .timeline__glyph--compact {
   fill: var(--color-warning);
 }
@@ -3883,22 +3909,6 @@ button.ev__link[aria-pressed="true"] {
 
 .timeline__glyph--stopped {
   fill: var(--color-critical);
-}
-
-.timeline__pointed {
-  fill: none;
-  stroke: var(--color-text-primary);
-  stroke-width: var(--size-hairline);
-}
-
-.timeline__drag {
-  fill: var(--color-series-wash);
-  stroke: var(--color-series-1);
-  stroke-width: var(--size-hairline);
-}
-
-.timeline__hit--link {
-  cursor: pointer;
 }
 
 .timeline__swatch {
@@ -3938,25 +3948,6 @@ button.ev__link[aria-pressed="true"] {
 .timeline__swatch--fold {
   height: var(--size-swatch);
   background: var(--color-fold);
-}
-
-.timeline__tip {
-  max-width: var(--size-tooltip);
-}
-
-.timeline__tip-row {
-  display: flex;
-  gap: var(--space-2);
-  justify-content: space-between;
-}
-
-.timeline__tip-row--line {
-  color: var(--color-text-secondary);
-  overflow-wrap: anywhere;
-}
-
-.timeline__tip-row--line .tooltip__value {
-  text-align: left;
 }
 
 /* The time each tool took, its share of the longest's as a bar, where
@@ -4920,26 +4911,6 @@ button.ev__link[aria-pressed="true"] {
   font-size: var(--text-xs);
 }
 
-.flame__body {
-  position: relative;
-}
-
-.flame__body:focus-visible {
-  outline-offset: calc(-1 * var(--size-ring));
-}
-
-.flame__svg {
-  display: block;
-  width: 100%;
-  height: auto;
-  user-select: none;
-  touch-action: pan-y;
-}
-
-.flame__svg--dragging {
-  cursor: col-resize;
-}
-
 .flame__box {
   fill: var(--color-kind-proc-wash);
   stroke: var(--color-kind-proc);
@@ -4982,35 +4953,10 @@ button.ev__link[aria-pressed="true"] {
   stroke: var(--color-critical);
 }
 
-.flame__fold {
-  fill: var(--color-fold);
-}
-
-.flame__now {
-  stroke: var(--color-good);
-  stroke-width: var(--size-hairline);
-}
-
 .flame__picked {
   fill: none;
   stroke: var(--color-accent);
   stroke-width: var(--size-stroke);
-}
-
-.flame__pointed {
-  fill: none;
-  stroke: var(--color-text-primary);
-  stroke-width: var(--size-hairline);
-}
-
-.flame__drag {
-  fill: var(--color-series-wash);
-  stroke: var(--color-series-1);
-  stroke-width: var(--size-hairline);
-}
-
-.flame__hit--link {
-  cursor: pointer;
 }
 
 .flame__swatch {
@@ -5039,25 +4985,6 @@ button.ev__link[aria-pressed="true"] {
 .flame__swatch--fold {
   background: var(--color-fold);
   border: 0;
-}
-
-.flame__tip {
-  max-width: var(--size-tooltip);
-}
-
-.flame__tip-row {
-  display: flex;
-  gap: var(--space-2);
-  justify-content: space-between;
-}
-
-.flame__tip-row--line {
-  color: var(--color-text-secondary);
-  overflow-wrap: anywhere;
-}
-
-.flame__tip-row--line .tooltip__value {
-  text-align: left;
 }
 
 /* What a conversation changed: over it what is shown, then the files as a

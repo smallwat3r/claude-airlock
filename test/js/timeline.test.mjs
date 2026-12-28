@@ -338,7 +338,7 @@ test("the tooltip says a call's tool, its subagent, when it started, how long it
     true,
   );
   assert.equal(said.title, "Read of a2, failed");
-  assert.equal(said.tone, "critical");
+  assert.equal(said.wrong, true);
   assert.deepEqual(
     said.rows.map(([name]) => name),
     ["started", "took", ""],

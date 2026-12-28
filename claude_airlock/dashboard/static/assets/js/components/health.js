@@ -12,16 +12,18 @@
 import { h } from "preact";
 import { useId, useMemo, useRef, useState } from "preact/hooks";
 import { useRunTo } from "../clock.js";
-import { cx, keyStep, stepped } from "../dom.js";
+import { cx } from "../dom.js";
 import * as fmt from "../format.js";
 import { useWidth } from "../hooks.js";
-import { LegendItem, niceTicks, placeIn, Tooltip } from "./chart.js";
+import { LegendItem, niceTicks, Tooltip } from "./chart.js";
 import { childrenOf, drawnTo, topOf } from "./flame.js";
+import { Dragged, Folds, NowLine, timedEvents, useTimed, ZoomOut } from "./timed.js";
 import { axisLabels, foldedAxis } from "./timeline.js";
 import { Meter } from "./ui.js";
 
 /** @import { ComponentChildren } from "preact" */
 /** @import { HealthPoint, ProcessesAnswer, TreeProgram } from "../types" */
+/** @import { Timed } from "./timed.js" */
 /** @import { Axis } from "./timeline.js" */
 
 // The height of a row and of the axis of time under them, the room of
@@ -52,8 +54,6 @@ const FILL = Object.freeze({ foot: 0.1, top: 0.42 });
 const PEAK_ROOM = 48;
 // How far apart samples come, in seconds
 const SAMPLE_EVERY = 30;
-// How far a drag goes before it zooms rather than points
-const LEAST_DRAG = 6;
 // The latest samples the table lists, and the programs that ran at a
 // time the tooltip names
 const TABLE_ROWS = 200;
@@ -449,16 +449,7 @@ function RowPlot({ row, axis, width, at, id, until, live, children }) {
       h(Levels, { id: `${id}-line`, stops, foot, top: SIZE.top, wash: false }),
       h(Levels, { id: `${id}-wash`, stops, foot, top: SIZE.top, wash: true }),
     ),
-    axis.folds.map((fold) =>
-      h("rect", {
-        key: `fold-${fold.x}`,
-        class: "health__fold",
-        x: fold.x,
-        y: SIZE.top - 4,
-        width: fold.width,
-        height: foot - SIZE.top + 4,
-      }),
-    ),
+    h(Folds, { axis, top: SIZE.top - 4, height: foot - SIZE.top + 4 }),
     ticks.map((tick) =>
       h(
         "g",
@@ -528,15 +519,7 @@ function RowPlot({ row, axis, width, at, id, until, live, children }) {
           r: 3,
         })
       : null,
-    until !== null && until <= axis.to
-      ? h("line", {
-          class: "health__now",
-          x1: axis.x(until),
-          x2: axis.x(until),
-          y1: SIZE.top - 4,
-          y2: foot,
-        })
-      : null,
+    h(NowLine, { axis, at: until, top: SIZE.top - 4, height: foot - SIZE.top + 4 }),
     at !== null && at >= axis.from && at <= axis.to
       ? h(
           "g",
@@ -741,9 +724,10 @@ export function HealthBoard({
   const plots = useRef(/** @type {HTMLDivElement | null} */ (null));
   const width = useWidth(plots) || FIRST_WIDTH;
   const [asTable, setAsTable] = useState(false);
-  const [zoom, setZoom] = useState(/** @type {[number, number] | null} */ (null));
-  const [pointed, setPointed] = useState(/** @type {number | null} */ (null));
-  const [drag, setDrag] = useState(/** @type {{ x0: number, x1: number } | null} */ (null));
+  // Pointed at by the time of a sample
+  /** @type {Timed<number>} */
+  const timed = useTimed();
+  const { zoom, chosen, drag } = timed;
   const perPixel = useRef(1);
 
   const points = useMemo(
@@ -767,6 +751,7 @@ export function HealthBoard({
     [spans, zoom, plotWidth],
   );
   perPixel.current = axis.scale > 0 ? 1 / axis.scale : 1;
+  const stops = useMemo(() => times.filter((t) => t >= axis.from && t <= axis.to), [times, axis]);
   const first = times[0] ?? axis.from;
   const last = Math.max(times.at(-1) ?? first, until ?? -Infinity);
   const labels = useMemo(
@@ -783,7 +768,7 @@ export function HealthBoard({
     );
   }
 
-  const index = pointed === null ? -1 : times.indexOf(pointed);
+  const index = chosen === null ? -1 : times.indexOf(chosen);
   const point = index < 0 ? null : (points[index] ?? null);
   const end = processes ? Math.max(processes.end ?? last, until ?? -Infinity) : last;
   // The span of the pointed sample: since the one before, or as long as
@@ -792,60 +777,22 @@ export function HealthBoard({
   const span = point ? Math.min(FOLDING.after, point.t - (before ?? point.t - SAMPLE_EVERY)) : 0;
   const running = point && tree ? runningIn(tree, point.t - span, point.t, end) : null;
 
-  /**
-   * The time of the sample nearest a place of a row, within the zoom
-   * @param {PointerEvent} event
-   */
-  const nearest = (event) => {
-    const svg = /** @type {Element} */ (event.currentTarget).closest("svg");
-    const { x } = placeIn(/** @type {SVGSVGElement | null} */ (svg), event, width);
-    let best = null;
-    for (const t of times) {
-      if (t < axis.from || t > axis.to) continue;
-      if (best === null || Math.abs(axis.x(t) - x) < Math.abs(axis.x(best) - x)) best = t;
-    }
-    return { x, t: best };
-  };
-  /** @param {PointerEvent} event */
-  const onPointerDown = (event) => {
-    if (event.button !== 0) return;
-    /** @type {Element} */ (event.currentTarget).setPointerCapture(event.pointerId);
-    const { x } = nearest(event);
-    setDrag({ x0: x, x1: x });
-  };
-  /** @param {PointerEvent} event */
-  const onPointerMove = (event) => {
-    const found = nearest(event);
-    if (drag)
-      setDrag({ ...drag, x1: Math.max(SIZE.left, Math.min(SIZE.left + plotWidth, found.x)) });
-    setPointed(found.t);
-  };
-  /** @param {PointerEvent} event */
-  const onPointerUp = (event) => {
-    if (!drag) return;
-    const { x } = nearest(event);
-    setDrag(null);
-    if (Math.abs(x - drag.x0) < LEAST_DRAG) return;
-    const from = axis.t(Math.min(x, drag.x0));
-    const to = axis.t(Math.max(x, drag.x0));
-    if (to > from) setZoom([from, to]);
-  };
-  /** @param {KeyboardEvent} event */
-  const onKeyDown = (event) => {
-    if (event.key === "Escape") {
-      if (pointed !== null) setPointed(null);
-      else if (zoom) setZoom(null);
-      else return;
-      event.preventDefault();
-      return;
-    }
-    const step = keyStep(event.key);
-    if (step === null) return;
-    event.preventDefault();
-    const shown = times.filter((t) => t >= axis.from && t <= axis.to);
-    const at = pointed === null ? -1 : shown.indexOf(pointed);
-    setPointed(shown[stepped(shown.length, at, step)] ?? null);
-  };
+  const { pointer, keys } = timedEvents(timed, {
+    axis,
+    width,
+    left: SIZE.left,
+    plotWidth,
+    stops,
+    // The sample nearest, whichever row it is over
+    keyAt: ({ x }) => {
+      let best = null;
+      for (const t of stops) {
+        if (best === null || Math.abs(axis.x(t) - x) < Math.abs(axis.x(best) - x)) best = t;
+      }
+      return best;
+    },
+    reads: true,
+  });
 
   const levels = new Set(
     rows.flatMap((row) => (row.peak ? [levelOf(row.peak[1], row.limit)] : [])),
@@ -878,18 +825,7 @@ export function HealthBoard({
           ? h(LegendItem, { which: "fold", label: "no samples, folded", family: "health-swatch" })
           : null,
       ),
-      zoom
-        ? h(
-            "button",
-            {
-              type: "button",
-              class: "btn btn--sm",
-              onClick: () => setZoom(null),
-              title: "Show all of it again (Escape)",
-            },
-            "zoom out",
-          )
-        : null,
+      h(ZoomOut, { timed }),
       h(
         "button",
         {
@@ -923,8 +859,7 @@ export function HealthBoard({
               tabIndex: 0,
               role: "group",
               "aria-label": `health, ${rows.map((row) => `${row.measure.name} at most ${row.peak ? row.measure.format(row.peak[1]) : fmt.NONE}`).join(", ")}. The arrow keys read each sample, a drag across zooms in, Escape zooms out`,
-              onKeyDown,
-              onBlur: () => setPointed(null),
+              ...keys,
             },
             rows.map((row, place) =>
               h(
@@ -941,27 +876,14 @@ export function HealthBoard({
                     until,
                     live: runsOn,
                   },
-                  drag
-                    ? h("rect", {
-                        class: "health__drag",
-                        x: Math.min(drag.x0, drag.x1),
-                        y: 0,
-                        width: Math.abs(drag.x1 - drag.x0),
-                        height: SIZE.row,
-                      })
-                    : null,
+                  h(Dragged, { drag, height: SIZE.row }),
                   h("rect", {
                     class: "chart__hit",
                     x: SIZE.left,
                     y: 0,
                     width: plotWidth,
                     height: SIZE.row,
-                    onPointerDown,
-                    onPointerMove,
-                    onPointerUp,
-                    onPointerCancel: () => setDrag(null),
-                    onPointerLeave: () => drag || setPointed(null),
-                    onDblClick: () => setZoom(null),
+                    ...pointer,
                   }),
                 ),
               ),
@@ -980,7 +902,7 @@ export function HealthBoard({
                   "text",
                   {
                     key: `fold-${fold.x}`,
-                    class: "timeline__fold-label",
+                    class: "timed__fold-label",
                     x: fold.x + fold.width / 2,
                     y: SIZE.axis - SIZE.rise,
                     "text-anchor": "middle",

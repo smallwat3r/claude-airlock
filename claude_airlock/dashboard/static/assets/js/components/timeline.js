@@ -18,16 +18,18 @@
 // zooms out.
 
 import { h } from "preact";
-import { useMemo, useRef, useState } from "preact/hooks";
+import { useMemo, useRef } from "preact/hooks";
 import { useRunTo } from "../clock.js";
-import { cx, keyStep, stepped } from "../dom.js";
+import { cx } from "../dom.js";
 import * as fmt from "../format.js";
 import { useWidth } from "../hooks.js";
 import { go, link } from "../router.js";
-import { areaPath, LegendItem, linePath, placeIn, Tooltip } from "./chart.js";
+import { areaPath, LegendItem, linePath, Tooltip } from "./chart.js";
 import { followQuery, turnQuery, turnRanges } from "../filters.js";
+import { Dragged, Folds, NowLine, timedEvents, TipSaid, useTimed, ZoomOut } from "./timed.js";
 
 /** @import { HealthPoint, TimelineAnswer, TimelineCall, TimelineConnection, TimelineMark, TimelineModel, TimelineTurn, TraceAgent } from "../types" */
+/** @import { Said, Timed } from "./timed.js" */
 
 // The folding of the pauses: one longer than after seconds is folded to
 // width pixels, all of them taking share of the drawing's width at most
@@ -56,10 +58,9 @@ const SIZE = Object.freeze({
   axis: 20,
   labelRise: 6,
 });
-// The pointer: the least a bar is drawn as, how far off it a pointer
-// still points it, and how far a drag goes before it zooms rather than
-// clicks
-const POINTER = Object.freeze({ leastBar: 2, near: 4, leastDrag: 6 });
+// The pointer: the least a bar is drawn as, and how far off it a pointer
+// still points it
+const POINTER = Object.freeze({ leastBar: 2, near: 4 });
 // How far either side of its moment what is drawn at one reaches, for a
 // pointer, by its kind
 const REACH = Object.freeze({ mark: 3, step: 1, net: 2, health: 1 });
@@ -531,13 +532,13 @@ export function pointedHref(pointed, turns, slug, id) {
 }
 
 /**
- * What the tooltip says of something pointed: its title and its lines.
+ * What the tooltip says of something pointed.
  * live: whether its session runs, and a call with no result with it
  * @param {Pointed} pointed
  * @param {number} first
  * @param {number} last
  * @param {boolean} live
- * @returns {{ title: string, rows: [string, string][], tone?: "critical" }}
+ * @returns {Said}
  */
 export function pointedSaid(pointed, first, last, live) {
   const at = (/** @type {number} */ t) => fmt.timeAmong(t, first, last);
@@ -554,14 +555,14 @@ export function pointedSaid(pointed, first, last, live) {
           ],
           ...(call.line ? [/** @type {[string, string]} */ (["", call.line])] : []),
         ],
-        ...(call.failed ? { tone: /** @type {const} */ ("critical") } : {}),
+        wrong: call.failed,
       };
     }
     case "net":
       return {
         title: pointed.of.host || "connection",
         rows: [[pointed.of.failed ? "refused" : "opened", at(pointed.of.t)]],
-        ...(pointed.of.failed ? { tone: /** @type {const} */ ("critical") } : {}),
+        wrong: pointed.of.failed,
       };
     case "turn":
       return {
@@ -825,14 +826,14 @@ export const turnsSaid = (turns) =>
 
 /**
  * The head of a timeline, whose title is that of its section: what it
- * holds, its legend, and, zoomed in, a link to the events of the turns it shows and a button
- * that zooms out
- * @param {{ answer: TimelineAnswer, summary: string, folded: boolean, zoom: readonly [number, number] | null, live: boolean, slug: string, id: string, onZoomOut: () => void }} props
+ * holds, its legend, and, zoomed in, a link to the events of the turns it
+ * shows and a button that zooms out
+ * @param {{ answer: TimelineAnswer, summary: string, folded: boolean, timed: Timed<string>, live: boolean, slug: string, id: string }} props
  */
-function TimelineHead({ answer, summary, folded, zoom, live, slug, id, onZoomOut }) {
+function TimelineHead({ answer, summary, folded, timed, live, slug, id }) {
   const failed = answer.calls.some((call) => call.failed) || answer.net.some((one) => one.failed);
   const running = answer.calls.some((call) => call.running);
-  const zoomed = zoom ? turnsIn(answer.turns, zoom) : [];
+  const zoomed = timed.zoom ? turnsIn(answer.turns, timed.zoom) : [];
   const query = zoomed.length ? turnQuery(...zoomed) : "";
   /** @param {string} which @param {string} label */
   const item = (which, label) => h(LegendItem, { which, label, family: "timeline__swatch" });
@@ -862,18 +863,7 @@ function TimelineHead({ answer, summary, folded, zoom, live, slug, id, onZoomOut
           turnsSaid(zoomed),
         )
       : null,
-    zoom
-      ? h(
-          "button",
-          {
-            type: "button",
-            class: "btn btn--sm",
-            onClick: onZoomOut,
-            title: "Show all of it again (Escape)",
-          },
-          "zoom out",
-        )
-      : null,
+    h(ZoomOut, { timed }),
   );
 }
 
@@ -914,22 +904,13 @@ const LaneBands = ({ lanes, tops, width, letters }) =>
  * @param {{ axis: Axis, labels: ReturnType<typeof axisLabels>, marks: readonly TimelineMark[], height: number }} props
  */
 const AxisMarks = ({ axis, labels, marks, height }) => [
-  axis.folds.map((fold) =>
-    h("rect", {
-      key: `fold-${fold.x}`,
-      class: "timeline__fold",
-      x: fold.x,
-      y: 0,
-      width: fold.width,
-      height,
-    }),
-  ),
+  h(Folds, { axis, height }),
   labels.folds.map(({ fold, said }) =>
     h(
       "text",
       {
         key: `fold-said-${fold.x}`,
-        class: "timeline__fold-label",
+        class: "timed__fold-label",
         x: fold.x + fold.width / 2,
         y: height + SIZE.axis - SIZE.labelRise,
         "text-anchor": "middle",
@@ -1032,12 +1013,10 @@ function HealthAreas({ lanes, tops, health, axis }) {
  */
 export function Timeline({ answer: made, agents, health, written, live, tail, slug, id }) {
   const body = useRef(/** @type {HTMLDivElement | null} */ (null));
-  const svg = useRef(/** @type {SVGSVGElement | null} */ (null));
   const width = useWidth(body) || FIRST_WIDTH;
-  const [zoom, setZoom] = useState(/** @type {[number, number] | null} */ (null));
-  // What the tooltip says, by its key: pointed at, or stepped to by keys
-  const [chosen, setChosen] = useState(/** @type {string | null} */ (null));
-  const [drag, setDrag] = useState(/** @type {{ x0: number, x1: number } | null} */ (null));
+  /** @type {Timed<string>} */
+  const timed = useTimed();
+  const { zoom, chosen, drag } = timed;
   // How many seconds a pixel is, as the axis last drawn had it
   const perPixel = useRef(1);
   const until = useRunTo(tail && !zoom, perPixel);
@@ -1061,11 +1040,12 @@ export function Timeline({ answer: made, agents, health, written, live, tail, sl
     [answer, lanes, laneOf, health, axis],
   );
   const byKey = useMemo(() => new Map(drawn.map((one) => [one.key, one])), [drawn]);
-  // What the keys go through: what a click leads somewhere from, in time
-  // order
-  const steppable = useMemo(
+  // What the keys go through: what a click leads somewhere from
+  const stops = useMemo(
     () =>
-      drawn.filter((one) => one.kind !== "step" && one.kind !== "health" && one.kind !== "model"),
+      drawn
+        .filter((one) => one.kind !== "step" && one.kind !== "health" && one.kind !== "model")
+        .map((one) => one.key),
     [drawn],
   );
   // What is drawn the same as the pointer moves, made again only when
@@ -1090,89 +1070,35 @@ export function Timeline({ answer: made, agents, health, written, live, tail, sl
   const shown = chosen === null ? null : (byKey.get(chosen) ?? null);
   const summary = timelineSaid(answer, first, last);
 
-  /**
-   * What is drawn at a place of the drawing, none off the lanes
-   * @param {{ x: number, y: number }} place
-   */
-  const pointedOf = ({ x, y }) =>
-    y < lanesHeight
-      ? pointedAt(
-          drawn,
-          tops.findLastIndex((top) => y >= top),
-          x,
-        )
-      : null;
-
-  /**
-   * Do what a click on something drawn does: zoom in on a turn, or show
-   * its events. Whether it did either.
-   * @param {Pointed} one
-   */
-  const activate = (one) => {
-    if (one.kind === "turn") {
-      setZoom(turnZoom(one.of));
-      setChosen(null);
-      return true;
-    }
-    const href = pointedHref(one, answer.turns, slug, id);
-    if (href) go(href);
-    return Boolean(href);
-  };
-
-  /** @param {PointerEvent} event */
-  const onPointerDown = (event) => {
-    if (event.button !== 0) return;
-    const { x } = placeIn(svg.current, event, width);
-    /** @type {Element} */ (event.currentTarget).setPointerCapture(event.pointerId);
-    setDrag({ x0: x, x1: x });
-  };
-  /** @param {PointerEvent} event */
-  const onPointerMove = (event) => {
-    const place = placeIn(svg.current, event, width);
-    if (drag) {
-      setDrag({ ...drag, x1: Math.max(names, Math.min(names + plotWidth, place.x)) });
-      return;
-    }
-    setChosen(pointedOf(place)?.key ?? null);
-  };
-  // A click is read where it ends, a touch having pointed nothing before
-  /** @param {PointerEvent} event */
-  const onPointerUp = (event) => {
-    if (!drag) return;
-    const place = placeIn(svg.current, event, width);
-    setDrag(null);
-    if (Math.abs(place.x - drag.x0) >= POINTER.leastDrag) {
-      const from = axis.t(Math.min(place.x, drag.x0));
-      const to = axis.t(Math.max(place.x, drag.x0));
-      if (to > from) {
-        setZoom([from, to]);
-        setChosen(null);
+  const { pointer, keys } = timedEvents(timed, {
+    axis,
+    width,
+    left: names,
+    plotWidth,
+    stops,
+    // None off the lanes
+    keyAt: ({ x, y }) =>
+      (y < lanesHeight
+        ? pointedAt(
+            drawn,
+            tops.findLastIndex((top) => y >= top),
+            x,
+          )
+        : null
+      )?.key ?? null,
+    // Zoom in on a turn, or show the events of the others
+    activate: (key) => {
+      const one = byKey.get(key);
+      if (!one) return false;
+      if (one.kind === "turn") {
+        timed.zoomIn(turnZoom(one.of));
+        return true;
       }
-      return;
-    }
-    const one = pointedOf(place);
-    if (one) activate(one);
-  };
-
-  /** @param {KeyboardEvent} event */
-  const onKeyDown = (event) => {
-    if (event.key === "Escape") {
-      if (chosen !== null) setChosen(null);
-      else if (zoom) setZoom(null);
-      else return;
-      event.preventDefault();
-      return;
-    }
-    if (event.key === "Enter") {
-      if (shown && activate(shown)) event.preventDefault();
-      return;
-    }
-    const step = keyStep(event.key);
-    if (step === null || !steppable.length) return;
-    event.preventDefault();
-    const at = steppable.findIndex((one) => one.key === chosen);
-    setChosen(steppable[stepped(steppable.length, at, step)]?.key ?? null);
-  };
+      const href = pointedHref(one, answer.turns, slug, id);
+      if (href) go(href);
+      return Boolean(href);
+    },
+  });
 
   const tip = shown ? pointedSaid(shown, first, last, live) : null;
   const lane = shown ? lanes[shown.lane] : undefined;
@@ -1185,28 +1111,25 @@ export function Timeline({ answer: made, agents, health, written, live, tail, sl
       answer,
       summary,
       folded: axis.folds.length > 0,
-      zoom,
+      timed,
       live,
       slug,
       id,
-      onZoomOut: () => setZoom(null),
     }),
     h(
       "div",
       {
-        class: "timeline__body",
+        class: "timed__body",
         ref: body,
         tabIndex: 0,
         role: "group",
         "aria-label": `timeline, ${summary}. Drag across it to zoom in. The arrow keys go from one turn, mark, call or connection to the next, Enter zooms in on a turn or opens the others in the events`,
-        onKeyDown,
-        onBlur: () => setChosen(null),
+        ...keys,
       },
       h(
         "svg",
         {
-          ref: svg,
-          class: cx("timeline__svg", drag && "timeline__svg--dragging"),
+          class: cx("timed__svg", drag && "timed__svg--dragging"),
           viewBox: `0 0 ${width} ${height}`,
           width,
           height,
@@ -1214,52 +1137,31 @@ export function Timeline({ answer: made, agents, health, written, live, tail, sl
         },
         h(LaneBands, { lanes, tops, width, letters }),
         h(AxisMarks, { axis, labels, marks: answer.marks, height: lanesHeight }),
-        runsOn && answer.end !== null && answer.end <= axis.to
-          ? h("line", {
-              class: "timeline__now",
-              x1: axis.x(answer.end),
-              x2: axis.x(answer.end),
-              y1: 0,
-              y2: lanesHeight,
-            })
-          : null,
+        h(NowLine, { axis, at: runsOn ? answer.end : null, height: lanesHeight }),
         shapes,
         h(HealthAreas, { lanes, tops, health, axis }),
         shown && lane
           ? h("rect", {
-              class: "timeline__pointed",
+              class: "timed__pointed",
               x: shown.x0 - 2,
               y: (tops[shown.lane] ?? 0) + 1,
               width: shown.x1 - shown.x0 + 4,
               height: laneHeight(lane) - 2,
             })
           : null,
-        drag
-          ? h("rect", {
-              class: "timeline__drag",
-              x: Math.min(drag.x0, drag.x1),
-              y: 0,
-              width: Math.abs(drag.x1 - drag.x0),
-              height: lanesHeight,
-            })
-          : null,
+        h(Dragged, { drag, height: lanesHeight }),
         h("rect", {
           class: cx(
             "chart__hit",
             shown &&
               (shown.kind === "turn" || pointedHref(shown, answer.turns, slug, id)) &&
-              "timeline__hit--link",
+              "timed__hit--link",
           ),
           x: names,
           y: 0,
           width: plotWidth,
           height,
-          onPointerDown,
-          onPointerMove,
-          onPointerUp,
-          onPointerCancel: () => setDrag(null),
-          onPointerLeave: () => drag || setChosen(null),
-          onDblClick: () => setZoom(null),
+          ...pointer,
         }),
       ),
       h(
@@ -1268,24 +1170,9 @@ export function Timeline({ answer: made, agents, health, written, live, tail, sl
           x: shown ? (shown.x0 + shown.x1) / 2 : null,
           width,
           top: shown && lane ? (tops[shown.lane] ?? 0) + laneHeight(lane) + 2 : undefined,
-          className: "timeline__tip",
+          className: "timed__tip",
         },
-        tip
-          ? [
-              h("div", { class: cx("tooltip__title", tip.tone && "text-critical") }, tip.title),
-              tip.rows.map(([name, value], place) =>
-                h(
-                  "div",
-                  {
-                    key: place,
-                    class: cx("timeline__tip-row", !name && "timeline__tip-row--line"),
-                  },
-                  name ? h("span", { class: "tooltip__name" }, name) : null,
-                  h("span", { class: "tooltip__value" }, value),
-                ),
-              ),
-            ]
-          : null,
+        tip ? h(TipSaid, { said: tip }) : null,
       ),
     ),
     cut ? h("p", { class: "unlisted" }, cut) : null,
