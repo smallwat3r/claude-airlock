@@ -479,7 +479,7 @@ svg {
   align-items: center;
   gap: var(--space-1);
   margin-left: calc(-1 * var(--space-1));
-  padding: 0 var(--space-1);
+  padding: var(--space-1);
   text-align: start;
   background: transparent;
   border: 0;
