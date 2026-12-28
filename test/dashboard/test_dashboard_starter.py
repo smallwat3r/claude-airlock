@@ -190,8 +190,10 @@ class StarterTest(TurnedOnTest):
         # And the Python it runs on, that of a project's .venv
         monkeypatch.setattr(sys, "argv", [launcher, "--dashboard"])
         self.written_by_a_session(python)
-        monkeypatch.setattr(sys, "prefix", str(python))
-        assert f"{python}: it leads to" in self.refused(self.slug)
+        for of_python in ("prefix", "base_prefix"):
+            with monkeypatch.context() as patched:
+                patched.setattr(sys, of_python, str(python))
+                assert f"{python}: it leads to" in self.refused(self.slug)
         assert self.ran() == []
         self.written_by_a_session(self.project)
         assert self.started(self.slug) == PID

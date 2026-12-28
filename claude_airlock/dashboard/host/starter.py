@@ -109,7 +109,8 @@ def _held_back(host: Host, env: Mapping[str, str], project: str = "") -> str:
     written = Written.of((), Remembered.load(host).written)
     given = [*written.roots, *([project] if project else [])]
     script = os.path.abspath(sys.argv[0])
-    runs = (script, sys.executable, sys.prefix)
+    # Of a venv, the Python it was made of too, which has the library
+    runs = (script, sys.executable, sys.prefix, sys.base_prefix)
     if reaches_launcher(given):
         said = f"a session could have changed {NAME} itself, in {CHECKOUT_DIR}"
     else:
