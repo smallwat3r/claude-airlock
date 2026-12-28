@@ -10,7 +10,10 @@ import random
 import pytest
 from events_harness import a_view, prompt
 
+from claude_airlock.budget import Budget
+from claude_airlock.dashboard.trace import views
 from claude_airlock.dashboard.trace.composed import (
+    MOST_LENGTH,
     MOST_ROWS,
     Composed,
     How,
@@ -210,6 +213,36 @@ def test_hunks_that_overlap_are_each_shown_as_they_are():
     assert [hunk["old"] for hunk in made.parts[0]["hunks"]] == [None, None]
 
 
+def test_a_patch_that_says_it_made_the_file_from_a_later_line_is_no_whole_one():
+    patch = Step(How.PATCH, (Hunk(5, (" a", "+b")),), makes=True)
+    made = review_of(patch, written("c\n"))
+    assert [part["rewritten"] for part in made.parts] == [False, True]
+
+
+def test_many_hunks_are_each_at_their_lines():
+    # Composed one by one they took a minute, all of them in one pass
+    count = 20_000
+    hunks = tuple(Hunk(1 + 3 * n, ("-a", "+b", "+c")) for n in range(count))
+    made = review_of(Step(How.PATCH, hunks))
+    assert (made.added, made.removed, made.left_out) == (2 * count, count, 0)
+    last = made.parts[0]["hunks"][-1]
+    assert (last["old"], last["new"]) == (3 * count - 2, 4 * count - 3)
+
+
+@pytest.mark.parametrize("put", ["aa", "a\n"])
+def test_replacements_that_double_a_file_end_at_the_most_of_it(put: str):
+    # 40 of them would be a terabyte
+    doubled = [swap("a", put * 2, every=True) for _ in range(40)]
+    made = review_of(written("a\n", makes=True), *doubled)
+    assert 0 < made.left_out < 40
+    assert sum(map(len, lines_in(made))) <= MOST_LENGTH + 1
+
+
+def test_past_the_time_there_is_the_rest_is_left_out():
+    steps = [written("a\n", makes=True), swap("a", "b")]
+    assert composed(enumerate(steps), Budget(0.0)).left_out == 2
+
+
 def test_steps_past_the_most_lines_are_counted():
     long = "x\n" * (MOST_ROWS + 1)
     made = review_of(written(long, makes=True), swap("y", "z"))
@@ -300,11 +333,25 @@ def test_a_failed_call_changed_nothing():
     assert (file["added"], file["failed"]) == (0, 1)
 
 
-def test_a_change_too_long_to_keep_is_said_to_be_unseen(
+def test_a_review_cut_short_is_made_again_when_asked_for(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    monkeypatch.setattr(changes_section, "MOST_OF_A_CALL", 10)
-    view = a_view(call(1.0, "1", "Write", {"file_path": "/p/a", "content": "x" * 20}))
+    asked = {"file_path": "/p/a", "content": "a\n"}
+    view = a_view(call(1.0, "1", "Write", asked, patch={"created": True}))
+    monkeypatch.setattr(views, "COMPOSED_SECONDS", 0.0)
+    assert view.review()[0]["added"] == 0
+    monkeypatch.undo()
+    assert view.review()[0]["added"] == 1
+
+
+@pytest.mark.parametrize(
+    ("most", "content"), [("MOST_OF_A_CALL", "x" * 20), ("MOST_ROWS", "\n" * 11)]
+)
+def test_a_change_too_long_to_keep_is_said_to_be_unseen(
+    most: str, content: str, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(changes_section, most, 10)
+    view = a_view(call(1.0, "1", "Write", {"file_path": "/p/a", "content": content}))
     file = view.reviewed(0)
     assert file is not None
     assert (file["parts"], file["unseen"]) == ([], 1)

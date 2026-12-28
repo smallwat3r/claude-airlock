@@ -21,8 +21,8 @@ Every text here is the session's to write, and is shown as it is."""
 from __future__ import annotations
 
 import enum
+import itertools
 import re
-from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple
@@ -35,12 +35,16 @@ from ...report.transcripts.calls import Sides, TooAlike
 SAME, ADDED, REMOVED = " ", "+", "-"
 # The lines around a change that a hunk shows
 CONTEXT = 3
-# The most lines of a file that are held as it is composed, and the most
-# steps comparing two sides of it takes: past the first the rest is left
-# out and said, past the second the two sides are shown whole
+# The most lines of a file that are held as it is composed, the most a
+# text is long once every one of what it holds is replaced, and the most
+# steps comparing two sides of it takes: past the first two the rest is
+# left out and said, past the third the two sides are shown whole
 MOST_ROWS = 20_000
+MOST_LENGTH = 4 << 20
 COMPARED_STEPS = 400_000
-COMPARED_SECONDS = 2.0
+# Seconds the changes of a file are composed for at most, or of all the
+# files that are reviewed at once
+COMPOSED_SECONDS = 10.0
 # The line that says where a hunk is, as _hunk_lines of outcomes.py
 # writes it
 HUNK_HEAD = re.compile(r"@@ -(\d+),(\d+) \+\d+,\d+ @@")
@@ -137,14 +141,25 @@ class Block(NamedTuple):
     old: int
     new: int
     rows: tuple[Row, ...]
+    # Its lines that are not on the other side, counted once: where it
+    # ends is asked for at each hunk that is composed with its file
+    added: int
+    removed: int
+
+    @classmethod
+    def of(cls, old: int, new: int, rows: Iterable[Row]) -> Block:
+        """The block of rows."""
+        held = tuple(rows)
+        added = sum(row.kind == ADDED for row in held)
+        return cls(old, new, held, added, sum(row.kind == REMOVED for row in held))
 
     @property
     def old_end(self) -> int:
-        return self.old + sum(row.kind != ADDED for row in self.rows)
+        return self.old + len(self.rows) - self.added
 
     @property
     def new_end(self) -> int:
-        return self.new + sum(row.kind != REMOVED for row in self.rows)
+        return self.new + len(self.rows) - self.removed
 
     @property
     def text(self) -> str:
@@ -156,6 +171,27 @@ class Unlike(Exception):
     """A diff whose lines are not those the steps before it left there."""
 
 
+class TooLong(Exception):
+    """A step that would make more of a file than is composed of it."""
+
+
+class Laid(NamedTuple):
+    """A hunk to compose with what is known of a file: the line of its new
+    side it starts at, the one after the last it says is there, how many
+    lines more the file has with it, and its lines."""
+
+    start: int
+    end: int
+    grown: int
+    lines: Sequence[Row]
+
+    @classmethod
+    def at(cls, start: int, lines: Sequence[Row]) -> Laid:
+        added = sum(line.kind == ADDED for line in lines)
+        removed = sum(line.kind == REMOVED for line in lines)
+        return cls(start, start + len(lines) - added, added - removed, lines)
+
+
 def _alike(one: str, other: str) -> bool:
     """Whether two lines are the same, but for their blanks: Claude Code
     notes the tabs a line starts with as spaces in some diffs, and as
@@ -163,78 +199,110 @@ def _alike(one: str, other: str) -> bool:
     return one == other or BLANKS.sub("", one) == BLANKS.sub("", other)
 
 
-def _around(met: Iterable[tuple[Block, int]], start: int, end: int) -> list[Row]:
-    """The rows of blocks next to each other, each with the line it ends
-    at, from a line of the new side up to another, those between them not
-    known."""
+def _around(met: Iterable[Block], start: int, end: int) -> list[Row]:
+    """The rows of blocks next to each other, from a line of the new side
+    up to another, those between them not known."""
     rows: list[Row] = []
     at = start
-    for block, block_end in met:
+    for block in met:
         rows += [Row(SAME, None)] * (block.new - at)
         rows += block.rows
-        at = block_end
+        at = block.new_end
     return rows + [Row(SAME, None)] * (end - at)
 
 
-def _laid_over(rows: Sequence[Row], skipped: int, lines: Sequence[Row]) -> list[Row]:
-    """Rows with a hunk composed over them, from so many lines of their
-    new side on. Unlike where it does not go on from them."""
-    laid: list[Row] = []
-    left = iter(rows)
-    waiting: Row | None = next(left, None)
-    while skipped:
-        if waiting is None:
+class Laying:
+    """Rows, the first at a line of the new side, that hunks are composed
+    over, as both are gone through once."""
+
+    def __init__(self, rows: Sequence[Row], start: int) -> None:
+        self._laid: list[Row] = []
+        self._left = iter(rows)
+        self._waiting = next(self._left, None)
+        self._at = start
+
+    def _pass(self) -> None:
+        """Leave the row that waits as it is."""
+        if self._waiting is None:
             raise Unlike
-        laid.append(waiting)
-        skipped -= waiting.kind != REMOVED
-        waiting = next(left, None)
-    for line in lines:
-        while waiting is not None and waiting.kind == REMOVED:
-            laid.append(waiting)
-            waiting = next(left, None)
-        if line.kind == ADDED:
-            laid.append(line)
-            continue
-        if waiting is None:
+        self._laid.append(self._waiting)
+        self._waiting = next(self._left, None)
+
+    def lay(self, hunk: Laid) -> None:
+        """Compose a hunk over the rows it is at. Unlike where it does not
+        go on from them."""
+        while self._at < hunk.start:
+            self._at += self._waiting is not None and self._waiting.kind != REMOVED
+            self._pass()
+        for line in hunk.lines:
+            while self._waiting is not None and self._waiting.kind == REMOVED:
+                self._pass()
+            if line.kind == ADDED:
+                self._laid.append(line)
+            else:
+                self._meet(line)
+        self._at = hunk.end
+
+    def _meet(self, line: Row) -> None:
+        """A line the hunk says is there, as the row that waits has it."""
+        there, text = self._waiting, line.text or ""
+        if there is None or not (there.text is None or _alike(there.text, text)):
             raise Unlike
-        text = line.text or ""
-        if waiting.text is not None and not _alike(waiting.text, text):
-            raise Unlike
-        known = text if waiting.text is None else waiting.text
+        known = text if there.text is None else there.text
         if line.kind == SAME:
-            laid.append(waiting._replace(text=known))
-        elif waiting.kind == SAME:
-            laid.append(Row(REMOVED, known, line.by))
-        waiting = next(left, None)
-    if waiting is not None:
-        laid.append(waiting)
-    laid += left
-    return laid
+            self._laid.append(there._replace(text=known))
+        elif there.kind == SAME:
+            self._laid.append(Row(REMOVED, known, line.by))
+        self._waiting = next(self._left, None)
+
+    def done(self) -> list[Row]:
+        """All the rows, once the last hunk is laid."""
+        while self._waiting is not None:
+            self._pass()
+        return self._laid
 
 
-def _composed(blocks: Sequence[Block], start: int, lines: Sequence[Row]) -> list[Block]:
-    """Blocks in the order of their lines, with a hunk that starts at a
-    line of their new side composed with those it meets."""
-    taken = sum(line.kind != ADDED for line in lines)
-    end = start + taken
-    # Counted once, each being told by all the rows of its block
-    ends = [block.new_end for block in blocks]
-    low = bisect_left(ends, start)
-    high = bisect_right(blocks, end, key=lambda block: block.new)
-    before, met, after = blocks[:low], blocks[low:high], blocks[high:]
-    first = min([start, *(block.new for block in met)])
-    last = max([end, *ends[low:high]])
-    known = _around(zip(met, ends[low:high], strict=True), first, last)
-    laid = _laid_over(known, start - first, lines)
-    moved = before[-1].old_end - ends[low - 1] if before else 0
-    shift = sum(line.kind == ADDED for line in lines) - sum(
-        line.kind == REMOVED for line in lines
-    )
-    return [
-        *before,
-        Block(first + moved, first, tuple(laid)),
-        *(block._replace(new=block.new + shift) for block in after),
-    ]
+def _composed(blocks: Sequence[Block], hunks: Sequence[Laid]) -> list[Block]:
+    """Blocks in the order of their lines, with the hunks of a step, in
+    that order too, each composed with the blocks it meets: gone through
+    once, however many there are of both. Unlike where two hunks are at
+    the same lines."""
+    if any(one.end > other.start for one, other in itertools.pairwise(hunks)):
+        raise Unlike
+    made: list[Block] = []
+    # How far the hunks so far move what comes after them, and how far
+    # the old side is from the new one there
+    shift = apart = 0
+    block_at = hunk_at = 0
+    while hunk_at < len(hunks):
+        hunk = hunks[hunk_at]
+        while block_at < len(blocks) and blocks[block_at].new_end < hunk.start:
+            block = blocks[block_at]
+            made.append(block._replace(new=block.new + shift))
+            apart = block.old_end - block.new_end
+            block_at += 1
+        # The hunks and the blocks that meet, one by the other
+        first_block, first_hunk, end = block_at, hunk_at, hunk.start
+        while True:
+            if hunk_at < len(hunks) and hunks[hunk_at].start <= end:
+                end = max(end, hunks[hunk_at].end)
+                hunk_at += 1
+            elif block_at < len(blocks) and blocks[block_at].new <= end:
+                end = max(end, blocks[block_at].new_end)
+                block_at += 1
+            else:
+                break
+        met, over = blocks[first_block:block_at], hunks[first_hunk:hunk_at]
+        start = min(hunk.start, met[0].new) if met else hunk.start
+        laying = Laying(_around(met, start, end), start)
+        for one in over:
+            laying.lay(one)
+        made.append(Block.of(start + apart, start + shift, laying.done()))
+        shift += sum(one.grown for one in over)
+        if met:
+            apart = met[-1].old_end - met[-1].new_end
+    after = blocks[block_at:]
+    return [*made, *(block._replace(new=block.new + shift) for block in after)]
 
 
 def _swapped(old: Sequence[str], new: Sequence[str], by: int) -> list[Row]:
@@ -255,6 +323,12 @@ def _swap_in(block: Block, step: Step, by: int) -> Block | None:
     count = text.count(old) if old else 0
     if not count or (count > 1 and not step.every):
         return None
+    breaks = text.count("\n") + count * (new.count("\n") - old.count("\n"))
+    length = len(text) + count * (len(new) - len(old))
+    if breaks >= MOST_ROWS or length > MOST_LENGTH:
+        # A few calls that each double what the one before put there come
+        # to more than any memory holds
+        raise TooLong
     start, end = 0, len(text)
     if not step.every:
         # The lines it is in, whole
@@ -264,7 +338,8 @@ def _swap_in(block: Block, step: Step, by: int) -> Block | None:
         end = end if broken < 0 else broken
     was = text[start:end]
     lines = _swapped(was.split("\n"), was.replace(old, new).split("\n"), by)
-    (swapped,) = _composed([block], block.new + text.count("\n", 0, start), lines)
+    at_line = block.new + text.count("\n", 0, start)
+    (swapped,) = _composed([block], [Laid.at(at_line, lines)])
     return swapped
 
 
@@ -297,22 +372,27 @@ class Part:
     def _patch(self, step: Step, by: int) -> bool:
         if self.loose:
             return False
-        blocks = self.blocks
-        try:
-            # The last first: each says where it is before any is applied
-            for hunk in reversed(step.hunks):
-                rows = [
+        hunks = [
+            Laid.at(
+                hunk.start,
+                [
                     Row(line[0], line[1:], None if line[0] == SAME else by)
                     for line in hunk.lines
-                ]
-                blocks = _composed(blocks, hunk.start, rows)
+                ],
+            )
+            for hunk in step.hunks
+        ]
+        try:
+            blocks = _composed(self.blocks, hunks)
         except Unlike:
             return False
         if self.whole and len(blocks) > 1:
             return False
         self.blocks = blocks
         # Of a file a command made or removed, all it held
-        self.whole = self.whole or ((step.makes or step.removes) and len(blocks) == 1)
+        self.whole = self.whole or (
+            (step.makes or step.removes) and [block.new for block in blocks] == [1]
+        )
         return True
 
     def _put(self, step: Step, by: int) -> bool:
@@ -324,7 +404,8 @@ class Part:
         if step.makes and block.text:
             return False
         held = [row.text or "" for row in block.rows if row.kind != REMOVED]
-        self.blocks = _composed([block], 1, _swapped(held, lines_of(step.new), by))
+        lines = _swapped(held, lines_of(step.new), by)
+        self.blocks = _composed([block], [Laid.at(1, lines)])
         return True
 
     def _swap(self, step: Step, by: int) -> bool:
@@ -345,29 +426,32 @@ class Part:
         if self.whole:
             return False
         rows = _swapped(step.old.split("\n"), step.new.split("\n"), by)
-        self.loose.append(Block(1, 1, tuple(rows)))
+        self.loose.append(Block.of(1, 1, rows))
         return True
 
 
 def _begun(step: Step, by: int) -> Part:
     """A part that starts with a step."""
     if step.how is How.WHOLE:
-        rows = tuple(Row(ADDED, line, by) for line in lines_of(step.new))
-        return Part([Block(1, 1, rows)], whole=True, rewritten=not step.makes)
+        rows = (Row(ADDED, line, by) for line in lines_of(step.new))
+        return Part([Block.of(1, 1, rows)], whole=True, rewritten=not step.makes)
     part = Part()
     if not part.goes_on(step, by):
         # Hunks of one diff that say they are at the same lines, which
         # Claude Code writes none of: each as it is
         part.loose = [
-            Block(1, 1, tuple(Row(line[0], line[1:], by) for line in hunk.lines))
+            Block.of(1, 1, (Row(line[0], line[1:], by) for line in hunk.lines))
             for hunk in step.hunks
         ]
     return part
 
 
-def parts_of(steps: Iterable[tuple[int, Step]]) -> tuple[list[Part], int]:
+def parts_of(
+    steps: Iterable[tuple[int, Step]], budget: Budget
+) -> tuple[list[Part], int]:
     """The parts of what steps changed in a file, each step with its
-    number, and how many of them were left out, past MOST_ROWS."""
+    number, and how many of them were left out, past MOST_ROWS and what
+    else is not composed (see TooLong), or past the time there is."""
     parts: list[Part] = []
     left_out = 0
     # Whether the next step goes on from the last
@@ -376,11 +460,15 @@ def parts_of(steps: Iterable[tuple[int, Step]]) -> tuple[list[Part], int]:
         if step.how is How.UNSEEN:
             known = False
             continue
-        if left_out or sum(part.rows for part in parts) > MOST_ROWS:
+        full = sum(part.rows for part in parts) > MOST_ROWS
+        if left_out or full or budget.spent is not None:
             left_out += 1
             continue
-        if not known or not parts[-1].goes_on(step, by):
-            parts.append(_begun(step, by))
+        try:
+            if not known or not parts[-1].goes_on(step, by):
+                parts.append(_begun(step, by))
+        except TooLong:
+            left_out += 1
         known = True
     return parts, left_out
 
@@ -454,12 +542,16 @@ class Composed(NamedTuple):
     left_out: int
 
 
-def composed(steps: Iterable[tuple[int, Step]]) -> Composed:
+def composed(
+    steps: Iterable[tuple[int, Step]], within: Budget | None = None
+) -> Composed:
     """What steps changed in a file, each step with its number: the hunks
     of each part, those that no line is known of without one, each with
-    the numbers of the steps it is of."""
-    budget = Budget(COMPARED_SECONDS, most_steps=COMPARED_STEPS)
-    parts, left_out = parts_of(steps)
+    the numbers of the steps it is of. within: the time there is for it
+    and what else it is given for, its own where there is none."""
+    whole = within or Budget(COMPOSED_SECONDS)
+    parts, left_out = parts_of(steps, whole)
+    budget = whole.apart(None, COMPARED_STEPS)
     said = []
     added = removed = 0
     for part in parts:

@@ -16,7 +16,7 @@ from typing import NamedTuple
 from ....events import Event, Stage, Who, clean, flat
 from ....report.transcripts.calls import PUT_IN, file_path
 from ....report.transcripts.outcomes import FILE_TOOLS
-from ..composed import How, Step, hunks_read
+from ..composed import MOST_ROWS, How, Step, hunks_read
 from ..ties import why_of
 from .turns import starts_turn
 
@@ -30,8 +30,8 @@ PATH_WIDTH = 4096
 ADDED = "diff: +"
 REMOVED = "diff: -"
 # The most of a trace's changes kept to be composed, as the length of
-# their texts, and of one call's: of what is past it, only that it changed
-# the file is kept
+# their texts, and of one call's, which has no more than MOST_ROWS lines
+# either: of what is past it, only that it changed the file is kept
 MOST_KEPT = 16 << 20
 MOST_OF_A_CALL = 1 << 20
 
@@ -112,9 +112,16 @@ def _lines_in(step: Step) -> tuple[int, int]:
 
 
 def _length(step: Step) -> int:
-    """The length of the texts of a step."""
-    held = sum(len(line) for hunk in step.hunks for line in hunk.lines)
+    """The length of the texts of a step, a line of a hunk with its
+    break."""
+    held = sum(len(line) + 1 for hunk in step.hunks for line in hunk.lines)
     return held + len(step.old) + len(step.new)
+
+
+def _lines_held(step: Step) -> int:
+    """The lines a step has composed, whatever is in them."""
+    held = sum(len(hunk.lines) for hunk in step.hunks)
+    return held + step.old.count("\n") + step.new.count("\n")
 
 
 class Asked(NamedTuple):
@@ -239,7 +246,8 @@ class Changes:
         """Keep what the change at a place among those of a file changed,
         within MOST_KEPT."""
         length = _length(step)
-        if length > MOST_OF_A_CALL or self.kept + length > MOST_KEPT:
+        long = length > MOST_OF_A_CALL or _lines_held(step) > MOST_ROWS
+        if long or self.kept + length > MOST_KEPT:
             step = Step(How.UNSEEN, makes=step.makes, removes=step.removes)
         else:
             self.kept += length

@@ -75,6 +75,7 @@ from ...report.transcripts.summary import Flag
 from ...report.unicode_known import known_lower
 from ...report.worked import Worked
 from ...settings import Host
+from .composed import COMPOSED_SECONDS
 from .lists import counted_of, cut
 from .review import ReviewedFile
 from .sections.agents import Agents
@@ -705,7 +706,8 @@ class TraceView:
         """The files it changed, or that a turn of it did, in the order
         they were first changed: what became of each, and the lines all of
         its changes come to, see ReviewedFile. Kept once made: a page asks
-        for it again as it comes back to it."""
+        for it again as it comes back to it. Not one the time for it cut
+        short."""
         with self._reviewing:
             found = self._reviews.get(turn)
             if found is None:
@@ -714,7 +716,10 @@ class TraceView:
                         "SELECT place, kept FROM reviewed ORDER BY place"
                     ).fetchall()
                 files = (_reviewed(place, kept, turn) for place, kept in rows)
-                found = [file.listed() for file in files if file.changes]
+                within = Budget(COMPOSED_SECONDS)
+                found = [file.listed(within) for file in files if file.changes]
+                if within.spent is not None:
+                    return found
                 if len(self._reviews) >= MOST_REVIEWS:
                     self._reviews.clear()
                 self._reviews[turn] = found

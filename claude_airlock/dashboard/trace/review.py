@@ -9,6 +9,7 @@ import enum
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from ...budget import Budget
 from .composed import How, Step, composed
 
 
@@ -71,9 +72,10 @@ class ReviewedFile:
             "last": max(one["t"] for one in self.changes.values()),
         }
 
-    def listed(self) -> dict:
-        """As the list of the files says it."""
-        made = composed(self.steps)
+    def listed(self, within: Budget) -> dict:
+        """As the list of the files says it, composed within the time there
+        is for all of them."""
+        made = composed(self.steps, within)
         return self._head(made.added, made.removed)
 
     def said(self) -> dict | None:
