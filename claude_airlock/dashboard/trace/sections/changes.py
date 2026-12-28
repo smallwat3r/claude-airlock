@@ -37,9 +37,10 @@ MOST_OF_A_CALL = 1 << 20
 
 
 def _counted(tool: str, event: Event, asked: dict) -> tuple[int, int]:
-    """The lines a call added and removed: of an edit, as the diff its
-    event holds says, of a call that writes a file whole, the lines it put
-    there, what it took away untold."""
+    """The lines a call added and removed, as far as what it was asked
+    says: of an edit, as the diff its event holds has it, of a call that
+    writes a file whole, the lines it put there, what it took away untold.
+    Its result can say more, see Changes._step."""
     if tool in PUT_IN:
         put = asked.get(PUT_IN[tool][0])
         return (len(put.splitlines()) if isinstance(put, str) else 0), 0
@@ -90,9 +91,12 @@ def _written(tool: str, asked: dict, noted: dict) -> Step:
         return Step(How.WHOLE, new=clean(asked.get("content", "")), makes=makes)
     if tool == "Edit":
         old, new = (clean(asked.get(key, "")) for key in ("old_string", "new_string"))
+        if not old:
+            # Taken for a file that is not there, or holds nothing
+            return Step(How.WHOLE, new=new, makes=True)
         return Step(How.SWAP, old=old, new=new, every=asked.get("replace_all") is True)
-    if tool in PUT_IN:
-        return Step(How.SWAP, new=clean(asked.get(PUT_IN[tool][0], "")))
+    if tool in PUT_IN and (put := clean(asked.get(PUT_IN[tool][0], ""))):
+        return Step(How.SWAP, new=put)
     return Step(How.UNSEEN)
 
 
@@ -238,8 +242,11 @@ class Changes:
 
     def _step(self, done: Asked, noted: dict) -> None:
         """Keep what a call that did not fail changed, by its result."""
-        if done.change.failed is False:
-            step = _written(done.change.tool, done.asked, noted)
+        change = done.change
+        if change.failed is False:
+            step = _written(change.tool, done.asked, noted)
+            if step.hunks:
+                change.added, change.removed = _lines_in(step)
             self._keep(done.file, done.at, step)
 
     def _keep(self, file: ChangedFile, at: int, step: Step) -> None:

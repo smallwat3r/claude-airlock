@@ -243,6 +243,11 @@ def test_past_the_time_there_is_the_rest_is_left_out():
     assert composed(enumerate(steps), Budget(0.0)).left_out == 2
 
 
+def test_nothing_is_no_line_of_a_replacement():
+    assert lines_in(review_of(swap("", "a\nb\n"))) == ["+a", "+b"]
+    assert lines_in(review_of(swap("a\n", ""))) == ["-a"]
+
+
 def test_steps_past_the_most_lines_are_counted():
     long = "x\n" * (MOST_ROWS + 1)
     made = review_of(written(long, makes=True), swap("y", "z"))
@@ -331,6 +336,31 @@ def test_a_failed_call_changed_nothing():
     view = a_view(call(1.0, "1", "Edit", asked, failed=True))
     (file,) = view.review()
     assert (file["added"], file["failed"]) == (0, 1)
+
+
+def test_a_change_is_counted_by_the_diff_noted_with_it():
+    asked = {"file_path": "/p/a", "content": "\n".join([*FILE, "last"])}
+    noted = {"diff": diffed(FILE, [*FILE, "last"])}
+    view = a_view(call(1.0, "1", "Write", asked, patch=noted))
+    file = view.reviewed(0)
+    assert file is not None
+    (change,) = file["calls"].values()
+    assert (change["added"], change["removed"]) == (1, 0)
+
+
+def test_an_edit_that_replaces_nothing_made_the_file():
+    asked = {"file_path": "/p/a", "old_string": "", "new_string": "a\nb\n"}
+    view = a_view(call(1.0, "a1.1", "Edit", asked))
+    (file,) = view.review()
+    assert (file["became"], file["added"], file["removed"]) == ("added", 2, 0)
+
+
+def test_a_notebook_cell_with_nothing_put_in_it_changed_unseen():
+    asked = {"notebook_path": "/p/a.ipynb", "new_source": "", "edit_mode": "delete"}
+    view = a_view(call(1.0, "1", "NotebookEdit", asked))
+    file = view.reviewed(0)
+    assert file is not None
+    assert (file["parts"], file["unseen"]) == ([], 1)
 
 
 def test_a_review_cut_short_is_made_again_when_asked_for(

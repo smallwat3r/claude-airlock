@@ -425,8 +425,11 @@ class Part:
                 return True
         if self.whole:
             return False
-        rows = _swapped(step.old.split("\n"), step.new.split("\n"), by)
-        self.loose.append(Block.of(1, 1, rows))
+        old, new = step.old.split("\n"), step.new.split("\n")
+        if not (step.old and step.new):
+            # Nothing is no line, not an empty one
+            old, new = lines_of(step.old), lines_of(step.new)
+        self.loose.append(Block.of(1, 1, _swapped(old, new, by)))
         return True
 
 
