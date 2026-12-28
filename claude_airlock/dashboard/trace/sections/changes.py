@@ -133,7 +133,7 @@ class Asked(NamedTuple):
     """A call whose result has not come: the file it changes, the place of
     the change among those of the file, and what it was asked."""
 
-    file: ChangedFile
+    file: FileChanges
     at: int
     asked: dict
 
@@ -143,7 +143,7 @@ class Asked(NamedTuple):
 
 
 @dataclass
-class ChangedFile:
+class FileChanges:
     """A file and the calls that changed it."""
 
     path: str
@@ -177,7 +177,7 @@ class Changes:
     """The files of a trace and their changes, as its events are gone
     through in the order they happened, see add."""
 
-    files: dict[str, ChangedFile] = field(default_factory=dict)
+    files: dict[str, FileChanges] = field(default_factory=dict)
     # The calls that changed a file past the most said
     unlisted: int = 0
     # The turns the calls on the files said came in
@@ -250,7 +250,7 @@ class Changes:
                 change.added, change.removed = _lines_in(step)
             self._keep(done.file, done.at, step)
 
-    def _keep(self, file: ChangedFile, at: int, step: Step) -> None:
+    def _keep(self, file: FileChanges, at: int, step: Step) -> None:
         """Keep what the change at a place among those of a file changed,
         within MOST_KEPT."""
         length = _length(step)
@@ -285,19 +285,19 @@ class Changes:
             if self._changed(file, change):
                 self._keep(file, len(file.changes) - 1, step)
 
-    def _changed(self, file: ChangedFile, change: Change) -> bool:
+    def _changed(self, file: FileChanges, change: Change) -> bool:
         """A call that changed a file, counted: whether it is said."""
         self.turns.add(change.turn)
         return file.add(change)
 
-    def _file(self, path: str, outside: object) -> ChangedFile | None:
+    def _file(self, path: str, outside: object) -> FileChanges | None:
         """The file a call changed, none past the most said."""
         known = self.files.get(path)
         if known is not None:
             return known
         if len(self.files) >= MOST_FILES:
             return None
-        made = self.files[path] = ChangedFile(path, outside is True)
+        made = self.files[path] = FileChanges(path, outside is True)
         return made
 
     def reviewed(self) -> Iterator[tuple[int, dict]]:
