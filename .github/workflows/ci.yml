@@ -68,6 +68,10 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: ${{ matrix.python }}
+      # A session's terminal is checked against the real tmux where there
+      # is one (test/remote/test_terminal_door.py)
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes tmux
       # The tests assemble every feature already (test_image.py), bare is
       # the launcher on the standard library alone, as it runs for its
       # users, without the tools of the checks.
