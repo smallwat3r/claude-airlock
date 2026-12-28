@@ -6,9 +6,9 @@
 import { h } from "preact";
 import { useId, useState } from "preact/hooks";
 import { cx } from "../dom.js";
-import { parseQuery } from "./search.js";
+import { parseQuery, Presets } from "./search.js";
 
-/** @import { Filter } from "./search.js" */
+/** @import { Filter, Preset } from "./search.js" */
 
 /**
  * A key of a query. values: those offered for it. says: what it takes, in
@@ -228,3 +228,18 @@ export function FilterInput({ filter, placeholder, label, syntax = {} }) {
     h("p", { class: "filter__unknown", id: saidId, role: "status" }, unknown.join(". ")),
   ];
 }
+
+/**
+ * What is over a list a query filters: the buttons of what is often asked
+ * of it (see Presets), where it has some, the input of its filter, and at
+ * the end what is said of how many it lists
+ * @param {Parameters<typeof FilterInput>[0] & { presets?: { items: readonly Preset[], known: readonly string[], label: string }, listed: string | null }} props
+ */
+export const FilterBar = ({ presets, listed, ...input }) =>
+  h(
+    "div",
+    { class: "toolbar" },
+    presets ? h(Presets, { ...presets, filter: input.filter }) : null,
+    h(FilterInput, input),
+    h("div", { class: "toolbar__end" }, h("span", { class: "log-status", role: "status" }, listed)),
+  );

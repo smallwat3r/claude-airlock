@@ -21,8 +21,8 @@ import { followQuery } from "../../filters.js";
 import { eventAt, Lines, outcomeOf, useWholeEvent } from "../../components/events.js";
 import { containerTag, ProcessTree } from "../../components/flame.js";
 import { listCount, pagedTable } from "../../components/paged.js";
-import { FilterInput, oneOf } from "../../components/filter.js";
-import { parseQuery, Presets, toggledQuery, useFilter } from "../../components/search.js";
+import { FilterBar, oneOf } from "../../components/filter.js";
+import { parseQuery, toggledQuery, useFilter } from "../../components/search.js";
 import { wrongRow } from "../../components/table.js";
 import { Empty, ErrorState, Facts, Loading, Tag } from "../../components/ui.js";
 import { programsLive } from "./live.js";
@@ -560,40 +560,27 @@ export function CommandsTab({ slug, id, trace, live, tail, opened }) {
   return [
     h(ProcessesChart, { slug, id, trace, live, tail, filter }),
     h(ProgramsRun, { trace, filter, opened }),
-    h(
-      "div",
-      { class: "toolbar" },
-      h(Presets, {
+    h(FilterBar, {
+      filter,
+      presets: {
         items: COMMAND_PRESETS.map(({ count, ...preset }) => ({
           ...preset,
           count: count(commands),
         })),
-        filter,
         known: COMMAND_KEYS,
         label: "Show commands",
-      }),
-      h(FilterInput, {
-        filter,
-        syntax: {
-          ...COMMAND_SYNTAX,
-          [PROGRAM_KEY]: {
-            ...COMMAND_SYNTAX[PROGRAM_KEY],
-            values: trace.tally.programs.map(({ name }) => name),
-          },
+      },
+      syntax: {
+        ...COMMAND_SYNTAX,
+        [PROGRAM_KEY]: {
+          ...COMMAND_SYNTAX[PROGRAM_KEY],
+          values: trace.tally.programs.map(({ name }) => name),
         },
-        placeholder: "is:failed program:node -is:git words",
-        label: "Filter the commands",
-      }),
-      h(
-        "div",
-        { class: "toolbar__end" },
-        h(
-          "span",
-          { class: "log-status", role: "status" },
-          said ? listCount(said.answer.total, said.answer.all, "command") : null,
-        ),
-      ),
-    ),
+      },
+      placeholder: "is:failed program:node -is:git words",
+      label: "Filter the commands",
+      listed: said ? listCount(said.answer.total, said.answer.all, "command") : null,
+    }),
     pagedTable({
       read: (asked, signal) => api.commands(slug, id, asked, signal),
       ask: commandsAsked(filter.text),

@@ -18,8 +18,8 @@ import * as store from "../store.js";
 import { FlowChart } from "../components/flow.js";
 import { listCount, pagedTable } from "../components/paged.js";
 import { wrongRow } from "../components/table.js";
-import { FilterInput, oneOf } from "../components/filter.js";
-import { parseQuery, Presets, useFilter } from "../components/search.js";
+import { FilterBar, oneOf } from "../components/filter.js";
+import { parseQuery, useFilter } from "../components/search.js";
 import { Sparkline, TrafficSaid } from "../components/traffic.js";
 import { Facts, Loading, PageHeader, Scanner, Stats, Tag } from "../components/ui.js";
 import { NotFound } from "./locked.js";
@@ -388,28 +388,17 @@ function Places({ slug, q }) {
 
   return [
     h("div", { class: "stats-slot" }, h(PlaceFigures, { answer, reading })),
-    h(
-      "div",
-      { class: "toolbar" },
-      h(Presets, { items: PRESETS, filter, known: KEYS, label: "Show places" }),
-      h(FilterInput, {
-        filter,
-        syntax: slug ? OWN_SYNTAX : SYNTAX,
-        placeholder: "port:443 is:failed -is:inbound words of the host",
-        label: "Filter the places",
-      }),
-      h(
-        "div",
-        { class: "toolbar__end" },
-        h(
-          "span",
-          { class: "log-status", role: "status" },
-          said && !(reading && !said.answer.total)
-            ? listCount(said.answer.total, said.answer.all, "place")
-            : null,
-        ),
-      ),
-    ),
+    h(FilterBar, {
+      filter,
+      presets: { items: PRESETS, known: KEYS, label: "Show places" },
+      syntax: slug ? OWN_SYNTAX : SYNTAX,
+      placeholder: "port:443 is:failed -is:inbound words of the host",
+      label: "Filter the places",
+      listed:
+        said && !(reading && !said.answer.total)
+          ? listCount(said.answer.total, said.answer.all, "place")
+          : null,
+    }),
     h(
       "p",
       { class: "list-note", role: "status" },

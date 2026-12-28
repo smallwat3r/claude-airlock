@@ -11,7 +11,7 @@ import { conversationHref, link } from "../router.js";
 import * as store from "../store.js";
 import { RankedBars } from "../components/chart.js";
 import { listCount, pagedTable } from "../components/paged.js";
-import { FilterInput } from "../components/filter.js";
+import { FilterBar, FilterInput } from "../components/filter.js";
 import { holdsAll, parseQuery, useFilter } from "../components/search.js";
 import { StartButton, startSession } from "../components/starting.js";
 import { dataTable } from "../components/table.js";
@@ -82,24 +82,13 @@ export function Projects({ q }) {
 
   return [
     h(PageHeader, { title: "projects" }),
-    h(
-      "div",
-      { class: "toolbar" },
-      h(FilterInput, {
-        filter,
-        placeholder: "words of the name or the path",
-        label: "Filter the projects by name or path",
-      }),
-      h(
-        "div",
-        { class: "toolbar__end" },
-        h(
-          "span",
-          { class: "log-status", role: "status" },
-          all && shown && all.length ? `${fmt.count(shown.length)}/${fmt.count(all.length)}` : null,
-        ),
-      ),
-    ),
+    h(FilterBar, {
+      filter,
+      placeholder: "words of the name or the path",
+      label: "Filter the projects by name or path",
+      listed:
+        all && shown && all.length ? `${fmt.count(shown.length)}/${fmt.count(all.length)}` : null,
+    }),
     h(
       "div",
       null,

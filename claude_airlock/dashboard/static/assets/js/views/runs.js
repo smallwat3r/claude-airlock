@@ -10,8 +10,8 @@ import * as fmt from "../format.js";
 import { useTitle } from "../hooks.js";
 import { link } from "../router.js";
 import { listCount, pagedTable } from "../components/paged.js";
-import { FilterInput } from "../components/filter.js";
-import { Presets, useFilter } from "../components/search.js";
+import { FilterBar } from "../components/filter.js";
+import { useFilter } from "../components/search.js";
 import { PageHeader, Scanner } from "../components/ui.js";
 import {
   RUN_COLUMNS,
@@ -73,28 +73,17 @@ export function Runs({ q }) {
 
   return [
     h(PageHeader, { title: "sessions" }),
-    h(
-      "div",
-      { class: "toolbar" },
-      h(Presets, { items: PRESETS, filter, known: RUN_KEYS, label: "Show sessions" }),
-      h(FilterInput, {
-        filter,
-        syntax: RUN_SYNTAX,
-        placeholder: "status:running reached:pypi.org since:1d -net:open words",
-        label: "Filter the sessions",
-      }),
-      h(
-        "div",
-        { class: "toolbar__end" },
-        h(
-          "span",
-          { class: "log-status", role: "status" },
-          said && !(said.reading && !said.answer.total)
-            ? listCount(said.answer.total, said.answer.all, "session")
-            : null,
-        ),
-      ),
-    ),
+    h(FilterBar, {
+      filter,
+      presets: { items: PRESETS, known: RUN_KEYS, label: "Show sessions" },
+      syntax: RUN_SYNTAX,
+      placeholder: "status:running reached:pypi.org since:1d -net:open words",
+      label: "Filter the sessions",
+      listed:
+        said && !(said.reading && !said.answer.total)
+          ? listCount(said.answer.total, said.answer.all, "session")
+          : null,
+    }),
     h(
       "p",
       { class: "list-note", role: "status" },
