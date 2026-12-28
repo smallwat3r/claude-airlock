@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import os
 import socket
-from collections.abc import Iterator
-from pathlib import Path
+import tempfile
 
 import pytest
 
@@ -15,10 +15,13 @@ from claude_airlock.recording.unix_socket import PrivateSocket
 
 
 @pytest.fixture
-def listener(tmp_path: Path) -> Iterator[PrivateSocket]:
-    made = PrivateSocket(str(tmp_path / "s"), None, socket.SOCK_STREAM, 4)
-    yield made
-    made.close()
+def listener(cleanup: contextlib.ExitStack) -> PrivateSocket:
+    # In /tmp, not the temporary directory of macOS, whose path is too long
+    # for a socket
+    directory = cleanup.enter_context(tempfile.TemporaryDirectory(dir="/tmp"))
+    made = PrivateSocket(os.path.join(directory, "s"), None, socket.SOCK_STREAM, 4)
+    cleanup.callback(made.close)
+    return made
 
 
 class Full:
