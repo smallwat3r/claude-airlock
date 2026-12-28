@@ -206,6 +206,15 @@ function TurnChoice({ turns, turn, onTurn }) {
 const hasMap = (answer) => answer.files.length > 1;
 
 /**
+ * The lines added and removed in some files
+ * @param {readonly ReviewFile[]} files
+ */
+const linesOf = (files) => ({
+  added: files.reduce((sum, file) => sum + file.added, 0),
+  removed: files.reduce((sum, file) => sum + file.removed, 0),
+});
+
+/**
  * What is over the files: what is shown and what it comes to, and how
  * it is shown
  * @param {{ answer: ReviewAnswer, files: readonly ReviewFile[], turn: number | null, onTurn: (turn: number | null) => void, split: boolean, onSplit: () => void, beside: boolean, onBeside: () => void }} props
@@ -221,7 +230,7 @@ function ReviewBar({ answer, files, turn, onTurn, split, onSplit, beside, onBesi
       files.length === answer.files.length
         ? fmt.plural(files.length, "file")
         : `${fmt.count(files.length)} of ${fmt.plural(answer.files.length, "file")}`,
-      h(LinesChanged, { file: answer }),
+      h(LinesChanged, { file: linesOf(files) }),
     ),
     h(
       "span",

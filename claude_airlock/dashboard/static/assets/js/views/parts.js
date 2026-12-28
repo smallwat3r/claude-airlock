@@ -545,7 +545,7 @@ export function runAsker() {
  */
 export function ProjectNav({ slug, current }) {
   const pages = /** @type {const} */ ([
-    ["sessions", "sessions and conversations", link.project(slug)],
+    ["sessions", "sessions", link.project(slug)],
     ["network", "network", link.projectNetwork(slug)],
     ["code", "code", link.projectCode(slug)],
   ]);

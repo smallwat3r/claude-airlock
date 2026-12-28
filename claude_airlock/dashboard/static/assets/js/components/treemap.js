@@ -712,7 +712,7 @@ export function FilesMap({ files, chosen, onChoose, column = false }) {
     h(
       "figcaption",
       { class: "chart__head" },
-      h("span", { class: "chart__title" }, title),
+      h("span", { class: "chart__title" }, "files changed"),
       h("div", { class: "chart__legend" }, h(MapLegend, null)),
     ),
     h(

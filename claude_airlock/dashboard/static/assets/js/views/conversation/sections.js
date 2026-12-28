@@ -280,7 +280,7 @@ export function tabCards(trace, live, health = trace.tally.health.points) {
       : {
           count: written,
           detail: trace.changes.changes
-            ? `${fmt.linesSaid(trace.changes)} lines`
+            ? `in ${fmt.plural(trace.changes.changes, "call")}`
             : (read ?? fetched ?? "none written"),
         },
     // What ended for want of memory first, whether or not its readings

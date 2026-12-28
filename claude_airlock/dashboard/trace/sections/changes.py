@@ -168,10 +168,7 @@ class Changes:
     files: dict[str, ChangedFile] = field(default_factory=dict)
     # The calls that changed a file past the most said
     unlisted: int = 0
-    # The lines the calls on the files said added and removed, and the
-    # turns they came in
-    added: int = 0
-    removed: int = 0
+    # The turns the calls on the files said came in
     turns: set[int] = field(default_factory=set)
     turn: int = 0
     # The changes said whose result has not come, by their number
@@ -274,8 +271,6 @@ class Changes:
 
     def _changed(self, file: ChangedFile, change: Change) -> bool:
         """A call that changed a file, counted: whether it is said."""
-        self.added += change.added
-        self.removed += change.removed
         self.turns.add(change.turn)
         return file.add(change)
 
@@ -297,13 +292,11 @@ class Changes:
             yield place, {"file": file.said(), "steps": steps}
 
     def said(self) -> dict:
-        """What the changes come to: how many files, calls and lines, and
-        the turns they came in."""
+        """What the changes come to: how many files and calls, and the
+        turns they came in."""
         return {
             "files": len(self.files),
             "unlisted": self.unlisted,
             "changes": sum(len(one.changes) + one.more for one in self.files.values()),
-            "added": self.added,
-            "removed": self.removed,
             "turns": sorted(self.turns),
         }

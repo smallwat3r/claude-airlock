@@ -1283,13 +1283,11 @@ export interface TraceTimed {
   counted: { tools: number };
 }
 
-/** What the files a conversation changed come to: the calls on those not listed, and of all the calls and the lines they added and removed, and the turns they came in, 0 for none. */
+/** What the files a conversation changed come to: the calls on those not listed, all the calls, and the turns they came in, 0 for none. */
 export interface ChangesCounted {
   files: number;
   unlisted: number;
   changes: number;
-  added: number;
-  removed: number;
   turns: number[];
 }
 
@@ -1341,8 +1339,6 @@ export interface ReviewAnswer {
   made: number;
   files: ReviewFile[];
   turns: ReviewTurn[];
-  added: number;
-  removed: number;
 }
 
 /** Lines of a file next to each other with what changed among them. */

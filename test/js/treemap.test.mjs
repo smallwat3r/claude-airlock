@@ -237,6 +237,6 @@ test("the map draws a box for each file, marked outside, failed and by its colou
   const away = box("fo:/home/me/.config/gh/hosts.yml");
   assert.ok(away && hasClass(away, "treemap__box--outside"));
   assert.ok(!hasClass(away, "treemap__box--failed"));
-  const title = found(page.root, (element) => hasClass(element, "chart__title"))[0];
-  assert.equal(title?.textContent, "files changed, +83 -42 in 3 files");
+  const [figure] = found(page.root, (element) => hasClass(element, "treemap"));
+  assert.equal(figure?.getAttribute("aria-label"), "files changed, +83 -42 in 3 files");
 });

@@ -95,8 +95,6 @@ def test_each_file_is_said_with_the_calls_that_changed_it_in_turn_order():
         "files": 2,
         "unlisted": 0,
         "changes": 3,
-        "added": 5,
-        "removed": 3,
         "turns": [1, 2],
     }
 
@@ -137,8 +135,7 @@ def test_files_and_calls_past_the_most_are_counted():
     made = changes_of(*often)
     ((_, kept),) = made.reviewed()
     assert (len(kept["file"]["changes"]), kept["file"]["more"]) == (MOST_CHANGES, 2)
-    said = made.said()
-    assert (said["changes"], said["added"]) == (MOST_CHANGES + 2, MOST_CHANGES + 2)
+    assert made.said()["changes"] == MOST_CHANGES + 2
 
 
 def test_a_trace_s_summary_counts_its_changes():
@@ -147,8 +144,6 @@ def test_a_trace_s_summary_counts_its_changes():
         "files": 1,
         "unlisted": 0,
         "changes": 1,
-        "added": 3,
-        "removed": 1,
         "turns": [1],
     }
     (file,) = view.review()

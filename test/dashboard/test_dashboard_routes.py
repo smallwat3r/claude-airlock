@@ -455,7 +455,7 @@ class ReviewRoutesTest(ServedTest):
             "modified",
             2,
         )
-        assert (said["added"], said["removed"]) == (1, 1)
+        assert (file["added"], file["removed"]) == (1, 1)
         assert said["turns"] == [{"n": 1, "prompt": "rename it"}]
         whole = self.said(f"{self.review}/0?made={said['made']!r}")["file"]
         ((hunk,),) = [part["hunks"] for part in whole["parts"]]
