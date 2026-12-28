@@ -80,9 +80,10 @@ class Tmux:
         # In UTF-8 whatever the locale says, see _session_at of tmux.py
         self._start = [program, "-u", "-S", pane.socket, "-f", NO_CONFIG]
         self._env = outside_tmux(os.environ)
-        # The view that made the window a size of its own, if any
-        self._fitting: object | None = None
-        self._fits = threading.Lock()
+        # The size each view has the window made, the one that asked last
+        # at the end
+        self._sizes: dict[object, wire.Size] = {}
+        self._fitting = threading.Lock()
 
     def attached(self) -> Client:
         """A client in control mode, attached to the session. In a
@@ -118,17 +119,22 @@ class Tmux:
         return False
 
     def fit(self, view: object, size: wire.Size | None) -> None:
-        """Make the window a size for a view, or let it have its own size
-        again, that of the terminal attached to it last: not where
-        another view has made it its size since."""
+        """Make the window a size for a view, or with none let go of the
+        one it was made for it: it is then the size of the view that asked
+        before, and without one its own, that of the terminal attached to
+        it last. The view that asked last has it, whichever others go."""
         pane = self.pane.id
-        with self._fits:
+        with self._fitting:
+            had = next(reversed(self._sizes), None)
+            self._sizes.pop(view, None)
             if size is not None:
-                self._fitting = view
-                columns, rows = (str(one) for one in size)
+                self._sizes[view] = size
+            elif had is not view:
+                return
+            if self._sizes:
+                columns, rows = map(str, next(reversed(self._sizes.values())))
                 self.run("resize-window", "-t", pane, "-x", columns, "-y", rows)
-            elif self._fitting is view:
-                self._fitting = None
+            else:
                 self.run("set-option", "-w", "-u", "-t", pane, "window-size")
 
 

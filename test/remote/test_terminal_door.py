@@ -143,11 +143,16 @@ class FakeDoorTest(LauncherTest):
     def commands(self) -> list[list[str]]:
         return [json.loads(line) for line in self.log.read_text().splitlines()]
 
-    def wait_for(self, *command: str) -> None:
-        """Wait for tmux to be given a command that starts so."""
+    def wait_for(self, *command: str, times: int = 1) -> list[list[str]]:
+        """Wait for tmux to be given a command that starts so, so many
+        times. All it was given of that name."""
         deadline = time.monotonic() + PATIENCE
-        while not any(one[: len(command)] == [*command] for one in self.commands()):
-            assert time.monotonic() < deadline, self.commands()
+        while True:
+            given = self.commands()
+            found = [one for one in given if one[: len(command)] == [*command]]
+            if len(found) >= times:
+                return [one for one in given if one[0] == command[0]]
+            assert time.monotonic() < deadline, given
             time.sleep(0.02)
 
 
@@ -221,6 +226,18 @@ class ViewTest(FakeDoorTest):
         first.until(lambda: first.shown.endswith(b"a"))
         assert not [one for one in self.commands() if one[0] == "set-option"]
         second.ask(Fitted(None))
+        self.wait_for("set-option", "-w", "-u", "-t", "%0", "window-size")
+
+    def test_a_page_that_goes_gives_back_the_size_of_the_one_before(self):
+        first, second = self.shown(), self.shown()
+        first.ask(Fitted(Size(90, 30)))
+        self.wait_for("resize-window", "-t", "%0", "-x", "90")
+        second.ask(Fitted(Size(60, 20)))
+        self.wait_for("resize-window", "-t", "%0", "-x", "60")
+        second.close()
+        fitted = self.wait_for("resize-window", "-t", "%0", "-x", "90", times=2)
+        assert [one[4] for one in fitted] == ["90", "60", "90"]
+        first.close()
         self.wait_for("set-option", "-w", "-u", "-t", "%0", "window-size")
 
     def test_the_end_of_the_session_is_told(self):
