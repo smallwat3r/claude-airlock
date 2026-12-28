@@ -11,10 +11,9 @@ rather than being refused: a page asks as its filter is typed."""
 
 from __future__ import annotations
 
-from collections.abc import Collection
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..api import (
     MOST_PAGE,
@@ -32,14 +31,13 @@ from ..api import (
     turns_of,
 )
 from ..data.queries import (
-    CONVERSATION_ORDERS,
-    LISTED,
     MOST_TEXTS,
-    PLACE_SORTS,
-    RUN_SORTS,
     ConversationQuery,
+    ConversationSort,
     PlaceQuery,
+    PlaceSort,
     RunQuery,
+    RunSort,
     lowered,
     searched,
 )
@@ -69,17 +67,6 @@ Slug = Annotated[str, Field(pattern=f"^({SEGMENT.pattern})?$")]
 # that it is no time a run had, nor what is no number
 When = Annotated[float, Field(ge=0, le=MOST_WHEN)]
 Switch = Literal["0", "1"] | None
-
-
-def _sorted_by(sorts: Collection[str]) -> AfterValidator:
-    """What a sort of a list is checked by: the name of one it has."""
-
-    def known(sort: str) -> str:
-        if sort not in sorts:
-            raise ValueError("not a sort of this list")
-        return sort
-
-    return AfterValidator(known)
 
 
 class Asked(BaseModel):
@@ -116,7 +103,7 @@ class RunsAsked(PageAsked):
     since: When | None = None
     not_since: When | None = None
     q: Words = []
-    sort: Annotated[str, _sorted_by(RUN_SORTS)] = "start"
+    sort: RunSort = RunSort.START
 
     def query(self) -> RunQuery:
         return RunQuery(
@@ -140,7 +127,7 @@ class ConversationsAsked(PageAsked):
     """What GET /projects/SLUG/conversations takes, see ConversationQuery."""
 
     q: Words = []
-    sort: Annotated[str, _sorted_by(CONVERSATION_ORDERS)] = LISTED
+    sort: ConversationSort = ConversationSort.LAST
 
     def query(self) -> ConversationQuery:
         return ConversationQuery(searched(self.q), self.sort, self.descending)
@@ -166,7 +153,7 @@ class PlacesAsked(PageAsked):
     is_: Annotated[Names, Field(alias="is")] = []
     not_is: Names = []
     q: Words = []
-    sort: Annotated[str, _sorted_by(PLACE_SORTS)] = "last"
+    sort: PlaceSort = PlaceSort.LAST
 
     def query(self) -> PlaceQuery:
         return PlaceQuery(
@@ -198,7 +185,7 @@ class CommandsAsked(PageAsked):
     tree: Terms = []
     not_tree: Terms = []
     q: Words = []
-    sort: Annotated[str, _sorted_by(frozenset(CommandSort))] = CommandSort.WHEN
+    sort: CommandSort = CommandSort.WHEN
     order: Order = "asc"
 
     def counted(self) -> None:

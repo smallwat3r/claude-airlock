@@ -212,7 +212,7 @@ _COMMAND_IS: dict[str, str] = {
 # What each order of a list of commands puts them in order by, the first
 # of which may be none, put last whichever way: as ordered of queries.py
 # does it, those the same in the order they ran
-_COMMAND_ORDERS: dict[str, tuple[str, ...]] = {
+_COMMAND_ORDERS: dict[CommandSort, tuple[str, ...]] = {
     CommandSort.WHEN: ("t",),
     CommandSort.COMMAND: ("name", "argv"),
     CommandSort.SENT: ("sent",),
@@ -491,7 +491,7 @@ def _queried(query: CommandQuery) -> tuple[str, list[object], str]:
     for text in query.texts:
         clauses.append("instr(text, ?) > 0")
         given.append(_held(text))
-    keys = _COMMAND_ORDERS.get(query.sort, _COMMAND_ORDERS[CommandSort.WHEN])
+    keys = _COMMAND_ORDERS[query.sort]
     way = "DESC" if query.descending else "ASC"
     order = ", ".join(
         [f"{keys[0]} IS NULL", *(f"{key} {way}" for key in keys), "place"]

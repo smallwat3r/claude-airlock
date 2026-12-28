@@ -145,19 +145,34 @@ def _figure(name: str) -> Callable[[RunFacts], object]:
     return lambda facts: (facts.figures or {}).get(name)
 
 
-# What a list of runs can be put in order by, as the page names it
-RUN_SORTS: dict[str, Callable[[RunFacts], object]] = {
-    "status": lambda facts: facts.run.status.value,
-    "project": lambda facts: facts.run.project.name.lower(),
-    "title": lambda facts: row_name(facts.row).lower(),
-    "start": lambda facts: facts.run.start,
-    "length": lambda facts: facts.length,
-    "network": lambda facts: net_of(facts.run).value,
-    "prompts": _figure("prompts"),
-    "calls": _figure("calls"),
-    "failed": _figure("failed"),
-    "agents": _figure("agents"),
-    "cost": _figure("cost"),
+class RunSort(enum.StrEnum):
+    """What a list of runs can be put in order by, as the page names it."""
+
+    STATUS = "status"
+    PROJECT = "project"
+    TITLE = "title"
+    START = "start"
+    LENGTH = "length"
+    NETWORK = "network"
+    PROMPTS = "prompts"
+    CALLS = "calls"
+    FAILED = "failed"
+    AGENTS = "agents"
+    COST = "cost"
+
+
+RUN_SORTS: dict[RunSort, Callable[[RunFacts], object]] = {
+    RunSort.STATUS: lambda facts: facts.run.status.value,
+    RunSort.PROJECT: lambda facts: facts.run.project.name.lower(),
+    RunSort.TITLE: lambda facts: row_name(facts.row).lower(),
+    RunSort.START: lambda facts: facts.run.start,
+    RunSort.LENGTH: lambda facts: facts.length,
+    RunSort.NETWORK: lambda facts: net_of(facts.run).value,
+    RunSort.PROMPTS: _figure("prompts"),
+    RunSort.CALLS: _figure("calls"),
+    RunSort.FAILED: _figure("failed"),
+    RunSort.AGENTS: _figure("agents"),
+    RunSort.COST: _figure("cost"),
 }
 
 
@@ -200,8 +215,7 @@ class RunQuery:
     of a project a word of which is the name or the slug of, that reached
     a place a word of which is the host of, those not of each, that ran
     at a time since (see ran_since) or not, and with every text among the
-    words of the run (see RunFacts.hay). In the order of sort, see
-    RUN_SORTS."""
+    words of the run (see RunFacts.hay). In the order of sort."""
 
     statuses: frozenset[str] = frozenset()
     not_statuses: frozenset[str] = frozenset()
@@ -214,7 +228,7 @@ class RunQuery:
     since: float | None = None
     not_since: float | None = None
     texts: tuple[str, ...] = ()
-    sort: str = "start"
+    sort: RunSort = RunSort.START
     descending: bool = True
 
     @property
@@ -252,8 +266,7 @@ class RunQuery:
             pending += took is None
             if took:
                 taken.append(facts)
-        sort = RUN_SORTS.get(self.sort, RUN_SORTS["start"])
-        return ordered(taken, sort, self.descending), pending
+        return ordered(taken, RUN_SORTS[self.sort], self.descending), pending
 
 
 class ConversationFacts:
@@ -300,36 +313,58 @@ def _conversation_figure(name: str) -> Callable[[ConversationFacts], object]:
     return lambda facts: (facts.figures or {}).get(name)
 
 
-# The order the conversations of a project are listed in, as a page names
-# it: the latest first by the launcher's clock (see copy_rank), as
-# --trace list has them. Not by when each says it last did something,
-# which its entries give: a session writes those, and one dated ahead
-# would head the list for good.
-LISTED = "last"
-# What a list of conversations can be put in order by besides, those of
-# FIGURE_SORTS by figures that are made in the background
-CONVERSATION_SORTS: dict[str, Callable[[ConversationFacts], object]] = {
-    "title": lambda facts: (row_name(facts.row) or facts.path.stem).lower(),
-    "branch": lambda facts: facts.row.branch.lower(),
-    "prompts": _conversation_figure("prompts"),
-    "calls": _conversation_figure("calls"),
-    "failed": _conversation_figure("failed"),
-    "agents": _conversation_figure("agents"),
-    "cost": _conversation_figure("cost"),
-    "bytes": lambda facts: facts.row.bytes,
+class ConversationSort(enum.StrEnum):
+    """What a list of conversations can be put in order by, as the page
+    names it. LAST is the order they are listed in: the latest first by
+    the launcher's clock (see copy_rank), as --trace list has them. Not by
+    when each says it last did something, which its entries give: a
+    session writes those, and one dated ahead would head the list for
+    good."""
+
+    LAST = "last"
+    TITLE = "title"
+    BRANCH = "branch"
+    PROMPTS = "prompts"
+    CALLS = "calls"
+    FAILED = "failed"
+    AGENTS = "agents"
+    COST = "cost"
+    BYTES = "bytes"
+
+
+# Of each but LAST, the value of a conversation. Those of FIGURE_SORTS are
+# made in the background.
+CONVERSATION_SORTS: dict[ConversationSort, Callable[[ConversationFacts], object]] = {
+    ConversationSort.TITLE: lambda facts: (
+        row_name(facts.row) or facts.path.stem
+    ).lower(),
+    ConversationSort.BRANCH: lambda facts: facts.row.branch.lower(),
+    ConversationSort.PROMPTS: _conversation_figure("prompts"),
+    ConversationSort.CALLS: _conversation_figure("calls"),
+    ConversationSort.FAILED: _conversation_figure("failed"),
+    ConversationSort.AGENTS: _conversation_figure("agents"),
+    ConversationSort.COST: _conversation_figure("cost"),
+    ConversationSort.BYTES: lambda facts: facts.row.bytes,
 }
-FIGURE_SORTS = frozenset({"prompts", "calls", "failed", "agents", "cost"})
-CONVERSATION_ORDERS = frozenset({LISTED, *CONVERSATION_SORTS})
+FIGURE_SORTS = frozenset(
+    {
+        ConversationSort.PROMPTS,
+        ConversationSort.CALLS,
+        ConversationSort.FAILED,
+        ConversationSort.AGENTS,
+        ConversationSort.COST,
+    }
+)
 
 
 @dataclass(frozen=True)
 class ConversationQuery:
     """What a list of conversations takes: those with every text among
-    their words (title, latest prompt, id, branch), in the order they are
-    listed in (see LISTED) or in that of sort, see CONVERSATION_SORTS."""
+    their words (title, latest prompt, id, branch), in the order of
+    sort."""
 
     texts: tuple[str, ...] = ()
-    sort: str = LISTED
+    sort: ConversationSort = ConversationSort.LAST
     descending: bool = True
 
     @property
@@ -348,25 +383,41 @@ class ConversationQuery:
             for facts in all_facts
             if all(text in facts.hay for text in self.texts)
         ]
-        sort = CONVERSATION_SORTS.get(self.sort)
-        if sort is None:
+        if self.sort is ConversationSort.LAST:
             return taken if self.descending else taken[::-1]
-        return ordered(taken, sort, self.descending)
+        return ordered(taken, CONVERSATION_SORTS[self.sort], self.descending)
 
 
-# What a list of places can be put in order by
-PLACE_SORTS: dict[str, Callable[[Reached], object]] = {
-    "host": lambda one: one.host.lower(),
-    "port": lambda one: one.place.port if isinstance(one.place.port, int) else None,
-    "protocol": lambda one: one.place.protocol.lower(),
-    "sessions": lambda one: one.runs,
-    "projects": lambda one: len(one.projects),
-    "connections": lambda one: one.place.count,
-    "failed": lambda one: one.place.failed,
-    "denied": lambda one: one.place.denied,
-    "bytes_out": lambda one: one.place.bytes_out,
-    "bytes_in": lambda one: one.place.bytes_in,
-    "last": lambda one: one.place.last or None,
+class PlaceSort(enum.StrEnum):
+    """What a list of places can be put in order by, as the page names it."""
+
+    HOST = "host"
+    PORT = "port"
+    PROTOCOL = "protocol"
+    SESSIONS = "sessions"
+    PROJECTS = "projects"
+    CONNECTIONS = "connections"
+    FAILED = "failed"
+    DENIED = "denied"
+    BYTES_OUT = "bytes_out"
+    BYTES_IN = "bytes_in"
+    LAST = "last"
+
+
+PLACE_SORTS: dict[PlaceSort, Callable[[Reached], object]] = {
+    PlaceSort.HOST: lambda one: one.host.lower(),
+    PlaceSort.PORT: lambda one: (
+        one.place.port if isinstance(one.place.port, int) else None
+    ),
+    PlaceSort.PROTOCOL: lambda one: one.place.protocol.lower(),
+    PlaceSort.SESSIONS: lambda one: one.runs,
+    PlaceSort.PROJECTS: lambda one: len(one.projects),
+    PlaceSort.CONNECTIONS: lambda one: one.place.count,
+    PlaceSort.FAILED: lambda one: one.place.failed,
+    PlaceSort.DENIED: lambda one: one.place.denied,
+    PlaceSort.BYTES_OUT: lambda one: one.place.bytes_out,
+    PlaceSort.BYTES_IN: lambda one: one.place.bytes_in,
+    PlaceSort.LAST: lambda one: one.place.last or None,
 }
 
 
@@ -400,7 +451,7 @@ class PlaceQuery:
     which is the name or the slug of reached (see takes_run), of those
     ports, of a protocol a word of protocols is part of (https of
     tcp/https), that are each of is (see PlaceIs), those not of each, and
-    with every text in its host. In the order of sort, see PLACE_SORTS."""
+    with every text in its host. In the order of sort."""
 
     projects: frozenset[str] = frozenset()
     not_projects: frozenset[str] = frozenset()
@@ -411,7 +462,7 @@ class PlaceQuery:
     is_: frozenset[str] = frozenset()
     not_is: frozenset[str] = frozenset()
     texts: tuple[str, ...] = ()
-    sort: str = "last"
+    sort: PlaceSort = PlaceSort.LAST
     descending: bool = True
 
     def takes_run(self, run: Run) -> bool:
@@ -433,5 +484,4 @@ class PlaceQuery:
 
     def chosen(self, places: Iterable[Reached]) -> list[Reached]:
         taken = [one for one in places if self.takes(one)]
-        sort = PLACE_SORTS.get(self.sort, PLACE_SORTS["last"])
-        return ordered(taken, sort, self.descending)
+        return ordered(taken, PLACE_SORTS[self.sort], self.descending)

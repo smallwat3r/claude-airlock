@@ -61,6 +61,14 @@ def reached(*hosts: str, **counts: int) -> Reach:
     return Reach(tuple(places), recorded=True, kept=True)
 
 
+def test_a_list_has_a_value_for_every_sort_a_page_can_name():
+    assert queries.RUN_SORTS.keys() == set(queries.RunSort)
+    assert queries.PLACE_SORTS.keys() == set(queries.PlaceSort)
+    # The order they are listed in has none: they are left as they are
+    listed = {queries.ConversationSort.LAST}
+    assert queries.CONVERSATION_SORTS.keys() == set(queries.ConversationSort) - listed
+
+
 class RunQueryTest:
     def test_by_status_network_project_and_words(self):
         api_run = _Facts(a_run(), "api claude-api fix the build")
@@ -89,7 +97,7 @@ class RunQueryTest:
         assert taken(not_projects=frozenset({"we"})) == ["claude-api"]
         assert taken(texts=("fix", "build")) == ["claude-api"]
         assert taken(texts=("fix", "nowhere")) == []
-        assert taken(sort="start", descending=False) == ["claude-api", "claude-web"]
+        assert taken(descending=False) == ["claude-api", "claude-web"]
 
     def test_since_a_time_a_run_ran_at(self):
         over = _Facts(a_run(start=100.0, over=200.0))

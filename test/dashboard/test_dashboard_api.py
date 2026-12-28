@@ -280,7 +280,9 @@ class ApiTest(LauncherTest):
         )
         assert [one["id"] for one in found["conversations"]] == [other]
         assert (found["total"], found["all"]) == (1, 2)
-        by_title = queries.ConversationQuery(sort="title", descending=False)
+        by_title = queries.ConversationQuery(
+            sort=queries.ConversationSort.TITLE, descending=False
+        )
         titles = self.dashboard.project_conversations(self.slug, by_title)
         assert [one["title"] for one in titles["conversations"]] == [
             "Fix the build",

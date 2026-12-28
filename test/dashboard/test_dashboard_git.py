@@ -9,7 +9,11 @@ from typing import SupportsIndex
 from events_harness import a_view, ran
 
 from claude_airlock.dashboard.trace.sections import commands
-from claude_airlock.dashboard.trace.sections.commands import CommandQuery, made_commands
+from claude_airlock.dashboard.trace.sections.commands import (
+    CommandQuery,
+    CommandSort,
+    made_commands,
+)
 from claude_airlock.dashboard.trace.sections.git_ops import GitOp, git_op
 from claude_airlock.events import Event, Kind, Who
 
@@ -524,10 +528,15 @@ class CommandsTest:
         assert chosen(CommandQuery(frozenset({"git"}), texts=("/w/api", "make"))) == []
         assert chosen(CommandQuery(descending=True)) == [13, 12, 11, 10]
         # By the name of their program, then their command line
-        assert chosen(CommandQuery(sort="command")) == [13, 11, 10, 12]
+        assert chosen(CommandQuery(sort=CommandSort.COMMAND)) == [13, 11, 10, 12]
         # Those without what they are put in order by last, either way
-        assert chosen(CommandQuery(sort="sent", descending=True)) == [12, 10, 11, 13]
-        assert chosen(CommandQuery(sort="sent")) == [12, 10, 11, 13]
+        assert chosen(CommandQuery(sort=CommandSort.SENT, descending=True)) == [
+            12,
+            10,
+            11,
+            13,
+        ]
+        assert chosen(CommandQuery(sort=CommandSort.SENT)) == [12, 10, 11, 13]
         # A page at a time, none past the last
         assert view.commands(CommandQuery(), 1, 1) == (
             4,
@@ -552,7 +561,7 @@ class CommandsTest:
             ran(12, 1, "echo", "a", when=3.0),
         ]
         view = a_view(*events, made=4.0)
-        _, said = view.commands(CommandQuery(sort="command"), 0, 10)
+        _, said = view.commands(CommandQuery(sort=CommandSort.COMMAND), 0, 10)
         assert [one["pid"] for one in said] == [12, 11, 10]
 
     def test_no_more_are_kept_than_the_most_but_all_are_counted(self, monkeypatch):

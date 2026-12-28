@@ -384,7 +384,7 @@ class CommandQuery:
     trees: frozenset[int] = frozenset()
     not_trees: frozenset[int] = frozenset()
     texts: tuple[str, ...] = ()
-    sort: str = CommandSort.WHEN
+    sort: CommandSort = CommandSort.WHEN
     descending: bool = False
 
 

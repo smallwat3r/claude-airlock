@@ -65,7 +65,7 @@ def test_a_command_says_how_long_it_ran_and_how_it_ended_where_known():
         return [one["pid"] for one in view.commands(query, 0, 100)[1]]
 
     # The longest first, those whose end is not known last either way
-    assert chosen(CommandQuery(sort="ran", descending=True)) == [
+    assert chosen(CommandQuery(sort=CommandSort.RAN, descending=True)) == [
         10,
         11,
         14,
@@ -74,7 +74,7 @@ def test_a_command_says_how_long_it_ran_and_how_it_ended_where_known():
         15,
         16,
     ]
-    assert chosen(CommandQuery(sort="ran")) == [14, 11, 10, 12, 13, 15, 16]
+    assert chosen(CommandQuery(sort=CommandSort.RAN)) == [14, 11, 10, 12, 13, 15, 16]
 
 
 def test_a_command_went_wrong_by_how_it_ended_or_else_by_the_call_it_ran_under():
