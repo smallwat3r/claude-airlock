@@ -5,6 +5,7 @@ from there (web/starting.py), by the same key."""
 
 from __future__ import annotations
 
+import asyncio
 import http.client
 import json
 import os
@@ -215,6 +216,21 @@ class ShownTest(TerminalsTest):
             assert time.monotonic() < deadline
             time.sleep(0.05)
 
+    def test_those_asked_for_at_once_are_counted_too(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(terminals, "MOST_SHOWN", 2)
+        directory = self.host.state.terminals_dir
+
+        async def shown() -> int:
+            held = terminals.Terminals(directory)
+            asking = [held.show(LAUNCHER) for _ in range(5)]
+            all_of_them = await asyncio.gather(*asking, return_exceptions=True)
+            held.close_all()
+            return sum(isinstance(one, terminals.View) for one in all_of_them)
+
+        assert asyncio.run(shown()) == 2
+
 
 class RefusedTest(TerminalsTest):
     @pytest.mark.parametrize(
@@ -241,6 +257,15 @@ class RefusedTest(TerminalsTest):
         assert said[0] == status
         assert why in said[1]
         assert self.launcher.asked.empty()
+
+    @pytest.mark.parametrize(
+        ("site", "status"),
+        [("same-origin", 200), ("same-site", 403), ("cross-site", 403), ("none", 403)],
+    )
+    def test_no_page_but_its_own_has_a_terminal_shown(self, site: str, status: int):
+        shown = Shown(self.port, {**self.cookies(), "Sec-Fetch-Site": site})
+        self.cleanup.callback(shown.close)
+        assert shown.answer.status == status
 
     @pytest.mark.parametrize(
         "origin", ["", "null", f"https://{NAME}:8443", f"http://{NAME}", "https://e.io"]

@@ -68,12 +68,16 @@ async def authorised(request: Request, held: ServedDep) -> None:
         )
 
 
+# What a browser says of a request (Sec-Fetch-Site) a page made of its own
+# address, port and all
+OWN_PAGE = "same-origin"
+
+
 async def types(request: Request, held: ServedDep) -> None:
     """What every route of a terminal depends on besides the token, and
     the one that starts a session: the key to the terminals, at the
-    address from elsewhere, and for what types or starts, a page of that
-    address, see access.py. Each refusal says what to do, the page shows
-    it."""
+    address from elsewhere, and a page of that address, see access.py.
+    Each refusal says what to do, the page shows it."""
     access, headers = held.access, request.headers
     if not access.terminal_key:
         raise HTTPException(
@@ -89,7 +93,14 @@ async def types(request: Request, held: ServedDep) -> None:
             "this browser has no key to the terminals yet: open the address"
             " claude-airlock --dashboard --url prints",
         )
-    if request.method != "GET" and not access.from_own_page(headers.get("origin")):
+    if request.method == "GET":
+        # Its answer is not for another page to read, but one could ask for
+        # terminals until none is left. A browser that says nothing of who
+        # asks is taken at its cookies
+        own = headers.get("sec-fetch-site", OWN_PAGE) == OWN_PAGE
+    else:
+        own = access.from_own_page(headers.get("origin"))
+    if not own:
         raise HTTPException(403, "asked by a page of another site")
 
 

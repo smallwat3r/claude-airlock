@@ -10,7 +10,6 @@ is shown."""
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import secrets
 from collections.abc import AsyncIterator
 
@@ -88,15 +87,18 @@ class Terminals:
     def __init__(self, directory: str = "") -> None:
         self._directory = directory
         self._shown: dict[str, View] = {}
+        # Those a launcher is being asked for
+        self._opening = 0
 
     async def show(self, launcher: int) -> View:
         """A new view of the terminal of a launcher. Raises NoTerminal
         when it has none."""
-        if len(self._shown) >= MOST_SHOWN:
+        if len(self._shown) + self._opening >= MOST_SHOWN:
             raise NoTerminal("too many terminals are open, close one")
         if self._directory:
             path = launcher_socket(self._directory, launcher)
-            with contextlib.suppress(OSError):
+            self._opening += 1
+            try:
                 async with asyncio.timeout(ANSWER_SECONDS):
                     reader, writer = await asyncio.open_unix_connection(
                         path, limit=wire.MOST_LINE
@@ -104,6 +106,10 @@ class Terminals:
                 view = View(launcher, reader, writer)
                 self._shown[view.id] = view
                 return view
+            except OSError:
+                pass
+            finally:
+                self._opening -= 1
         raise NoTerminal(
             "this session has no terminal to show: it is over, or runs outside tmux"
         )
