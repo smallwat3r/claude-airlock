@@ -78,6 +78,9 @@ class ReadTest:
     def test_nothing_of_gits_own_is_read_in_any_case(self):
         for path in (".git/config", ".GIT/config", "src/.git"):
             assert self.read(path).why is NotShown.GIT
+        (self.root / "src" / ".Git").mkdir()
+        (self.root / "src" / ".Git" / "config").touch()
+        assert "src/.Git" not in self.listed().dirs
 
     def test_nothing_is_read_or_listed_through_a_link(self):
         (self.root / "key").symlink_to(self.outside / "key")
@@ -127,6 +130,17 @@ class ReadTest:
         assert not self.listed().cut
         monkeypatch.setattr(code, "MOST_DIRS", 2)
         assert self.listed().cut
+
+    def test_no_more_is_looked_at_than_the_most_whatever_it_is(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Neither files nor directories to look into
+        for name in range(20):
+            (self.root / f"link{name}").symlink_to(self.outside)
+        assert not self.listed().cut
+        monkeypatch.setattr(code, "MOST_ENTRIES", 10)
+        found = self.listed()
+        assert (found.looked, found.cut) == (10, True)
 
     def test_a_name_that_is_no_utf8_is_left_out(self):
         name = os.fsdecode(b"caf\xe9")

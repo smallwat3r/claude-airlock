@@ -17,6 +17,7 @@ import dataclasses
 import enum
 import os
 from collections import deque
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -52,6 +53,8 @@ PASSED_OVER = frozenset(
 # those nearest its top first
 MOST_FILES = 20_000
 MOST_DIRS = 5_000
+# The most looked at to find them, whatever it is
+MOST_ENTRIES = 200_000
 # The most read of a file, and how much of its start is looked at for
 # whether it is text
 MOST_BYTES = 1 << 20
@@ -82,12 +85,14 @@ class Listed:
     """The files of a project: those of each directory that has any, by
     its path below the project, each by its name. passed_over: the names
     of the directories not looked into, for what they are. hidden: how many files
-    are not listed as their names are those of secrets. cut: whether there
-    are more than were listed."""
+    are not listed as their names are those of secrets. looked: how many
+    entries of its directories were looked at. cut: whether there are more
+    than were listed."""
 
     dirs: dict[str, list[str]] = field(default_factory=dict)
     passed_over: set[str] = field(default_factory=set)
     hidden: int = 0
+    looked: int = 0
     cut: bool = False
 
 
@@ -110,6 +115,19 @@ def hidden_names(host: Host) -> tuple[str, ...]:
     told: the project is then not shown."""
     settings = load_settings(tightened_before(host), host.config_file)
     return (*SHADOWED_NAMES, *settings.shadow)
+
+
+def _looked_at(
+    entries: Iterable[os.DirEntry[str]], found: Listed
+) -> Iterator[os.DirEntry[str]]:
+    """The entries of a directory of a project, until MOST_ENTRIES of all
+    of them were looked at."""
+    for entry in entries:
+        if found.looked >= MOST_ENTRIES:
+            found.cut = True
+            return
+        found.looked += 1
+        yield entry
 
 
 def _sayable(name: str) -> bool:
@@ -173,10 +191,10 @@ class ProjectCode:
         inside: list[str] = []
         try:
             with os.scandir(opened) as entries:
-                for entry in entries:
+                for entry in _looked_at(entries, found):
                     name = entry.name
                     path = f"{directory}/{name}" if directory else name
-                    if name == GIT or not _sayable(name):
+                    if name.casefold() == GIT or not _sayable(name):
                         continue
                     if entry.is_dir(follow_symlinks=False):
                         if name in PASSED_OVER:
