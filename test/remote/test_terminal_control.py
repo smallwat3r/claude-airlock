@@ -7,7 +7,7 @@ import pytest
 
 from claude_airlock.remote import control
 from claude_airlock.remote.control import (
-    Answered,
+    Drawn,
     Left,
     Notices,
     Paused,
@@ -22,7 +22,22 @@ MARK = "4f" * 16
 
 
 def told(*lines: bytes) -> list[control.Notice]:
-    return list(Notices().feed(b"".join(line + b"\n" for line in lines)))
+    return list(Notices(MARK).feed(b"".join(line + b"\n" for line in lines)))
+
+
+def answered(number: int, *lines: bytes) -> list[bytes]:
+    """An answer as tmux writes it."""
+    about = b"1766000000 %d 1" % number
+    return [b"%begin " + about, *lines, b"%end " + about]
+
+
+def how(**said: int) -> bytes:
+    """The first answer to showing, of a pane of 10 by 3."""
+    given = {"pane_width": 10, "pane_height": 3, "cursor_flag": 1, **said}
+    # As showing asks for them
+    names = control.showing(PANE, MARK).decode().split("'")[3].split()[1:]
+    values = [given.get(name[2:-1], 0) for name in names]
+    return f"{MARK} {' '.join(map(str, values))}".encode()
 
 
 class NoticesTest:
@@ -45,34 +60,37 @@ class NoticesTest:
     def test_what_says_nothing_of_the_terminal_is_passed_over(self):
         assert told(b"%session-changed $0 main", b"%window-add @1", b"", b"%x") == []
 
-    def test_an_answer_has_its_lines_and_whether_tmux_did_it(self):
-        assert told(
-            b"%begin 1766000000 7 1",
-            b"one",
-            b"",
-            b"%end 1766000000 7 1",
-            b"%begin 1766000000 8 1",
-            b"no such buffer",
-            b"%error 1766000000 8 1",
-        ) == [Answered(True, (b"one", b"")), Answered(False, (b"no such buffer",))]
+    def test_what_is_answered_to_what_is_typed_is_passed_over(self):
+        failed = (b"%begin 1 8 1", b"no such buffer", b"%error 1 8 1")
+        assert told(*answered(7), *failed, *answered(9, b"one", b"")) == []
 
-    def test_a_session_cannot_end_the_answer_it_is_shown_in(self):
-        # A screen can hold what looks like any of tmux's lines
-        shown = (b"%end 1766000000 6 1", b"%end", b"%output %3 x", b"%exit")
-        begun = b"1766000000 7 1"
-        assert told(b"%begin " + begun, *shown, b"%end " + begun) == [
-            Answered(True, shown)
-        ]
+    @pytest.mark.parametrize("ends", [b"%end", b"%error"])
+    def test_a_session_cannot_end_the_answer_it_is_shown_in(self, ends: bytes):
+        # A screen can hold what looks like any of tmux's lines, the very
+        # one that ends this answer too: its number can be guessed
+        lines = (ends + b" 1766000000 8 1", b"%exit", b"%layout-change @0 x x *")
+        head = how(pane_height=2, history_size=1)
+        (drawn,) = told(*answered(7, head), *answered(8, *lines))
+        assert isinstance(drawn, Drawn)
+        assert drawn.lines == lines
+
+    def test_no_more_of_its_history_is_waited_for_than_is_asked_for(self):
+        head = how(pane_height=2, history_size=control.HISTORY + 1)
+        lines = [b"x"] * (control.HISTORY + 2)
+        (drawn, left) = told(*answered(7, head), *answered(8, *lines), b"%exit")
+        assert isinstance(drawn, Drawn)
+        assert left == Left()
 
     def test_read_the_same_however_it_comes(self):
-        given = rb"%output %3 a\033b" + b"\n%begin 1 2 1\nx\n%end 1 2 1\n%exit\n"
-        notices = Notices()
+        lines = answered(2, how()) + answered(3, b"a", b"b", b"c")
+        given = b"\n".join([rb"%output %3 a\033b", *lines, b"%exit", b""])
+        notices = Notices(MARK)
         apart = [
             notice
             for at in range(len(given))
             for notice in notices.feed(given[at : at + 1])
         ]
-        assert apart == list(Notices().feed(given))
+        assert apart == list(Notices(MARK).feed(given))
         assert len(apart) == 3
 
 
@@ -108,33 +126,22 @@ class CommandsTest:
         assert bytes(int(one, 16) for part in parts for one in part).decode() == text
 
 
-def an_answer(**said: int) -> Answered:
-    """The first answer to showing, of a pane of 10 by 3."""
-    given = {"pane_width": 10, "pane_height": 3, "cursor_flag": 1, **said}
-    # As showing asks for them
-    names = control.showing(PANE, MARK).decode().split("'")[3].split()[1:]
-    values = [given.get(name[2:-1], 0) for name in names]
-    return Answered(True, (f"{MARK} {' '.join(map(str, values))}".encode(),))
-
-
 class ShownTest:
     def test_another_answer_is_not_the_first_to_it(self):
-        assert Shown.asked(an_answer(), MARK) is not None
-        assert Shown.asked(an_answer(), "00" * 16) is None
-        assert Shown.asked(Answered(True, ()), MARK) is None
-        assert Shown.asked(Answered(True, (f"{MARK} 80 24".encode(),)), MARK) is None
-        ((line,),) = [an_answer().lines]
-        assert Shown.asked(Answered(False, (line,)), MARK) is None
+        assert Shown.asked([how()], MARK) is not None
+        assert Shown.asked([how()], "00" * 16) is None
+        assert Shown.asked([], MARK) is None
+        assert Shown.asked([f"{MARK} 80 24".encode()], MARK) is None
+        assert Shown.asked([how(), b"more"], MARK) is None
 
     def test_what_an_earlier_tmux_does_not_know_is_not_so(self):
-        ((line,),) = [an_answer().lines]
-        short = line[: line.rindex(b" ") + 1]
-        shown = Shown.asked(Answered(True, (short,)), MARK)
+        line = how()
+        shown = Shown.asked([line[: line.rindex(b" ") + 1]], MARK)
         assert shown is not None
         assert shown.said["mouse_sgr_flag"] == 0
 
     def test_drawn_with_its_history_and_its_cursor(self):
-        shown = Shown.asked(an_answer(cursor_x=2, cursor_y=1), MARK)
+        shown = Shown.asked([how(cursor_x=2, cursor_y=1)], MARK)
         assert shown is not None
         assert shown.size == Size(10, 3)
         drawn = shown.drawn((b"old", b"older", b"one", b"> ", b""))
@@ -142,7 +149,7 @@ class ShownTest:
 
     def test_drawn_in_the_modes_its_program_asked_for(self):
         shown = Shown.asked(
-            an_answer(cursor_flag=0, alternate_on=1, keypad_cursor_flag=1), MARK
+            [how(cursor_flag=0, alternate_on=1, keypad_cursor_flag=1)], MARK
         )
         assert shown is not None
         drawn = shown.drawn((b"before", b"a", b"b", b"c"))
@@ -154,7 +161,7 @@ class ShownTest:
         self, monkeypatch: pytest.MonkeyPatch
     ):
         monkeypatch.setattr(control, "MOST_HISTORY", 10)
-        shown = Shown.asked(an_answer(), MARK)
+        shown = Shown.asked([how()], MARK)
         assert shown is not None
         drawn = shown.drawn((b"first", b"abc", b"def", b"1", b"2", b"3"))
         assert drawn.startswith(b"abc\r\ndef\r\n1\r\n2\r\n3")

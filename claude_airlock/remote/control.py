@@ -17,7 +17,7 @@ command on the host."""
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
 from .wire import Key, Size
@@ -44,6 +44,7 @@ _ESCAPED = re.compile(rb"\\([0-7]{3})")
 _ASKED = (
     "pane_width",
     "pane_height",
+    "history_size",
     "cursor_x",
     "cursor_y",
     "cursor_flag",
@@ -78,12 +79,17 @@ class Written:
 
 
 @dataclass(frozen=True)
-class Answered:
-    """What a command of the client's was answered, a line each, and
-    whether tmux did it."""
+class Drawn:
+    """All a pane shows with some of its history, as showing asks for it:
+    how it is, and its lines."""
 
-    ok: bool
+    shown: Shown
     lines: tuple[bytes, ...]
+
+    @property
+    def data(self) -> bytes:
+        """What draws it on a terminal, see Shown.drawn."""
+        return self.shown.drawn(self.lines)
 
 
 @dataclass(frozen=True)
@@ -105,23 +111,33 @@ class Left:
     was told to detach."""
 
 
-type Notice = Written | Answered | Resized | Paused | Left
+type Notice = Written | Drawn | Resized | Paused | Left
 
 
 class Notices:
-    """What tmux tells a client, read as it comes. A line it says nothing
-    of is passed over, tmux tells a client of all its windows and buffers.
+    """What tmux tells a client, read as it comes, what showing asked for
+    by the mark it was asked with among it. A line that says nothing of
+    this is passed over: tmux tells a client of all its windows and
+    buffers, and answers what is typed with nothing.
 
-    An answer ends at the line that names the same command as its first:
-    what a session shows on its terminal is among the answers, and a line
-    of it can look like any of tmux's."""
+    An answer ends at the line that names the same command as its first,
+    by its number and the second it was given in. What a session shows on
+    its terminal is in the answer to showing, and those two can be
+    guessed: a line of it could pass for the end, and what it shows next
+    for what tmux tells, the end of the session or a window to be drawn
+    again. So that answer ends no sooner than it has all the lines of the
+    terminal, which tmux said how many are before it."""
 
-    def __init__(self) -> None:
+    def __init__(self, mark: str) -> None:
+        self._mark = mark
         self._rest = b""
         # The line an answer begun ends with, without its first word, and
         # the lines of it so far. None between two answers
         self._command: bytes | None = None
         self._lines: list[bytes] = []
+        # How the pane is, once the first answer to showing said it: the
+        # next answer is of its lines
+        self._shown: Shown | None = None
 
     def feed(self, data: bytes) -> Iterator[Notice]:
         """What the lines that data ends say, and those before in it."""
@@ -134,10 +150,10 @@ class Notices:
     def _notice(self, line: bytes) -> Notice | None:
         word, _, rest = line.partition(b" ")
         if self._command is not None:
-            if word in (b"%end", b"%error") and rest == self._command:
-                answered = Answered(word == b"%end", tuple(self._lines))
-                self._command, self._lines = None, []
-                return answered
+            least = 0 if self._shown is None else self._shown.lines
+            ends = word in (b"%end", b"%error") and rest == self._command
+            if ends and len(self._lines) >= least:
+                return self._answered()
             self._lines.append(line)
             return None
         match word:
@@ -159,6 +175,16 @@ class Notices:
             case b"%exit":
                 return Left()
         return None
+
+    def _answered(self) -> Drawn | None:
+        """What an answer says, once it is whole."""
+        lines, shown = tuple(self._lines), self._shown
+        self._command, self._lines = None, []
+        if shown is None:
+            self._shown = Shown.asked(lines, self._mark)
+            return None
+        self._shown = None
+        return Drawn(shown, lines)
 
 
 def _as_written(escaped: bytes) -> bytes:
@@ -199,8 +225,9 @@ def going_on(pane: str) -> bytes:
 
 def showing(pane: str, mark: str) -> bytes:
     """The command that asks for all a pane shows, with some of its
-    history: two answers, the first of which starts with the mark (see
-    Shown.asked)."""
+    history: two answers, how it is after the mark (see Shown.asked), and
+    its lines. Both of the one moment, tmux runs a line as one. The mark
+    is one a session cannot know."""
     wanted = " ".join(f"#{{{name}}}" for name in _ASKED)
     return (
         f"display-message -p -t '{pane}' '{mark} {wanted}' ;"
@@ -215,14 +242,14 @@ class Shown:
     said: dict[str, int]
 
     @classmethod
-    def asked(cls, answer: Answered, mark: str) -> Shown | None:
+    def asked(cls, answer: Sequence[bytes], mark: str) -> Shown | None:
         """What the first answer to showing says, none for another
         answer. What an earlier tmux does not know is empty in it, and
         taken as 0."""
         head = mark.encode() + b" "
-        if not answer.ok or not answer.lines or not answer.lines[0].startswith(head):
+        if len(answer) != 1 or not answer[0].startswith(head):
             return None
-        values = answer.lines[0].removeprefix(head).split(b" ")
+        values = answer[0].removeprefix(head).split(b" ")
         if len(values) != len(_ASKED):
             return None
         numbers = (int(value) if value.isdigit() else 0 for value in values)
@@ -231,6 +258,11 @@ class Shown:
     @property
     def size(self) -> Size:
         return Size(self.said["pane_width"], self.said["pane_height"])
+
+    @property
+    def lines(self) -> int:
+        """How many lines the second answer to showing has."""
+        return min(self.said["history_size"], HISTORY) + self.said["pane_height"]
 
     def drawn(self, lines: tuple[bytes, ...]) -> bytes:
         """What draws the pane on a terminal of its size that shows

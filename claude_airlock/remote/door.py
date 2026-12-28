@@ -36,7 +36,7 @@ from ..recording.unix_socket import PrivateSocket
 from ..settings import Host, Settings, variable
 from ..tmux import NO_CONFIG, TMUX_SECONDS, Pane, outside_tmux, own_pane
 from . import control, wire
-from .control import Answered, Left, Notices, Paused, Resized, Shown, Written
+from .control import Drawn, Left, Notices, Paused, Resized, Written
 
 # The terminals a session shows at once: a tablet, a phone, and a page or
 # two that went without a word. Each takes two threads and a process.
@@ -141,14 +141,14 @@ class View:
         self._tmux = tmux
         self._pane = tmux.pane.id
         self._page = page
-        # What the first of the answers to a drawing starts with, which
-        # nothing a session shows can: it cannot know it
+        # What the terminal is asked for whole with, see Notices
         self._mark = secrets.token_hex(16)
-        # How many times the terminal was asked for whole and has not been
-        # answered: what is written meanwhile is in the last of them
-        self._drawing = 0
-        # How the pane is, once the first of two answers said it
-        self._shown: Shown | None = None
+        # Whether it was asked for so and has not been answered: what is
+        # written meanwhile is in the answer. And whether it is to be asked
+        # for once more then: one answer at a time is on its way, however
+        # often the window changes its size
+        self._drawing = False
+        self._again = False
         # What the page is told once tmux says no more
         self._why_over = NOT_ATTACHED
         # Both threads give tmux commands, one at a time
@@ -190,14 +190,18 @@ class View:
     # What the terminal shows
 
     def _draw(self, tmux: IO[bytes]) -> None:
-        """Ask for all the terminal shows."""
-        self._drawing += 1
+        """Ask for all the terminal shows, once more where that was asked
+        for already."""
+        if self._drawing:
+            self._again = True
+            return
+        self._drawing = True
         self._give(tmux, control.showing(self._pane, self._mark))
 
     def _follow(self, client: Client) -> None:
         """Tell the page what the terminal shows, until tmux says no
         more."""
-        notices = Notices()
+        notices = Notices(self._mark)
         while data := os.read(client.tells.fileno(), READ_BYTES):
             written = bytearray()
             for notice in notices.feed(data):
@@ -209,30 +213,18 @@ class View:
                     case Paused(self._pane):
                         self._give(client.asks, control.going_on(self._pane))
                         self._draw(client.asks)
-                    case Answered():
-                        drawn = self._drawn(notice)
-                        if drawn is not None:
-                            self._why_over = OVER
-                            # In the drawing already
-                            written.clear()
-                            self._tell(drawn)
+                    case Drawn(shown):
+                        self._drawing = False
+                        self._why_over = OVER
+                        if self._again:
+                            self._again = False
+                            self._draw(client.asks)
+                        else:
+                            self._tell(wire.drawn(shown.size, notice.data))
                     case Left():
                         return
             if written:
                 self._tell(wire.written(bytes(written)))
-
-    def _drawn(self, answer: Answered) -> Iterator[bytes] | None:
-        """The lines that draw the terminal, once an answer is the last of
-        the two to the last drawing asked for. None for any other: the
-        answers to what was typed say nothing."""
-        if self._shown is None:
-            self._shown = Shown.asked(answer, self._mark)
-            return None
-        shown, self._shown = self._shown, None
-        self._drawing -= 1
-        if self._drawing or not answer.ok:
-            return None
-        return wire.drawn(shown.size, shown.drawn(answer.lines))
 
     def _tell(self, lines: Iterator[bytes]) -> None:
         for line in lines:

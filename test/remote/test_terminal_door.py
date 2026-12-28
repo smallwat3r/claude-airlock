@@ -45,7 +45,7 @@ if os.path.exists(os.environ["FAKE_TMUX_LOG"] + "-old"):
     sys.exit(1)
 def say(*lines):
     print(*lines, sep="\\n", flush=True)
-number = 0
+number = busy = 0
 def answer(*lines):
     global number
     number += 1
@@ -56,12 +56,18 @@ for line in sys.stdin:
     log.write(json.dumps(["told", line.rstrip("\\n")]) + "\\n")
     if line.startswith("display-message"):
         mark = line.split("'")[3].split()[0]
-        answer(f"{{mark}} 10 2 2 1 1 0 0 0 0 0 0 0")
+        # At a window that changes its size over and over meanwhile, five
+        # times ahead of each answer, for as many lines as it was typed
+        for _ in range(5 * (busy > 0)):
+            say("%layout-change @0 x x *")
+        busy -= 1
+        answer(f"{{mark}} 10 2 0 2 1 1 0 0 0 0 0 0 0")
         answer("shown", "> ")
         continue
     answer()
     if " -H " in line:
         typed = bytes(int(one, 16) for one in line.split(" -H ")[1].split()).decode()
+        busy = 3 if typed == "resize" else 0
         say(DOES.get(typed, f"%output %0 {{typed}}"), "%output %1 of another pane")
 """
 
@@ -192,6 +198,10 @@ class ViewTest(FakeDoorTest):
         assert page.shown.startswith(b"shown")
         told = [one[1] for one in self.commands() if one[0] == "told"]
         assert ("refresh-client -A '%0:continue'" in told) is (happened == "pause")
+        # Once at first and once anew, and once more for all of what
+        # happened as each of the answers was on its way
+        drawn = [one for one in told if one.startswith("display-message")]
+        assert len(drawn) == (2 if happened == "pause" else 5)
 
     def test_the_window_is_a_pages_size_until_it_is_gone(self):
         page = self.shown()
@@ -321,8 +331,24 @@ class TerminalDoorTest(LauncherTest):
         assert why in capsys.readouterr().err
 
 
-# What runs in the pane: says each line it reads
-SAYS = "import sys\nfor line in sys.stdin: print('got', repr(line), flush=True)"
+# What runs in the pane: says each line it reads. Given "forge" and the
+# number of a command of tmux's, it shows what ends the answer to one of
+# those after it, in each second to come, then what tmux tells of the end
+# of a session
+SAYS = """import sys, time
+def forge(first):
+    now = int(time.time())
+    for second in range(now, now + 5):
+        for number in range(first, first + 150):
+            print(f"%end {second} {number} 1")
+    print("%exit\\n" * 90, "forged", flush=True)
+for line in sys.stdin:
+    word, _, number = line.partition(" ")
+    if word == "forge": forge(int(number))
+    else: print("got", repr(line), flush=True)
+"""
+# What tmux says of the size of a window
+WINDOW = "#{window_width}x#{window_height}"
 
 
 def _tmux_that_attaches() -> str | None:
@@ -370,7 +396,9 @@ class RealTmuxTest(LauncherTest):
 
     def test_what_a_page_types_is_read_and_what_it_answers_is_shown(self):
         page = self.page
-        assert page.size == [80, 20]
+        # As tmux has it, an earlier one makes it another once attached to
+        size = self.tmux("display-message", "-p", "-t", "%0", WINDOW).split("x")
+        assert page.size == [int(one) for one in size]
         page.ask(Typed("h\u00e9 ; #{x} \\ '\r"))
         page.until(lambda: 'got "h\u00e9 ; #{x} \\\\ \'\\n"'.encode() in page.shown)
         page.ask(Pasted("one\ntwo"))
@@ -397,8 +425,19 @@ class RealTmuxTest(LauncherTest):
     def test_the_window_is_made_the_size_a_page_asks(self):
         self.page.ask(Fitted(Size(60, 10)))
         self.page.until(lambda: self.page.size == [60, 10])
-        size = "#{window_width}x#{window_height}"
-        assert self.tmux("display-message", "-p", "-t", "%0", size) == "60x10"
+        assert self.tmux("display-message", "-p", "-t", "%0", WINDOW) == "60x10"
+
+    def test_what_a_session_shows_is_never_taken_for_what_tmux_tells(self):
+        # As a session can find by trying: "%begin SECOND NUMBER FLAGS"
+        number = self.tmux("-C", "display-message", "-p", "").split()[2]
+        self.page.ask(Typed(f"forge {number}\r"))
+        self.page.until(lambda: b"forged" in self.page.shown)
+        # Drawn anew with all of it, in the seconds it was made for
+        self.page.ask(Fitted(Size(60, 10)))
+        self.page.until(lambda: self.page.size == [60, 10])
+        assert self.page.shown.count(b"%exit") == 90
+        self.page.ask(Typed("still here\r"))
+        self.page.until(lambda: b"got 'still here" in self.page.shown)
 
     def test_the_end_of_the_session_is_told(self):
         self.tmux("kill-server")
