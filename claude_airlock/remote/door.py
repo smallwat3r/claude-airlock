@@ -268,7 +268,12 @@ class View:
             return
         buffer = f"airlock-{secrets.token_hex(8)}"
         if self._tmux.run("load-buffer", "-b", buffer, "-", given=text.encode()):
-            self._give(tmux, control.pasting(self._pane, buffer))
+            try:
+                self._give(tmux, control.pasting(self._pane, buffer))
+            except OSError:
+                # The client is gone, which was to drop it
+                self._tmux.run("delete-buffer", "-b", buffer)
+                raise
 
 
 class TerminalDoor:

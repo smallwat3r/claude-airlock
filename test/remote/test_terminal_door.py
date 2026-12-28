@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import io
 import json
 import os
 import re
@@ -190,6 +191,18 @@ class ViewTest(FakeDoorTest):
             f"copy-mode -q -t '%0' ; paste-buffer -p -d -b {loaded[2]} -t '%0'",
             "copy-mode -q -t '%0' ; send-keys -t '%0' Enter",
         ]
+
+    def test_a_paste_of_a_client_that_is_gone_is_not_left_in_its_buffer(self):
+        class Gone(io.BytesIO):
+            def flush(self) -> None:
+                raise BrokenPipeError
+
+        ours, theirs = socket.socketpair()
+        with ours, theirs, pytest.raises(BrokenPipeError):
+            door.View(self.door._tmux, ours)._paste(Gone(), "a text")
+        loaded, dropped = self.commands()
+        assert loaded[0] == "load-buffer"
+        assert dropped[:3] == ["delete-buffer", "-b", loaded[2]]
 
     @pytest.mark.parametrize("happened", ["resize", "pause"])
     def test_it_is_drawn_anew_at_another_size_and_when_it_was_behind(
