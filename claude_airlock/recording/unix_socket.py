@@ -13,6 +13,7 @@ import glob
 import hashlib
 import os
 import socket
+import threading
 from contextlib import suppress
 
 from ..files import private_dir
@@ -21,6 +22,8 @@ from ..files import private_dir
 # macOS, where binding to a longer one fails all the same
 SOCKET_PATH = 107
 SUFFIX = ".sock"
+# Seconds between two tries at a connection that could not be taken
+AGAIN_SECONDS = 0.5
 
 
 def _short_name(session: str) -> str:
@@ -73,6 +76,7 @@ class PrivateSocket:
             raise OSError(f"the path of its socket is too long: {self.path}")
         with suppress(FileNotFoundError):
             os.unlink(self.path)
+        self._closed = threading.Event()
         self._socket = socket.socket(socket.AF_UNIX, kind)
         try:
             self._socket.bind(self.path)
@@ -83,15 +87,21 @@ class PrivateSocket:
             raise
 
     def accept(self) -> socket.socket | None:
-        """The next connection, waited for: none once it is closed."""
-        try:
-            connection, _ = self._socket.accept()
-        except OSError:
-            return None
-        return connection
+        """The next connection, waited for: none once it is closed, and
+        not before. One that cannot be taken, for the files the launcher
+        has open say, can be once some of them are closed."""
+        while not self._closed.is_set():
+            try:
+                connection, _ = self._socket.accept()
+            except OSError:
+                self._closed.wait(AGAIN_SECONDS)
+            else:
+                return connection
+        return None
 
     def close(self) -> None:
         """Stop waiting, and take the socket away."""
+        self._closed.set()
         # Shut first: closing alone leaves accept waiting
         with suppress(OSError):
             self._socket.shutdown(socket.SHUT_RDWR)
