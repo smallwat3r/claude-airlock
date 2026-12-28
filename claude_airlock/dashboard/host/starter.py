@@ -123,6 +123,20 @@ def _held_back(host: Host, env: Mapping[str, str], project: str = "") -> str:
     )
 
 
+def _gone(asker: socket.socket) -> bool:
+    """Whether who asked has closed the connection, having said all there
+    is to say on it."""
+    asker.setblocking(False)
+    try:
+        return not asker.recv(1, socket.MSG_PEEK)
+    except BlockingIOError:
+        return False
+    except OSError:
+        return True
+    finally:
+        asker.settimeout(ASKING_SECONDS)
+
+
 def _why(said: str) -> str:
     """Why a launcher refused to start a session, by the last it said,
     whole and on one line: what it said before warns of what did not keep
@@ -158,9 +172,20 @@ class Starter:
         with asker.makefile("rb") as lines:
             line = lines.readline(wire.MOST_START + 1)
         try:
-            return wire.started(self._started(wire.start_asked(line)))
+            slug = wire.start_asked(line)
+            if _gone(asker):
+                # It waited behind others for longer than the page did,
+                # which said so: no session nobody knows of
+                raise NotStarted("who asked for it is gone")
+            return wire.started(self._started(slug))
         except (NotStarted, Fatal, ValueError) as problem:
             return wire.refused(str(problem))
+        except Exception as problem:  # noqa: BLE001
+            # Whatever it is, the next is answered: --dashboard runs for
+            # days, and nobody would see that it starts no more
+            why = f"{type(problem).__name__}: {problem}"
+            warn(f"a session the dashboard asked for was not started, {why}")
+            return wire.refused(f"the launcher failed, {why}")
 
     def _started(self, slug: str) -> int:
         """Start a session in the project of a name of records, see

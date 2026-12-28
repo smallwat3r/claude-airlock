@@ -291,6 +291,41 @@ class StarterTest(TurnedOnTest):
         # And the next is answered still
         assert self.started(self.slug) == PID
 
+    @pytest.mark.parametrize("problem", [RuntimeError("odd"), OSError("odd")])
+    def test_one_that_fails_is_told_and_said_and_the_next_is_answered(
+        self,
+        problem: Exception,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        def fails(top: str) -> list:
+            raise problem
+
+        with monkeypatch.context() as patched:
+            patched.setattr(starter, "known_projects", fails)
+            why = f"{type(problem).__name__}: odd"
+            assert self.refused(self.slug) == f"the launcher failed, {why}"
+        assert f"was not started, {why}" in capsys.readouterr().err
+        assert self.started(self.slug) == PID
+
+    def test_none_is_started_for_a_page_that_is_gone(self):
+        # Asked while another was started, for longer than it waited
+        path = launcher_socket(self.host.state.starters_dir, os.getpid())
+        with (
+            socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as first,
+            socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as gone,
+        ):
+            first.settimeout(PATIENCE)
+            first.connect(path)
+            gone.connect(path)
+            gone.sendall(wire.start(self.slug))
+            gone.close()
+            first.sendall(wire.start(self.slug))
+            with first.makefile("rb") as lines:
+                assert wire.start_answered(lines.readline()) == PID
+        assert self.started(self.slug) == PID
+        assert len(self.ran()) == 2
+
     def test_the_socket_is_the_users_alone_and_goes_with_the_command(self):
         directory = self.host.state.starters_dir
         (path,) = launcher_sockets(directory)
