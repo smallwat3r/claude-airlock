@@ -55,6 +55,7 @@ from .commands.backgrounded import Background
 from .commands.copied import Copier
 from .commands.hosts import HostQuestions, Hosts
 from .commands.local import LOCAL, Commands, Did, Doers, Handover, Taken
+from .commands.remote import RemoteControl
 from .commands.resume import Resume
 from .commands.rewind import Prompts, Rewind
 from .commands.shell import Shell
@@ -123,6 +124,7 @@ ASKED_BY = {
     "stop_task": "/stop",
     "side_question": "/btw",
     "set_max_thinking_tokens": "/thinking",
+    "remote_control": "/remote-control",
 }
 
 
@@ -194,17 +196,21 @@ class Chosen:
     """What the user chose of a chat by the settings: what stops a turn
     for what claude was given to read, none when that is off (see
     guard.py), what of claude's thinking is shown from the start (see
-    thinking.py), and what they are asked about."""
+    thinking.py), and what they are asked about. And by the arguments of
+    claude, the name Remote Control is switched on under from the start,
+    empty for that of the sandbox, none for not at all (see remote.py)."""
 
     guard: Guard | None = None
     thinking: ThinkingShown = ThinkingShown.LIVE
     ask: AskedAbout = AskedAbout.NOTHING
+    driven_as: str | None = None
 
     @classmethod
-    def of(cls, settings: Settings) -> Chosen:
-        """What the settings of a launch say of its chat."""
+    def of(cls, settings: Settings, driven_as: str | None = None) -> Chosen:
+        """What the settings of a launch say of its chat, and what its
+        arguments say of Remote Control."""
         guard = Guard() if settings.injection_stop else None
-        return cls(guard, settings.thinking, settings.ask)
+        return cls(guard, settings.thinking, settings.ask, driven_as)
 
 
 class Chat:
@@ -286,6 +292,9 @@ class Chat:
         # The prompts claude was given, by the id each was given under
         self._prompts = Prompts()
         self._thinking = Thinking(page, parts.replies, self._request, chosen.thinking)
+        self._remote = RemoteControl(page, parts.remote, self._request, sandbox.name)
+        # The name to switch Remote Control on under as the chat starts
+        self._driven_as = chosen.driven_as
         background = Background(page, parts.tasks, self._request, self._read_line)
         doers = Doers(
             show=WholeCalls(host, page, parts.seen).show,
@@ -303,6 +312,7 @@ class Chat:
                 page, self._prompts, parts.turns, self._request, self._read_line
             ).rewind,
             thinking=self._thinking.command,
+            remote=self._remote.command,
         )
         self._commands = Commands(
             page,
@@ -360,6 +370,8 @@ class Chat:
             self._parts.asked.start(self._agent)
             self._listener.ask_settings()
             self._thinking.start()
+            if self._driven_as is not None:
+                self._remote.start(self._driven_as)
             if self._parts.console.interactive and not page.redrawn:
                 # Where the first prompt stays as it is written, it
                 # waits a moment for what claude goes by. At a terminal

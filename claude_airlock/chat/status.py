@@ -57,6 +57,7 @@ from ..report.layout import (
 )
 from ..report.transcripts.entries import LATEST, measured
 from ..settings import NAME
+from .commands.remote import REMOTE, RemoteState
 from .drift import Drift
 from .said import Session
 from .tasks import Running, rows_in_full
@@ -148,8 +149,8 @@ type Group = list[Part]
 # What a row ends with when parts were left out of it: /status says them
 LEFT_OUT = Part(DIM, "...")
 # What of that which is open to a session the status shows, each with its
-# colour: yellow what widens what a session reaches, red what shows every
-# container on the host with its secrets
+# colour: yellow what widens what a session reaches or who reaches it, red
+# what shows every container on the host with its secrets
 OPEN_STYLES = {
     SSH_AGENT: YELLOW,
     DOCKER_PS: YELLOW,
@@ -157,6 +158,7 @@ OPEN_STYLES = {
     RW_CONFIG: YELLOW,
     ALL_HISTORY: YELLOW,
     HOST_REACHED: RED,
+    REMOTE: YELLOW,
 }
 
 
@@ -609,6 +611,7 @@ def said_in_full(
     limits: Limits,
     running: Running = NOTHING,
     now: float | None = None,
+    driven_from: str = "",
 ) -> list[str]:
     """What /status says: all that the status above the prompt says in
     short, in words and never cut, each thing on a line after what it is
@@ -619,6 +622,8 @@ def said_in_full(
     now = time.time() if now is None else now
     model = _model_of(session)
     said = sandbox.said_in_full()
+    if driven_from:
+        said.append((REMOTE, f"driven too from {driven_from}"))
     asked = [model] if model else []
     asked += [f"effort {session.effort}"] if session.effort else []
     asked += ["fast mode"] if session.fast else []
@@ -655,6 +660,7 @@ class StatusLine:
         usage: Usage,
         drift: Drift | None = None,
         running: Callable[[], Running] = Running,
+        remote: RemoteState | None = None,
     ):
         self._page = page
         self._sandbox = sandbox
@@ -662,14 +668,22 @@ class StatusLine:
         self._usage = usage
         # What claude started that still runs, see Tasks.running
         self._running = running
+        self._remote = remote or RemoteState(page)
         self.limits = Limits(drift=drift or Drift())
+
+    def _sandbox_now(self) -> Sandbox:
+        """The sandbox with what is open to it now: Remote Control comes
+        and goes while the session runs, the rest is as it started."""
+        if not self._remote.on:
+            return self._sandbox
+        return dataclasses.replace(self._sandbox, open=(*self._sandbox.open, REMOTE))
 
     def refresh(self) -> list[str]:
         """Make the status and keep it above the prompt, in the rows
         that fit the page as wide as it is now. Returns them."""
         named = named_group(self._session, self._running())
         used = used_groups(self._session, self._usage, self.limits)
-        rows = status_rows(self._sandbox.parts(), named, used, self._page.width)
+        rows = status_rows(self._sandbox_now().parts(), named, used, self._page.width)
         lines = [row_text(row, self._page.layout.colour) for row in rows]
         self._page.head(lines)
         return lines
@@ -679,6 +693,11 @@ class StatusLine:
         self.refresh()
         self._page.say(
             said_in_full(
-                self._sandbox, self._session, self._usage, self.limits, self._running()
+                self._sandbox_now(),
+                self._session,
+                self._usage,
+                self.limits,
+                self._running(),
+                driven_from=self._remote.where if self._remote.on else "",
             )
         )

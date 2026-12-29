@@ -1,7 +1,7 @@
 """The arguments of claude as the launcher reads them: whether they start
 a session or run one of claude's commands, whether a program drives it,
-whether they say how to go about permissions, and how they are changed
-to resume another session."""
+whether they say how to go about permissions, whether they switch Remote
+Control on, and how they are changed to resume another session."""
 
 from __future__ import annotations
 
@@ -78,6 +78,39 @@ def has_a_conversation(args: list[str]) -> bool:
     if any(_option_of(arg) in NO_CONVERSATION for arg in args) or is_driven(args):
         return False
     return not is_a_command(args)
+
+
+# What has claude switch Remote Control on as a session starts, by its two
+# names, with the name to give the session there or none
+REMOTE_CONTROL = ("--remote-control", "--rc")
+# What ends the options of claude: all that follows is a prompt
+OPTIONS_END = "--"
+
+
+def remote_control(args: list[str]) -> tuple[list[str], str | None]:
+    """The arguments without what has claude switch Remote Control on,
+    and the name that gives the session, empty when it gives none, None
+    when they do not ask for it. For a chat, which asks claude for it
+    itself (see chat/commands/remote.py): print mode passes over the
+    option without a word. The name is read as claude reads it, after =
+    or as the next argument unless that is an option."""
+    kept: list[str] = []
+    name: str | None = None
+    at = 0
+    while at < len(args):
+        arg = args[at]
+        at += 1
+        if arg == OPTIONS_END:
+            return [*kept, arg, *args[at:]], name
+        option, has_value, value = arg.partition("=")
+        if option not in REMOTE_CONTROL:
+            kept.append(arg)
+            continue
+        if not has_value and at < len(args) and not args[at].startswith("-"):
+            value = args[at]
+            at += 1
+        name = value
+    return kept, name
 
 
 # What has claude go on with the latest session of the project

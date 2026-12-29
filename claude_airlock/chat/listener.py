@@ -71,7 +71,7 @@ class Listener:
         self._parts = parts
         self._claude = claude
         self._brake = brake
-        self._notices = Notices(parts.page, parts.tasks)
+        self._notices = Notices(parts.page, parts.tasks, parts.remote)
         # What takes in each kind of message claude says
         self._takes: dict[str, Callable[[dict], None]] = {
             "system": self._system,

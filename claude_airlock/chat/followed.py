@@ -95,7 +95,9 @@ class Followed:
     told after each look what the lines of each subagent are tied by, by
     its id, see Follower.agents. Interrupted says whether Ctrl-C came for
     the thread that waits in settle to act on. Seen is told of each call
-    shown, for /show to show it whole, see whole.py."""
+    shown, for /show to show it whole, see whole.py. Driven says whether
+    the chat has the session as driven from claude.ai (see remote.py):
+    what the transcript has of that is written when it has not."""
 
     def __init__(
         self,
@@ -107,11 +109,13 @@ class Followed:
         numbered: Callable[[Mapping[str, str]], None] = lambda _links: None,
         interrupted: Callable[[], bool] = lambda: False,
         seen: SeenCalls | None = None,
+        driven: Callable[[], bool] = lambda: False,
     ):
         self._host = host
         self._numbered = numbered
         self._interrupted = interrupted
         self._seen = seen or SeenCalls()
+        self._driven = driven
         # Of the session's container
         self._name = name
         self._page = page
@@ -168,7 +172,7 @@ class Followed:
                 self._turns.current.shown += 1
             if event.when >= self._started:
                 self._changed.take(event)
-            if told_over_the_pipe(event, self._started):
+            if self._told_already(event):
                 continue
             agent = event.link.partition(".")[0]
             transcript = of_agents.get(agent, path)
@@ -184,6 +188,15 @@ class Followed:
             self._reply.make_way()
         self._page.say(found.notes)
         self._page.put(lines)
+
+    def _told_already(self, event: Event) -> bool:
+        """Whether the chat wrote an event itself, or will: one claude
+        told it of, see told_over_the_pipe, and that the session is
+        driven from claude.ai once the chat has it so. That whenever it
+        was: the transcript does not date it, so that of now cannot be
+        told from that of a session's history."""
+        driven = event.kind is Kind.REMOTE and self._driven()
+        return driven or told_over_the_pipe(event, self._started)
 
     def network(self) -> str:
         """What the session did on the network since this was last

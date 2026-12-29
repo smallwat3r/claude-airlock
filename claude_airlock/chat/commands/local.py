@@ -12,7 +12,8 @@ where that is done, claude does neither over the pipe.
 
 What other parts of a chat do is done by them, see Doers: /show (see
 whole.py), /copy (copied.py), /btw (aside.py), /bg and /stop
-(backgrounded.py), /rewind (rewind.py) and /thinking (thinking.py).
+(backgrounded.py), /rewind (rewind.py), /thinking (thinking.py) and
+/remote-control (remote.py).
 
 Each is one line of LOCALS: what completes at the prompt and what /help
 says are made of that."""
@@ -29,6 +30,7 @@ from ...settings import variable
 from ..pipe import Answer
 from ..said import Session
 from ..terminal.page import Page
+from . import remote
 
 LEAVE = ("/exit", "/quit")
 MODE = "/mode"
@@ -97,6 +99,7 @@ class Doers:
     stop: Doer = field(default=_not_here)
     rewind: Doer = field(default=_not_here)
     thinking: Doer = field(default=_not_here)
+    remote: Doer = field(default=_not_here)
 
 
 class Commands:
@@ -310,6 +313,12 @@ LOCALS = (
         "/thinking off|live|on",
         "claude's progress notes alone, its thinking live above the prompt, or whole",
         _by(lambda doers: doers.thinking),
+    ),
+    Local(
+        remote.NAMES,
+        f"{remote.COMMAND} [{remote.OFF}]",
+        "drive this session from claude.ai or the Claude app too, or no more",
+        _by(lambda doers: doers.remote),
     ),
     Local(
         ("/mcp",),

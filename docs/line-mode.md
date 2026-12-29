@@ -100,7 +100,7 @@ What Claude Code does around the calls:
 - In red: a call that acted outside the sandbox through Anthropic
   (`OUTSIDE SANDBOX`, see [Outside the sandbox](trace.md#outside-the-sandbox)),
   Claude Code's own file tools on a secrets file (`SECRETS FILE`), and
-  Remote Control switched on, with what it published.
+  [Remote Control](#remote-control) switched on, with what it published.
 
 The network and the sandbox, recorded from outside:
 
@@ -290,6 +290,7 @@ You can type a line at any time, and claude takes it up when it can.
 | `/stop`, `/stop a2` | Stops one of claude's background tasks, or a subagent, by its number |
 | `/rewind` | Puts the files claude changed back as they were before an earlier prompt, see [Rewinding files](#rewinding-files) |
 | `/thinking live`, `/thinking on`, `/thinking off` | How claude's thinking shows: its latest lines above the prompt for a while, all of it among the lines, or only its progress notes |
+| `/remote-control`, `/remote-control off`, `/rc` | Drives the session from claude.ai or the Claude app too, or no more, see [Remote Control](#remote-control) |
 | `/resume`, `/resume ID` | Switches to an earlier session of the project, by its id or from a list of the latest 15, with each one's branch, title and latest prompt. Sessions started with `--unlisted` are left off the list. When the session that ends may have changed claude-airlock's own files, the chat ends instead, and says how to go on once you have read them |
 | `/mcp` | The session's MCP servers. With arguments it is Claude Code's own: `/mcp reconnect docs`, `/mcp enable docs` |
 | `/hosts`, `/hosts forget HOST:PORT` | Lists the hosts you allowed or refused with `CLAUDE_AIRLOCK_NET_ASK=1`, or takes an answer back, see [Allowing a host](#allowing-a-host) |
@@ -327,6 +328,43 @@ that prompt, not what commands changed. Claude leaves a file as it is
 when it is a link or has no good backup, and `/rewind` then says how
 many were left. The conversation stays as it is, and claude is not told,
 so tell it when that matters. It cannot run while a turn does.
+
+### Remote Control
+
+`/remote-control` lets you carry on with the session from
+[claude.ai/code](https://claude.ai/code) or the Claude app on your phone,
+next to the chat. `claude-airlock --remote-control` starts a session with
+it on, `--remote-control NAME` under a name of your own rather than the
+sandbox's.
+
+```
+20:56:41  claude   remote      REMOTE CONTROL is on, the session can be driven from claude.ai
+# remote      https://claude.ai/code/session_01AbCd, /remote-control off ends it
+[claude-proj] net:open remote  Opus 5.5 effort:high
+```
+
+- **It is off unless you ask for it**, for that session alone. No setting
+  of claude-airlock turns it on for all of them, and a session you
+  `/resume` starts without it. `/remote-control off` and the end of the
+  session end it.
+- **Whoever is signed in to your claude.ai account can prompt the
+  session**, which by default uses its tools
+  [without asking](sandbox.md#how-claude-code-is-started). They reach what
+  the session reaches, in the same sandbox, and everything is recorded as
+  usual.
+- **The conversation goes to claude.ai**, for it to be shown there: what
+  Claude read and what its commands wrote too.
+- **No port is opened.** Claude Code connects out to Anthropic, which the
+  default list of `CLAUDE_AIRLOCK_NET_FILTER=1` allows.
+- **`remote` stays in the status** until you end it, even when Claude Code
+  says the connection failed: a session could make that up. If it comes
+  on without you asking, the chat says so all the same.
+- **It needs a claude.ai login**, with a plan that has Remote Control. An
+  API key or a token of `claude setup-token` is refused, and the chat
+  says why.
+
+To reach a session without claude.ai, see
+[Reaching a session from elsewhere](../README.md#reaching-a-session-from-elsewhere).
 
 ### Permission questions
 

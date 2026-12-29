@@ -599,6 +599,15 @@ def interrupted_event(said: str, when: float, who: Who) -> Event:
     return Event(when, by, Kind.CONTEXT, [flat(said)], fields)
 
 
+def remote_control_event(url: str, when: float, who: Who) -> Event:
+    """Remote Control was switched on: whoever has the claude.ai account
+    can drive the session from there, a phone too, at the address it
+    gives, empty for none. Gone wrong throughout."""
+    line = "REMOTE CONTROL is on, the session can be driven from claude.ai"
+    line += f": {shortened(flat(url))}" if url else ""
+    return Event(when, who, Kind.REMOTE, [line], {"url": url}, wrong=Wrong.THROUGHOUT)
+
+
 def told_from_outside(entries: list[dict]) -> Counter[str]:
     """How many prompts came from outside the session, by where they came
     from, see Origin."""
@@ -1038,15 +1047,8 @@ class Asides:
         return [event] if event else []
 
     def _bridged(self, entry: dict, when: float, who: Who) -> list[Event]:
-        """Remote Control was switched on: whoever has the claude.ai
-        account can drive the session from there, a phone too, at the
-        address it gives. Gone wrong throughout."""
-        url = kept(entry.get("url"))
-        line = "REMOTE CONTROL is on, the session can be driven from claude.ai"
-        line += f": {shortened(flat(url))}" if url else ""
-        return [
-            Event(when, who, Kind.REMOTE, [line], {"url": url}, wrong=Wrong.THROUGHOUT)
-        ]
+        """Remote Control was switched on, see remote_control_event."""
+        return [remote_control_event(kept(entry.get("url")), when, who)]
 
     def _bridge_session(self, entry: dict, when: float, who: Who) -> list[Event]:
         """The Remote Control session the session is joined to, as Claude

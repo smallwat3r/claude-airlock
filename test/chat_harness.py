@@ -345,6 +345,12 @@ while True:
             else:
                 display = request.get("thinking_display")
                 display = "updates" if display == "omitted" else display
+        elif request["subtype"] == "remote_control":
+            noted("remote", [request["enabled"], request.get("name")])
+            if request["enabled"]:
+                say({"type": "system", "subtype": "bridge_state", "state": "ready"})
+                at = "https://claude.ai/code/session_01AbCd"
+                answer["response"] = {"session_url": at}
         elif request["subtype"] == "side_question":
             answer["response"] = {"response": "Aside: " + request["question"]}
         elif request["subtype"] in ("background_tasks", "stop_task"):
@@ -386,6 +392,11 @@ while True:
     prompted.add(said.get("uuid"))
     say({"type": "system", "subtype": "init", "session_id": os.environ["FAKE_ID"], **ABOUT})
     record("user", asked)
+    if os.environ.get("FAKE_BRIDGED"):
+        with open(os.environ["FAKE_TRANSCRIPT"], "a") as transcript:
+            bridged = {"bridgeSessionId": os.environ["FAKE_BRIDGED"]}
+            entry = {"type": "bridge-session", **bridged}
+            transcript.write(json.dumps(entry) + "\\n")
     if asked == "/clear":
         say({"type": "conversation_reset"})
     if asked.startswith("later") and not let_ask():

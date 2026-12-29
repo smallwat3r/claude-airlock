@@ -151,6 +151,7 @@ claude-airlock --dashboard                     # every session on the machine, i
 CLAUDE_AIRLOCK_TMUX=1 claude-airlock           # run the session in tmux
 claude-airlock --attach                        # attach from another terminal
 claude-airlock --detach                        # start one in tmux and leave it there
+claude-airlock --remote-control                # drive it from claude.ai or the Claude app too
 ```
 
 ### Login
@@ -302,8 +303,10 @@ host, and `claude-airlock --attach` reaches it from another terminal,
 such as your phone or laptop over SSH. The launcher opens no port: how
 you reach the host is up to you. A tablet without SSH can use
 [the dashboard](docs/dashboard.md#prompting-a-session-from-the-dashboard)
-instead. With [Tailscale](https://tailscale.com) on the host and the
-device:
+instead, or claude.ai and the Claude app with
+[`claude-airlock --remote-control`](docs/line-mode.md#remote-control),
+which goes through Anthropic. With [Tailscale](https://tailscale.com) on
+the host and the device:
 
 ```
 # On the host

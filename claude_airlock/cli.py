@@ -53,6 +53,7 @@ from .sandbox.check.tamper import Checked, PendingCheck
 from .sandbox.claude_args import (
     has_a_conversation,
     makes_a_session,
+    remote_control,
     resumed_args,
     says_session,
 )
@@ -399,6 +400,10 @@ class Plan:
     # What the environment holds it to that the config file does not, to
     # be noted as it starts, see tightened of settings.py
     tightened: Mapping[str, str] = dataclasses.field(default_factory=dict)
+    # The name a chat has Remote Control switched on under as it starts,
+    # empty for that of its container, none for not at all, see
+    # chat/commands/remote.py
+    driven_as: str | None = None
     # Where a chat leaves what is to be done after it, see _chats
     handover: Handover | None = None
 
@@ -418,10 +423,15 @@ def _chats(plan: Plan) -> int:
     the one before is over, recorded and checked before the next starts,
     in a container of its own. One gone on with is listed, whatever this
     one was: it keeps its own id, which claude is not given another for.
+    Nor is Remote Control switched on for it: it was for the one before,
+    where the user may have ended it since.
     The signal of a resize of the terminal is kept from every thread a
     session of a chat starts, the launcher's recorders among them, for
     the one that reads lines alone: editline's handler, run on two
     threads at once, ends the chat (see chat/terminal/resizing.py)."""
+    # A chat asks claude for Remote Control itself
+    claude_args, driven_as = remote_control(plan.claude_args)
+    plan = dataclasses.replace(plan, claude_args=claude_args, driven_as=driven_as)
     with kept_from_threads():
         while True:
             handover = Handover()
@@ -429,7 +439,9 @@ def _chats(plan: Plan) -> int:
             if not handover.session:
                 return status
             resumed = resumed_args(plan.claude_args, handover.session)
-            plan = dataclasses.replace(plan, claude_args=resumed, unlisted_id="")
+            plan = dataclasses.replace(
+                plan, claude_args=resumed, unlisted_id="", driven_as=None
+            )
 
 
 def session(plan: Plan) -> int:
@@ -739,7 +751,7 @@ def recorded_session(
                     sandbox,
                     handover=plan.handover,
                     start=said,
-                    chosen=Chosen.of(settings),
+                    chosen=Chosen.of(settings, plan.driven_as),
                     hosts=hosts,
                 )
             # Each mount of the session checked as one, those of its doors

@@ -447,6 +447,13 @@ Each is closed until you open it, and each use is recorded for
 - The proxy is locked down (no capabilities, read-only root filesystem,
   a memory limit) and logs every call, refused ones too.
 
+**Remote Control**, with `/remote-control` in a session or
+`claude-airlock --remote-control`:
+
+- Whoever is signed in to your claude.ai account can prompt the session,
+  and the conversation goes to claude.ai. What it can reach stays the
+  same, see [Remote Control](line-mode.md#remote-control).
+
 **The egress filter**, with `CLAUDE_AIRLOCK_NET_FILTER=1`:
 
 - The session's network is internal, with no route out. Traffic goes

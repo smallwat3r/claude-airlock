@@ -32,7 +32,8 @@ talk.py, what it does with each thing claude says in listener.py, and
 what stops a turn for what claude was given to read in guard.py. What a
 chat does itself with a line (/mode, /show, /resume, !COMMAND) is in
 commands, the question the egress filter has the user asked about a host
-it does not allow among it. What the chat says of claude's doings
+it does not allow among it, and whether the session is driven from
+claude.ai too (remote.py). What the chat says of claude's doings
 besides answering is in notices.py, and of the tasks claude started, how
 many of its subagents run and how far each is, in tasks.py. What claude
 says over the pipe is checked for being what it should be in said.py,

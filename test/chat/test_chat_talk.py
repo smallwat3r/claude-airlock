@@ -217,6 +217,9 @@ class TalkTest(LauncherTest):
                 system("plugin_install", status=forged, name=forged)
             ],
             "a message held": lambda n: [system("peer_message_hold", state=forged)],
+            "how it is with Remote Control": lambda n: [
+                system("bridge_state", state=f"s{n}", detail=forged)
+            ],
             "a conversation compacted": lambda n: [
                 system("status", status="compacting")
             ],
@@ -291,6 +294,7 @@ class TalkTest(LauncherTest):
             "/bg",
             "/btw",
             "/mode",
+            "/remote-control",
             "/stop",
             "/thinking",
         ]
@@ -1271,6 +1275,10 @@ class FollowedTest(LauncherTest):
             ),
             system("model_fallback", trigger="refusal", **models),
             system("model_refusal_fallback", trigger="refusal", **models),
+            # Nor that it is driven from claude.ai, which goes by whether
+            # the chat has it so
+            system("bridge_status", url="https://claude.ai/code/session_01AbCd"),
+            {"type": "bridge-session", "bridgeSessionId": "cse_01AbCd"},
         ]
         for entry in unsaid:
             assert told_live(entry) == [False], entry

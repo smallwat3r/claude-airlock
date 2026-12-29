@@ -15,6 +15,7 @@ from ..settings import AskedAbout, Host
 from .asked import Asked
 from .asking import Asker
 from .commands.copied import Replies
+from .commands.remote import RemoteState
 from .commands.whole import SeenCalls
 from .drift import Drift
 from .followed import Followed
@@ -48,6 +49,8 @@ class Parts:
     # The latest replies as claude wrote them, for /copy
     kept: Replies
     followed: Followed
+    # Whether the session is driven from claude.ai too
+    remote: RemoteState
     status: StatusLine
     asker: Asker
     # What claude asked and has no answer to yet
@@ -82,7 +85,15 @@ class Parts:
         replies = ReplyStream(page, lambda: followed.show(now=True), kept.take)
         seen = SeenCalls()
         followed = Followed(
-            host, sandbox.name, page, turns, replies, tasks.numbered, interrupted, seen
+            host,
+            sandbox.name,
+            page,
+            turns,
+            replies,
+            tasks.numbered,
+            interrupted,
+            seen,
+            lambda: remote.on,
         )
         wake = threading.Event()
         # The paths claude asks about are those of the sandbox: the project
@@ -95,7 +106,10 @@ class Parts:
             wake.set,
             lambda: ask is AskedAbout.NOTHING and session.unasked,
         )
-        status = StatusLine(page, sandbox, session, usage, drift, lambda: tasks.running)
+        remote = RemoteState(page, lambda: status.refresh())
+        status = StatusLine(
+            page, sandbox, session, usage, drift, lambda: tasks.running, remote
+        )
         return cls(
             host,
             sandbox.name,
@@ -109,6 +123,7 @@ class Parts:
             replies,
             kept,
             followed,
+            remote,
             status,
             asker,
             Asked(asker, page),

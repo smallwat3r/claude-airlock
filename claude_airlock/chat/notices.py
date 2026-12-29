@@ -2,8 +2,8 @@
 being compacted, a request to the API tried again, a task of its that
 starts or ends, a call it refused without asking, a model it fell back
 on, a plugin it installs, memories it saved, a message of another
-session it holds, a limit of the account that is near, the MCP servers it
-has and how each is.
+session it holds, how it is with Remote Control, a limit of the account
+that is near, the MCP servers it has and how each is.
 
 What a trace tells too is told as the same event (see told.py), made of
 what claude says over the pipe: the chat tells it as it comes, and passes
@@ -30,6 +30,7 @@ from ..report.transcripts.told import (
     fell_back_event,
     memory_saved_event,
 )
+from .commands.remote import RemoteState
 from .said import given
 from .tasks import Tasks, ended_line, moved_line, started_line
 from .terminal.page import Page
@@ -134,7 +135,9 @@ def _servers_line(servers: list[tuple[str, str]]) -> str:
 
 
 class Notices:
-    def __init__(self, page: Page, tasks: Tasks | None = None):
+    def __init__(
+        self, page: Page, tasks: Tasks | None = None, remote: RemoteState | None = None
+    ):
         self._page = page
         # The tasks claude started, told when one starts, gets further
         # and ends: what runs of them is asked of it, see tasks.py
@@ -158,6 +161,8 @@ class Notices:
             "plugin_install": self._plugin,
             "memory_saved": self._remembered,
             "peer_message_hold": self._held,
+            # Whether the session is driven from claude.ai, see remote.py
+            "bridge_state": (remote or RemoteState(page)).heard,
         }
         # The subtypes of what claude says of the session that a chat
         # knows, see SYSTEM_PASSED_OVER

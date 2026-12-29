@@ -729,6 +729,8 @@ class CommandsTest(LauncherTest):
             "/mcp",
             "/mode",
             "/quit",
+            "/rc",
+            "/remote-control",
             "/resume",
             "/rewind",
             "/show",
